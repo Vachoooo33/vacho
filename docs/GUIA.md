@@ -454,7 +454,7 @@ Los ids salen de la auditoría: los términos traen `campaign_id` y `ad_group_id
 
 ## Ficha de contexto del cliente (0.44)
 
-Los datos de anuncios y del CRM dicen qué pasó, no cómo responde el negocio. Sin eso, Claude rellena el hueco con consejos genéricos ("manda un primer mensaje amable") aunque ya exista un bot o un agente de IA con sus propias reglas. La ficha lo evita.
+Guía con ejemplos: [docs/CONTEXTO.md](CONTEXTO.md). Los datos de anuncios y del CRM dicen qué pasó, no cómo responde el negocio. Sin eso, Claude rellena el hueco con consejos genéricos ("manda un primer mensaje amable") aunque ya exista un bot o un agente de IA con sus propias reglas. La ficha lo evita.
 
 - Vive solo en tu PC: `clients/<cliente>.contexto.md`, en Markdown, junto al perfil del cliente. No es un perfil: `list_clients` la ignora.
 - Secciones: qué vende y a quién, cómo llega el cliente, quién responde primero (persona, bot o agente de IA), reglas de la conversación, flujos que ya existen, qué cuenta como resultado, restricciones y notas. Las líneas que empiezan con `>` son ayudas y no cuentan como contenido.

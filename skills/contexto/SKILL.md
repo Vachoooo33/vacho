@@ -20,7 +20,8 @@ Los datos de anuncios y del CRM dicen qué pasó, no cómo responde el negocio. 
    Si el usuario tiene a mano el prompt del agente o la lista de flujos, resúmelos en reglas cortas; no copies el prompt entero.
 3. Con las respuestas, redacta cada sección en frases cortas, como hechos y reglas. Muéstrale el borrador sección por sección.
 4. Con su "sí", `save_client_context` solo con las secciones aprobadas, palabra por palabra si corrigió algo. Por defecto cambia solo esas secciones; el archivo anterior queda como `.bak`.
-5. Cierra en una línea: qué quedó guardado, qué falta y que puede editar el archivo a mano (`vacho contexto --crear` crea la plantilla si no existe).
+5. Si el usuario quiere ejemplos de cómo se ve una ficha, muéstrale los de `docs/CONTEXTO.md` (salud con agente de IA, tienda sin bot, academia), adaptados a su tipo de negocio.
+6. Cierra en una línea: qué quedó guardado, qué falta y que puede editar el archivo a mano (`vacho contexto --crear` crea la plantilla si no existe).
 
 Reglas:
 - Nunca credenciales (tokens, llaves, contraseñas): si alguien pega una, no la guardes y dile que la revoque.

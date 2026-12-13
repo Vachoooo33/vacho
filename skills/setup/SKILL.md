@@ -84,6 +84,10 @@ cd "${user_config.vacho_home}" && vacho publish --client <cliente> --dry-run
 
 Muéstrale el resumen y, con su OK, corre lo mismo sin `--dry-run`. Si ya programó el sync, vuelve a correr `vacho schedule install` para que también publique cada día.
 
-## 8. Cierre
+## 8. Ficha de contexto
 
-Resume qué quedó configurado, qué plataformas funcionan por cliente y qué falta. Sugiere probar `/vacho:reporte-semanal`.
+Ofrece `/vacho:contexto` para cada cliente: quién responde los mensajes (persona, bot o agente de IA), sus reglas y los flujos que ya existen. Sin ficha, Claude no debe proponer mensajes ni flujos. Guía con ejemplos: `${CLAUDE_PLUGIN_ROOT}/docs/CONTEXTO.md`.
+
+## 9. Cierre
+
+Resume qué quedó configurado, qué plataformas funcionan por cliente, si cada uno tiene su ficha y qué falta. Sugiere probar `/vacho:reporte-semanal`.

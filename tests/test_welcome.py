@@ -12,7 +12,7 @@ def _steps(out):
 
 def test_empty_folder_starts_at_setup(tmp_path):
     out = first_steps(ClientConfigs(tmp_path), None, None)
-    assert out["progress"] == "0/5" and not out["ready"]
+    assert out["progress"] == "0/6" and not out["ready"]
     assert out["next"]["key"] == "carpeta" and "/vacho:setup" in out["next"]["how"]
 
 
@@ -52,13 +52,21 @@ def test_sync_pending_until_every_connected_platform_has_data(tmp_path):
     assert out["next"]["key"] == "sync_diario"
     out = first_steps(ClientConfigs(tmp_path), cov, "07:00",
                       {"installed": "0.39.0", "latest": "0.40.0", "channel": "estable", "up_to_date": False})
-    assert out["ready"] and out["progress"] == "5/5" and out["next"] is None
+    assert not out["ready"] and out["next"]["key"] == "contexto" and "docs/CONTEXTO.md" in out["next"]["how"]
+    (tmp_path / "clients/clinica.contexto.md").write_text("# Contexto\n")
+    out = first_steps(ClientConfigs(tmp_path), cov, "07:00",
+                      {"installed": "0.39.0", "latest": "0.40.0", "channel": "estable", "up_to_date": False})
+    assert out["ready"] and out["progress"] == "6/6" and out["next"] is None
     assert any("clinica" in q for q in out["try"])
     assert _steps(out)["version"]["done"] is False and _steps(out)["version"]["optional"]
 
 
 def test_single_client_mode_counts_root_credentials(tmp_path):
     (tmp_path / ".env").write_text("GA4_PROPERTY_ID=9\n")
+    out = first_steps(ClientConfigs(tmp_path), [{"client": "default", "platform": "ga4"}], "07:00")
+    assert out["next"]["key"] == "contexto" and out["next"]["detail"] == {"sin_ficha": ["default"]}
+    (tmp_path / "clients").mkdir()
+    (tmp_path / "clients/default.contexto.md").write_text("# Contexto\n")
     out = first_steps(ClientConfigs(tmp_path), [{"client": "default", "platform": "ga4"}], "07:00")
     assert out["ready"]
 

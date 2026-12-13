@@ -75,9 +75,9 @@ def test_context_file_is_not_a_client_profile(home):  # noqa: F811
     assert ClientConfigs(home).list_clients() == ["cliente_demo"]
 
 
-def test_first_steps_offers_the_context_file_as_optional(home):  # noqa: F811
+def test_first_steps_asks_for_the_context_file(home):  # noqa: F811
     s = {x["key"]: x for x in first_steps(ClientConfigs(home), [], None)["steps"]}
-    assert s["contexto"]["optional"] and not s["contexto"]["done"]
+    assert not s["contexto"].get("optional") and not s["contexto"]["done"]
     assert s["contexto"]["detail"] == {"sin_ficha": ["cliente_demo"]}
     (home / "clients/cliente_demo.contexto.md").write_text("# Contexto\n", encoding="utf-8")
     assert {x["key"]: x for x in first_steps(ClientConfigs(home), [], None)["steps"]}["contexto"]["done"]

@@ -71,11 +71,12 @@ def first_steps(configs: ClientConfigs, coverage: list[dict] | None, schedule_ti
     steps.append(_step("sync_diario", bool(schedule_time), "Sync diario automático",
                        "En la terminal, desde tu carpeta de Vacho: vacho schedule install --at 07:00",
                        detail=schedule_time))
-    no_ctx = [n for n in clients if not (configs.clients_dir / f"{n}.contexto.md").is_file()]
-    steps.append(_step("contexto", bool(clients) and not no_ctx,
-                       "Ficha de contexto del cliente (quién responde, reglas, flujos)",
-                       "Corre /vacho:contexto: unas preguntas y Claude la guarda en clients/<cliente>.contexto.md.",
-                       optional=True, detail={"sin_ficha": no_ctx} if no_ctx else None))
+    no_ctx = [n for n in names if not (configs.clients_dir / f"{n}.contexto.md").is_file()]
+    steps.append(_step("contexto", bool(names) and not no_ctx,
+                       "Ficha de contexto de cada cliente (quién responde, sus reglas y los flujos que ya existen)",
+                       "Corre /vacho:contexto: unas preguntas y Claude la guarda. Guía con ejemplos: docs/CONTEXTO.md.",
+                       detail={"sin_ficha": no_ctx} if no_ctx else None))
+
     steps.append(_step("portal", bool(configs.base.get("VACHO_PUBLISH_KEY")), "Portal de clientes (opcional)",
                        "Solo si trabajas con CROWBAR: pide una llave de publicación y ponla en el .env de la carpeta.",
                        optional=True))

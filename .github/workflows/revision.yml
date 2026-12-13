@@ -1,0 +1,48 @@
+# Revisión automática de Vacho: en cada push y pull request corre los tests en Linux y en Windows
+# (donde vive la mayoría de usuarios) y valida el plugin de Claude Code. Un ✗ rojo avisa antes
+# de fusionar a main o de promover `estable`.
+name: Revisión
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: Tests · ${{ matrix.os }} · Python ${{ matrix.python }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            python: "3.11"
+          - os: windows-latest
+            python: "3.13"
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+      - name: Instalar Vacho con dependencias de prueba
+        run: python -m pip install -e ".[dev]"
+      - name: Tests
+        run: python -m pytest -q
+
+  plugin:
+    name: Plugin de Claude Code
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Validar el plugin
+        run: |
+          npm install -g @anthropic-ai/claude-code
+          claude plugin validate .

@@ -21,12 +21,13 @@ import requests
 from .errors import ConfigError, InputError
 from .report_doc import EMAIL_RE, MONTH_RE, PHONE_RE, _mask, last_month
 
-KEYS = ("numbers", "daily", "platforms", "plan", "crm", "attention", "top", "next")
+KEYS = ("numbers", "daily", "platforms", "plan", "crm", "attention", "top", "ads", "next")
 MAX_CHARS = 320
 SLIDES = {
     "numbers": "El periodo en 3 números", "daily": "Resultados por día", "platforms": "Plataformas",
     "plan": "Plan del mes", "crm": "Embudo del CRM", "attention": "Atención",
-    "top": "Campañas con más inversión", "next": "Próximos pasos (diapositiva de notas)",
+    "top": "Campañas con más inversión", "ads": "Qué funcionó y qué revisar (anuncios)",
+    "next": "Próximos pasos (diapositiva de cierre)",
 }
 
 

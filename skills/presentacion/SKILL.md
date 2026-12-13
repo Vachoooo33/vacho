@@ -10,7 +10,7 @@ Argumentos: `$ARGUMENTS`. Cliente (si hay varios, pregunta) y mes `AAAA-MM` (por
 
 El portal arma la presentación solo y pone una «Lectura automática» por diapositiva. Esto la reemplaza por el criterio del equipo cuando el cliente abre ese mes calendario completo.
 
-1. `data_status` (si el último día tiene más de 2 días, ofrece `sync_data`). Lee el mes con los datos guardados: inversión, resultados y costo por plataforma contra el mes anterior, días, plan, `crm_funnel` (cuello de botella, costo por agendado), atención y campañas con más inversión.
+1. `data_status` (si el último día tiene más de 2 días, ofrece `sync_data`). Lee el mes con los datos guardados: inversión, resultados y costo por plataforma contra el mes anterior, días, plan, `crm_funnel` (cuello de botella, costo por agendado), atención, campañas con más inversión y anuncios con mejor y peor costo por resultado.
 2. Escribe 1–2 frases simples por diapositiva, solo las que tengan algo que decir. Claves:
    - `numbers`: el periodo en 3 números (qué pasó y por qué).
    - `daily`: resultados por día (picos, caídas, cambios).
@@ -19,7 +19,8 @@ El portal arma la presentación solo y pone una «Lectura automática» por diap
    - `crm`: dónde se pierden los contactos.
    - `attention`: cómo respondió el equipo.
    - `top`: campañas con más inversión.
-   - `next`: próximos pasos (sale en la diapositiva de notas).
+   - `ads`: qué anuncios funcionaron y cuáles revisar (la diapositiva trae un recuadro para pegar cada pieza).
+   - `next`: próximos pasos (salen en la diapositiva de cierre, «Lo que pasó y lo que sigue»).
    Máximo 320 caracteres cada una. Lenguaje para el cliente: causa y efecto, sin jerga, cada cifra de los datos guardados.
 3. Muestra el texto al usuario y ajusta lo que pida.
 4. `publish_deck_notes` con `dry_run=True`. Si salen `errors` (teléfonos, correos, textos largos, claves desconocidas), corrige y repite. Nunca los saltes.

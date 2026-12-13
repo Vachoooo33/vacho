@@ -340,7 +340,7 @@ def _register_store(mcp: FastMCP, reg: Registry) -> None:
     @_clear_errors
     def publish_deck_notes(notes: Annotated[dict[str, str], Field(description=(
                                "Slide key -> 1-2 plain sentences (max 320 characters). Keys: numbers, daily, "
-                               "platforms, plan, crm, attention, top, next. Empty object deletes the month."))],
+                               "platforms, plan, crm, attention, top, ads, next. Empty object deletes the month."))],
                            month: Annotated[str | None, Field(description=(
                                "Calendar month the analysis covers, YYYY-MM (default: last month)."))] = None,
                            client: Client = None,
@@ -351,7 +351,7 @@ def _register_store(mcp: FastMCP, reg: Registry) -> None:
         """Publish the team's analysis for the slides of the client's monthly presentation in the
         CROWBAR portal. When the client opens the presentation for that full calendar month, each
         slide shows this text ("Análisis del equipo") instead of the portal's automatic sentence;
-        `next` adds "Próximos pasos". One set per month: sending again replaces it. Aggregates only:
+        `next` adds "Próximos pasos" on the closing slide. One set per month: sending again replaces it. Aggregates only:
         refused if a text holds a phone number or an email address. Write from the stored data
         (crm_funnel, data_status, the month's numbers), run with dry_run=True, show the user the
         texts and send only after their OK."""

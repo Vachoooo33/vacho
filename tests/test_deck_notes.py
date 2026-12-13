@@ -25,6 +25,7 @@ def test_check_cleans_and_blocks():
                                                     "crm": "El cuello está en agendar."}
     assert "Unknown" in deck_notes.check({"portada": "x"})["errors"][0]
     assert deck_notes.check({"top": 3})["errors"]
+    assert deck_notes.check({"ads": "El video de rodilla rindió mejor."})["errors"] == []
     assert "320" in deck_notes.check({"top": "x" * 321})["errors"][0]
     bad = deck_notes.check({"crm": "Llamar al 987 654 321"})["errors"][0]
     assert "phone" in bad and "987" not in bad

@@ -12,13 +12,14 @@ Argumentos: `$ARGUMENTS`. Cliente (si hay varios, pregunta) y mes `AAAA-MM` (por
 
 El portal arma la presentación solo y pone una «Lectura automática» por diapositiva. Esto la reemplaza por el criterio del equipo cuando el cliente abre ese mes calendario completo.
 
-1. `data_status` (si el último día tiene más de 2 días, ofrece `sync_data`). Lee el mes con los datos guardados: inversión, resultados y costo por plataforma contra el mes anterior, días, plan, `crm_funnel` (cuello de botella, costo por agendado), atención, campañas con más inversión y anuncios con mejor y peor costo por resultado.
+1. `data_status` (si el último día tiene más de 2 días, ofrece `sync_data`). Lee el mes con los datos guardados: inversión, resultados y costo por plataforma contra el mes anterior, días, plan, `crm_funnel` (cuello de botella), `get_real_cost` del mes (costo por resultado final de cada conjunto), atención, campañas con más inversión y anuncios con mejor y peor costo por resultado.
 2. Escribe 1–2 frases simples por diapositiva, solo las que tengan algo que decir. Claves:
    - `numbers`: el periodo en 3 números (qué pasó y por qué).
    - `daily`: resultados por día (picos, caídas, cambios).
    - `platforms`: qué aportó cada plataforma, en su propia unidad.
    - `plan`: ritmo contra el plan del mes.
    - `crm`: dónde se pierden los contactos.
+   - `real`: costo real por conjunto (con las palabras del negocio de `stage_names`): cuál convierte mejor, cuál gastó sin resultados, y si el mes todavía madura.
    - `attention`: cómo respondió el equipo.
    - `top`: campañas con más inversión.
    - `ads`: qué anuncios funcionaron y cuáles revisar (la diapositiva trae un recuadro para pegar cada pieza).

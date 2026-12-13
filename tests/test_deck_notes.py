@@ -73,3 +73,7 @@ def test_cli_checks_by_default(home, capsys, monkeypatch):
     code = run(["presentacion", "--client", "cliente_demo", "--month", "2026-11", "--file", str(home / "n.json")])
     assert code == 0 and len(responses.calls) == 0
     assert '"dry_run": true' in capsys.readouterr().out
+
+
+def test_real_cost_slide_has_its_own_key():
+    assert deck_notes.check({"real": "El conjunto Amplio trae cada resultado final 30% más barato."})["errors"] == []

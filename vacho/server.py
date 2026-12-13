@@ -390,7 +390,7 @@ def _register_store(mcp: FastMCP, reg: Registry) -> None:
     @_clear_errors
     def publish_deck_notes(notes: Annotated[dict[str, str], Field(description=(
                                "Slide key -> 1-2 plain sentences (max 320 characters). Keys: numbers, daily, "
-                               "platforms, plan, crm, attention, top, ads, next. Empty object deletes the month."))],
+                               "platforms, plan, crm, real, attention, top, ads, next. Empty object deletes the month."))],
                            month: Annotated[str | None, Field(description=(
                                "Calendar month the analysis covers, YYYY-MM (default: last month)."))] = None,
                            client: Client = None,

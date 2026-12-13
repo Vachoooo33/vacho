@@ -1,8 +1,10 @@
 ---
 name: setup
-description: Instala y configura Vacho paso a paso (uv, carpeta de Vacho, perfiles de clientes, credenciales de solo lectura de Meta, GA4 y Google Ads, primer sync y sync diario automático). Úsala cuando el usuario corra /vacho:setup o pida instalar, configurar o conectar Vacho o un cliente nuevo.
+description: Instala y configura Vacho paso a paso (uv, carpeta de Vacho, perfiles de clientes, credenciales de solo lectura de Meta, GA4 y Google Ads, primer sync y sync diario automático). Úsala cuando el usuario corra /vacho:setup o pida instalar, configurar o conectar Vacho o un cliente nuevo. EN: installs and sets up Vacho step by step (uv, Vacho folder, client profiles, read-only credentials for Meta, GA4 and Google Ads, first sync and daily sync). Use when the user runs /vacho:setup or asks to install, set up or connect Vacho or a new client.
 disable-model-invocation: true
 ---
+
+Responde en el idioma del usuario (español o inglés). Reply in the user's language (Spanish or English).
 
 # Configurar Vacho
 

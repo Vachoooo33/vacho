@@ -34,6 +34,10 @@ def test_skills_have_frontmatter():
         head = p.read_text().split("---")[1]
         assert re.search(rf"^name: {p.parent.name}$", head, re.M), p
         assert re.search(r"^description: .{40,}", head, re.M), p
+        desc = re.search(r"^description: (.*)$", head, re.M).group(1)
+        assert "EN:" in desc or "Welcome" in desc, p  # bilingual, so English requests find the skill
+        assert len(desc) <= 1024, p
+        assert "idioma del usuario" in p.read_text(), p
 
 
 def sql_blocks():

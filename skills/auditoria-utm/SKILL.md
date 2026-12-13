@@ -1,8 +1,10 @@
 ---
 name: auditoria-utm
-description: Audita las UTMs de un cliente con Vacho cruzando campañas de Meta y Google Ads contra GA4, prioriza por gasto en riesgo y entrega la lista de correcciones con una convención de nombres. Úsala cuando pidan revisar UTMs, tracking, atribución o "por qué GA4 no cuadra".
+description: Audita las UTMs de un cliente con Vacho cruzando campañas de Meta y Google Ads contra GA4, prioriza por gasto en riesgo y entrega la lista de correcciones con una convención de nombres. Úsala cuando pidan revisar UTMs, tracking, atribución o "por qué GA4 no cuadra". EN: audits a client's UTMs by crossing Meta and Google Ads campaigns with GA4, ranked by spend at risk, with fixes and a naming convention. Use for "check my UTMs", "tracking", "attribution" or "why GA4 doesn't match".
 argument-hint: "[cliente] [rango, por defecto last_30d]"
 ---
+
+Responde en el idioma del usuario (español o inglés). Reply in the user's language (Spanish or English).
 
 # Auditoría de UTMs
 

@@ -1,8 +1,10 @@
 ---
 name: presentacion
-description: Escribe el análisis del equipo para la presentación del mes de un cliente en el portal de CROWBAR (1–2 frases por diapositiva) y lo publica. Úsala cuando pidan "el análisis de la presentación", "las frases de las diapositivas", "próximos pasos del mes" o "sube el análisis de noviembre a la presentación".
+description: Escribe el análisis del equipo para la presentación del mes de un cliente en el portal de CROWBAR (1–2 frases por diapositiva) y lo publica. Úsala cuando pidan "el análisis de la presentación", "las frases de las diapositivas", "próximos pasos del mes" o "sube el análisis de noviembre a la presentación". EN: writes the team's analysis for the client's monthly presentation in the portal (1–2 sentences per slide) and publishes it. Use for "presentation analysis", "slide notes" or "next steps for the month".
 argument-hint: "[cliente] [AAAA-MM]"
 ---
+
+Responde en el idioma del usuario (español o inglés). Reply in the user's language (Spanish or English).
 
 # Análisis de la presentación del mes
 

@@ -141,3 +141,14 @@ def test_version_flag_does_not_start_server(capsys):
     with pytest.raises(SystemExit) as e:
         main(["--bogus"])
     assert e.value.code == 2
+
+
+def test_first_steps_through_mcp(home, monkeypatch):
+    import vacho.server as srv
+    from vacho import schedule
+    monkeypatch.setattr(srv, "_version_info", lambda **k: {"installed": "1", "latest": "1", "channel": "estable",
+                                                          "up_to_date": True})
+    monkeypatch.setattr(schedule, "current_time", lambda: None)
+    res = asyncio.run(_call(build_server(Registry(ClientConfigs(home))), "vacho_first_steps", {}))
+    data = res.structured_content or json.loads(res.content[0].text)
+    assert data["next"]["key"] in ("datos", "sync_diario") and "progress" in data

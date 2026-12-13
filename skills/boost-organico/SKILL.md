@@ -1,8 +1,10 @@
 ---
 name: boost-organico
-description: Promociona en Meta los posts orgánicos del mes (pestaña "Boost orgánico" del tracker): cada fila es un post o reel ya publicado en la página o en Instagram que se usa tal cual (con sus likes y comentarios) en el conjunto de boost del mes (Video Views), siempre en pausa. Úsala cuando pidan "boost orgánico", "promociona los posts del mes", "jala de muro" o "/boost-organico".
+description: Promociona en Meta los posts orgánicos del mes (pestaña "Boost orgánico" del tracker): cada fila es un post o reel ya publicado en la página o en Instagram que se usa tal cual (con sus likes y comentarios) en el conjunto de boost del mes (Video Views), siempre en pausa. Úsala cuando pidan "boost orgánico", "promociona los posts del mes", "jala de muro" o "/boost-organico". EN: boosts the month's organic posts and reels on Meta from the tracker's "Boost orgánico" tab, as they are, always paused. Use for "boost the organic posts", "promote this month's posts" or "organic boost".
 argument-hint: "[cliente] [mes AAAA-MM]"
 ---
+
+Responde en el idioma del usuario (español o inglés). Reply in the user's language (Spanish or English).
 
 # Boost de posts orgánicos
 

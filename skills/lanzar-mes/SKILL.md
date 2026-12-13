@@ -1,8 +1,10 @@
 ---
 name: lanzar-mes
-description: Implementa el mes de Meta desde el tracker del cliente (Google Sheet de piezas): revisa copy y links, corrige textos y títulos en una pestaña nueva del mes (todo en Inactivo), copia el conjunto del mes pasado con el nombre del mes y crea los anuncios siempre en pausa con sus textos y botón de WhatsApp. Úsala cuando pidan "implementa diciembre", "sube los anuncios del mes", "revisa el tracker" o "lanza las piezas nuevas".
+description: Implementa el mes de Meta desde el tracker del cliente (Google Sheet de piezas): revisa copy y links, corrige textos y títulos en una pestaña nueva del mes (todo en Inactivo), copia el conjunto del mes pasado con el nombre del mes y crea los anuncios siempre en pausa con sus textos y botón de WhatsApp. Úsala cuando pidan "implementa diciembre", "sube los anuncios del mes", "revisa el tracker" o "lanza las piezas nuevas". EN: launches the month on Meta from the client's tracker sheet: reviews copy and links, writes fixes to a new tab, copies last month's ad set and creates the ads, always paused. Use for "launch December", "upload this month's ads" or "review the tracker".
 argument-hint: "[cliente] [AAAA-MM]"
 ---
+
+Responde en el idioma del usuario (español o inglés). Reply in the user's language (Spanish or English).
 
 # Lanzar el mes desde el tracker
 

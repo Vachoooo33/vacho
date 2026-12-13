@@ -1,8 +1,10 @@
 ---
 name: reporte-semanal
-description: Arma el reporte semanal de un cliente con Vacho (últimos 7 días contra los 7 anteriores) desde la base local, con KPIs, qué se movió y por qué, insight y recomendaciones. Úsala cuando pidan un reporte semanal, un resumen de la semana o "cómo le fue a <cliente>".
+description: Arma el reporte semanal de un cliente con Vacho (últimos 7 días contra los 7 anteriores) desde la base local, con KPIs, qué se movió y por qué, insight y recomendaciones. Úsala cuando pidan un reporte semanal, un resumen de la semana o "cómo le fue a <cliente>". EN: weekly report of a client (last 7 days vs the previous 7) from the local store, with KPIs, what moved and why, insight and recommendations. Use for "weekly report", "summary of the week" or "how did <client> do".
 argument-hint: "[cliente]"
 ---
+
+Responde en el idioma del usuario (español o inglés). Reply in the user's language (Spanish or English).
 
 # Reporte semanal
 

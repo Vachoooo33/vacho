@@ -44,6 +44,7 @@ def vkey(v: str) -> tuple:
 
 def channel(base: dict | None, arg: str | None = None) -> str:
     ch = (arg or (base or {}).get("VACHO_CANAL") or DEFAULT_CHANNEL).strip().lower()
+    ch = {"stable": "estable"}.get(ch, ch)  # English spelling of the same channel
     if ch not in CHANNELS:
         raise InputError(f"Canal desconocido '{ch}'. Usa: {', '.join(CHANNELS)}.")
     return ch

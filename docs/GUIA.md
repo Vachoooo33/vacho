@@ -52,6 +52,8 @@ vacho/config.py        .env global + clients/<cliente>.env aislados
 
 ## Setup paso a paso
 
+¿Primera vez? En Claude escribe `/vacho:empezar` (0.39): te explica qué hace Vacho, revisa qué te falta (carpeta, cliente, cuentas conectadas, primer sync, sync diario) y te da el siguiente paso, uno a la vez. Las skills tienen nombre en español, pero entienden pedidos en inglés y responden en tu idioma.
+
 ### 1. Instalar
 
 Requisitos: Python 3.11+.
@@ -161,6 +163,7 @@ En Windows, el comando es `C:\\ruta\\a\\vacho\\.venv\\Scripts\\vacho.exe`.
 | Tool | Qué hace |
 |---|---|
 | `list_clients()` | Lista los perfiles configurados y si las escrituras están activas |
+| `vacho_first_steps()` | Primeros pasos: qué falta de la instalación (cuentas conectadas por cliente como sí/no, nunca valores) y el siguiente paso. Skill: `/vacho:empezar` |
 | `get_meta_performance(date_range, level, client, daily, max_rows)` | Insights por `campaign` / `adset` / `ad` |
 | `get_ga4_performance(date_range, dimensions, client, max_rows)` | Sesiones, usuarios y key events por source, medium y campaign (o por las dimensiones que pidas) |
 | `get_google_ads_performance(date_range, level, client, daily, max_rows)` | `campaign` / `ad_group` / `ad` / `asset_group`, con PMax y Demand Gen |
@@ -206,7 +209,7 @@ vacho update
 
 En Windows, `vacho.exe` no se puede reemplazar mientras corre: los pasos 2 y 3 siguen en una ventana nueva de PowerShell en cuanto termina el comando, con registro en `data/logs/update.log`. Si no hay `claude` o `uv`, te dice qué hacer a mano. `--dry-run` muestra los pasos sin cambiar nada. Al final, reinicia Claude Code (o `/reload-plugins`).
 
-**Canales:** `estable` (por defecto) es la rama `estable`: lo que ya corrió al menos una semana con clientes reales. `beta` es `main`, donde se desarrolla en vivo. `vacho update --canal beta` (o `estable`) cambia de canal y lo guarda como `VACHO_CANAL` en el `.env` de la raíz. `vacho --version`, `/vacho:version` y `data_status` avisan cuando hay una versión nueva en tu canal y qué trae (sale de las líneas de este roadmap).
+**Canales:** `estable` (por defecto) es la rama `estable`: lo que ya corrió al menos una semana con clientes reales. `beta` es `main`, donde se desarrolla en vivo. `vacho update --canal beta   # o --channel beta` (o `estable`) cambia de canal y lo guarda como `VACHO_CANAL` en el `.env` de la raíz. `vacho --version`, `/vacho:version` y `data_status` avisan cuando hay una versión nueva en tu canal y qué trae (sale de las líneas de este roadmap).
 
 ## Almacén local (raw data)
 

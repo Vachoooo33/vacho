@@ -1,8 +1,10 @@
 ---
 name: free-roam
-description: Free Roam ***** EXPERIMENTAL, puede cometer errores *****. Carga el plan de medios del mes de un cliente y deja que Vacho maneje solo los presupuestos y las keywords de Google Ads, una vez al día, sin pasarse del plan. Úsala cuando pidan activar o revisar Free Roam, cargar un media plan o ver qué hizo Free Roam.
+description: Free Roam ***** EXPERIMENTAL, puede cometer errores *****. Carga el plan de medios del mes de un cliente y deja que Vacho maneje solo los presupuestos y las keywords de Google Ads, una vez al día, sin pasarse del plan. Úsala cuando pidan activar o revisar Free Roam, cargar un media plan o ver qué hizo Free Roam. EN: Free Roam, EXPERIMENTAL and may make mistakes: loads the month's media plan and lets Vacho manage Google Ads budgets and keywords once a day without exceeding the plan. Use to turn on or review Free Roam, load a media plan or see what it did.
 argument-hint: "[cliente]"
 ---
+
+Responde en el idioma del usuario (español o inglés). Reply in the user's language (Spanish or English).
 
 # Free Roam ***** EXPERIMENTAL *****
 

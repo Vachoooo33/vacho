@@ -1,8 +1,10 @@
 ---
 name: comparar-periodos
-description: Compara dos periodos de un cliente en la base local de Vacho (por ejemplo noviembre contra octubre, o una campaña antes y después de un cambio) al nivel que pidan (campaña, ad set o anuncio), con variaciones y la explicación del cambio. Úsala cuando pidan comparar meses, semanas, antes y después, o mes contra mes.
+description: Compara dos periodos de un cliente en la base local de Vacho (por ejemplo noviembre contra octubre, o una campaña antes y después de un cambio) al nivel que pidan (campaña, ad set o anuncio), con variaciones y la explicación del cambio. Úsala cuando pidan comparar meses, semanas, antes y después, o mes contra mes. EN: compares two periods of a client (month vs month, before vs after a change) at campaign, ad set or ad level, with deltas and why. Use for "compare November vs October", "month over month" or "before and after".
 argument-hint: "[cliente] [periodo A] [periodo B] [nivel]"
 ---
+
+Responde en el idioma del usuario (español o inglés). Reply in the user's language (Spanish or English).
 
 # Comparar periodos
 

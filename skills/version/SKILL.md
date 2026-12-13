@@ -1,7 +1,9 @@
 ---
 name: version
-description: Dice en una línea qué versión de Vacho está instalada y si hay una más nueva. Úsala cuando pidan "/version", "qué versión de Vacho tienes" o "¿está actualizado Vacho?".
+description: Dice en una línea qué versión de Vacho está instalada y si hay una más nueva. Úsala cuando pidan "/version", "qué versión de Vacho tienes" o "¿está actualizado Vacho?". EN: says in one line which Vacho version is installed and whether a newer one is out. Use for "/version", "which Vacho version" or "is Vacho up to date?".
 ---
+
+Responde en el idioma del usuario (español o inglés). Reply in the user's language (Spanish or English).
 
 Llama a la tool `vacho_version` (sin buscar archivos ni pensar más) y responde en una sola línea:
 

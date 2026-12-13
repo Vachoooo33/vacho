@@ -13,7 +13,7 @@
                                                    Respond.io response times per agent (read-only report)
     vacho lanzar [--client NAME] [--mes YYYY-MM] [--execute --reason TEXT]
                                                    Meta: launch the month from the tracker (always paused)
-    vacho update [--canal estable|beta] [--dry-run]
+    vacho update [--canal|--channel estable|beta] [--dry-run]
                                                    plugin + terminal command + daily task, in one go
     vacho google-auth [--oauth-file secrets/google-oauth-client.json] [--mcc 123-456-7890]
 
@@ -162,8 +162,8 @@ def run(argv: list[str]) -> int:
     la.add_argument("--execute", action="store_true", help="Create in Meta (default: check and plan only)")
     la.add_argument("--reason", default="", help="Required with --execute (goes to the changelog)")
     up = sub.add_parser("update", help="Update the plugin, the terminal command and the daily task in one go")
-    up.add_argument("--canal", choices=["estable", "beta"], default=None,
-                    help="estable (default) or beta (main); saved as VACHO_CANAL in the root .env")
+    up.add_argument("--canal", "--channel", dest="canal", choices=["estable", "stable", "beta"], default=None,
+                    help="estable/stable (default) or beta (main); saved as VACHO_CANAL in the root .env")
     up.add_argument("--dry-run", action="store_true", help="Show what would run, change nothing")
     ga = sub.add_parser("google-auth", help="Authorise Google (Ads, GA4, Sheets) once (saves to .env, prints no secret)")
     ga.add_argument("--oauth-file", default="secrets/google-oauth-client.json")

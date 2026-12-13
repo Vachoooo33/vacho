@@ -1,8 +1,10 @@
 ---
 name: notas
-description: Propone notas del equipo para el portal del cliente a partir de los quiebres en los datos (costo por resultado x2 o /2, inversión que salta o se corta, campañas que arrancan o se detienen) y del historial de cambios de Google Ads y Meta; el usuario solo aprueba. Úsala cuando pidan "revisa si hay notas nuevas", "qué cambió", "explica este salto en el portal" o notas para un cliente.
+description: Propone notas del equipo para el portal del cliente a partir de los quiebres en los datos (costo por resultado x2 o /2, inversión que salta o se corta, campañas que arrancan o se detienen) y del historial de cambios de Google Ads y Meta; el usuario solo aprueba. Úsala cuando pidan "revisa si hay notas nuevas", "qué cambió", "explica este salto en el portal" o notas para un cliente. EN: proposes team notes for the client portal from breaks in the data and the account change history; the user only approves. Use for "any new notes?", "what changed?" or "explain this jump".
 argument-hint: "[cliente] [días]"
 ---
+
+Responde en el idioma del usuario (español o inglés). Reply in the user's language (Spanish or English).
 
 # Notas del equipo
 

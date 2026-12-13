@@ -38,7 +38,9 @@ WRITE = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent
 
 INSTRUCTIONS = f"""{APP_NAME} — {TAGLINE}.
 Analyse a client's Meta, GA4 and Google Ads performance. Call list_clients first if unsure
-which client to use. date_range: last_7d, last_14d, last_28d, last_30d, last_90d, today,
+which client to use. New user, "what can you do" or "where do I start": vacho_first_steps (skill
+/vacho:empezar). Answer in the user's language (Spanish or English).
+date_range: last_7d, last_14d, last_28d, last_30d, last_90d, today,
 yesterday, this_month, last_month or YYYY-MM-DD..YYYY-MM-DD. Platform metrics (CTR, platform
 conversions) are not business outcomes; prefer GA4 key events / CRM data to judge impact.
 Never print credentials: do not cat/type a .env file or print token values to check setup; say
@@ -185,6 +187,25 @@ def build_server(registry: Registry | None = None) -> FastMCP:
         """Vacho's installed version and the latest published one on GitHub (3-second check; if it
         fails, latest is null). Answer in one line: installed, latest, and whether to update."""
         return _version_info(base=reg.configs.base)
+
+    @mcp.tool(annotations=STORE)
+    @_clear_errors
+    def vacho_first_steps() -> dict:
+        """Where this Vacho install stands, for a new user or "what can Vacho do / where do I start":
+        folder, clients, which platforms are connected per client (true/false only, never values),
+        first sync, daily sync, portal key and version. `next` is the one step to do now; `try` has
+        example questions once everything is ready. Explain one step at a time, in the user's language."""
+        from .schedule import current_time
+        from .welcome import first_steps
+        try:
+            coverage = reg.store.status().get("coverage")
+        except Exception:  # noqa: BLE001 — a locked or missing store just means "no data yet"
+            coverage = None
+        try:
+            version = _version_info(base=reg.configs.base)
+        except Exception:  # noqa: BLE001
+            version = None
+        return first_steps(reg.configs, coverage, current_time(), version)
 
     @mcp.tool(annotations=STORE)
     @_clear_errors

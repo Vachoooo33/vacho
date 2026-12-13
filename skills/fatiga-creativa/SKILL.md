@@ -1,8 +1,10 @@
 ---
 name: fatiga-creativa
-description: Detecta fatiga creativa en los anuncios de Meta de un cliente con la data diaria a nivel anuncio de la base local de Vacho (caída de CTR, frecuencia en alza y costo por resultado subiendo). Úsala cuando pregunten por fatiga, qué anuncios rotar, creativos cansados o rendimiento de creativos.
+description: Detecta fatiga creativa en los anuncios de Meta de un cliente con la data diaria a nivel anuncio de la base local de Vacho (caída de CTR, frecuencia en alza y costo por resultado subiendo). Úsala cuando pregunten por fatiga, qué anuncios rotar, creativos cansados o rendimiento de creativos. EN: detects creative fatigue in a client's Meta ads (CTR falling, frequency rising, cost per result going up). Use for "creative fatigue", "which ads should I rotate", "tired creatives" or "creative performance".
 argument-hint: "[cliente]"
 ---
+
+Responde en el idioma del usuario (español o inglés). Reply in the user's language (Spanish or English).
 
 # Fatiga creativa (Meta, nivel anuncio)
 

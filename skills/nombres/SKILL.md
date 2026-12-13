@@ -1,8 +1,10 @@
 ---
 name: nombres
-description: Ordena los nombres de Meta del cliente: deduce y guarda la convención de nombres, audita conjuntos, campañas o anuncios (repetidos, dos meses distintos, "- Copia", fuera de convención) y los renombra en lote con dry run. Úsala cuando pidan "revisa los nombres", "ordena los ad names", "renombra en bulk", "cuál es nuestra convención" o "/nombres".
+description: Ordena los nombres de Meta del cliente: deduce y guarda la convención de nombres, audita conjuntos, campañas o anuncios (repetidos, dos meses distintos, "- Copia", fuera de convención) y los renombra en lote con dry run. Úsala cuando pidan "revisa los nombres", "ordena los ad names", "renombra en bulk", "cuál es nuestra convención" o "/nombres". EN: tidies Meta names: learns and saves the naming convention, audits campaigns, ad sets and ads, and renames in bulk with a dry run. Use for "check the names", "clean up ad names", "bulk rename" or "naming convention".
 argument-hint: "[cliente] [campaign|adset|ad]"
 ---
+
+Responde en el idioma del usuario (español o inglés). Reply in the user's language (Spanish or English).
 
 # Nombres de Meta
 

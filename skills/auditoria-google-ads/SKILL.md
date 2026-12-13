@@ -1,8 +1,10 @@
 ---
 name: auditoria-google-ads
-description: Audita una cuenta de Google Ads con Vacho (solo lectura) y entrega hallazgos con evidencia y una lista de cambios priorizada para aplicar a mano. Primero pregunta el alcance (cuenta completa, por tipo de campaña o una campaña; campaña por campaña o en una sola vista), el periodo y el objetivo de negocio. Úsala cuando pidan auditar, optimizar o revisar Google Ads.
+description: Audita una cuenta de Google Ads con Vacho (solo lectura) y entrega hallazgos con evidencia y una lista de cambios priorizada para aplicar a mano. Primero pregunta el alcance (cuenta completa, por tipo de campaña o una campaña; campaña por campaña o en una sola vista), el periodo y el objetivo de negocio. Úsala cuando pidan auditar, optimizar o revisar Google Ads. EN: read-only Google Ads audit with evidence and a prioritised list of changes to apply by hand; asks scope, period and business goal first. Use for "audit my Google Ads", "optimise Google Ads" or "review the account".
 argument-hint: "[cliente]"
 ---
+
+Responde en el idioma del usuario (español o inglés). Reply in the user's language (Spanish or English).
 
 # Auditoría de Google Ads
 

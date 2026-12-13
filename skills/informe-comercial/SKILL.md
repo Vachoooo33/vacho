@@ -1,8 +1,10 @@
 ---
 name: informe-comercial
-description: Arma el informe comercial del mes de un cliente (análisis completo en HTML con la marca CROWBAR) y lo publica en su espacio del portal, donde sale como desplegable del mes. Úsala cuando pidan "el informe del mes", "informe comercial", "sube el informe de noviembre al portal" o "publica el análisis del mes".
+description: Arma el informe comercial del mes de un cliente (análisis completo en HTML con la marca CROWBAR) y lo publica en su espacio del portal, donde sale como desplegable del mes. Úsala cuando pidan "el informe del mes", "informe comercial", "sube el informe de noviembre al portal" o "publica el análisis del mes". EN: builds the client's monthly business report (full HTML analysis) and publishes it to their portal space. Use for "monthly report", "business report" or "publish the November report".
 argument-hint: "[cliente] [AAAA-MM]"
 ---
+
+Responde en el idioma del usuario (español o inglés). Reply in the user's language (Spanish or English).
 
 # Informe comercial del mes
 

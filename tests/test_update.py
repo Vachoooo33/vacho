@@ -207,3 +207,8 @@ def test_notes_from_the_real_roadmap():
     notes = up.release_notes("estable", "0.36.1", "0.38.0", get)
     assert [n.split(":")[0] for n in notes] == ["0.38.0", "0.37.1", "0.37.0"]
     assert all(len(n) <= 180 and "**" not in n for n in notes)
+
+
+def test_channel_accepts_english_spelling():
+    assert up.channel({}, "stable") == "estable"
+    assert up.channel({"VACHO_CANAL": "Stable"}) == "estable"

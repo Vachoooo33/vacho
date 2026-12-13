@@ -1,8 +1,10 @@
 ---
 name: como-van
-description: Vista rápida de cómo van las campañas de un cliente hoy: últimos 7, 15 y 30 días lado a lado (inversión, resultados, costo por resultado) y la tendencia. Úsala cuando pregunten "cómo van mis campañas", "cómo vamos", "quick view", "últimos 7 días" o "/como-van".
+description: Vista rápida de cómo van las campañas de un cliente hoy: últimos 7, 15 y 30 días lado a lado (inversión, resultados, costo por resultado) y la tendencia. Úsala cuando pregunten "cómo van mis campañas", "cómo vamos", "quick view", "últimos 7 días" o "/como-van". EN: quick view of how a client's campaigns are doing: last 7, 15 and 30 days side by side and the trend. Use for "how are my campaigns doing", "how are we doing", "quick view" or "last 7 days".
 argument-hint: "[cliente] [campaign|adset|ad]"
 ---
+
+Responde en el idioma del usuario (español o inglés). Reply in the user's language (Spanish or English).
 
 # Cómo van las campañas
 

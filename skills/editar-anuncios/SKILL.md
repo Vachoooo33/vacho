@@ -1,8 +1,10 @@
 ---
 name: editar-anuncios
-description: Cambia títulos o textos de anuncios de Meta que ya existen, uno o en lote (hasta 20): crea una versión nueva en pausa con el mismo video o imagen, o cambia el creativo del mismo anuncio. Úsala cuando pidan "cambia los títulos", "corrige el copy de estos anuncios", "nueva versión del anuncio" o "/editar-anuncios".
+description: Cambia títulos o textos de anuncios de Meta que ya existen, uno o en lote (hasta 20): crea una versión nueva en pausa con el mismo video o imagen, o cambia el creativo del mismo anuncio. Úsala cuando pidan "cambia los títulos", "corrige el copy de estos anuncios", "nueva versión del anuncio" o "/editar-anuncios". EN: changes headlines or texts of existing Meta ads, one or in bulk (up to 20), as a new paused version or a creative swap. Use for "change the headlines", "fix the ad copy" or "new version of this ad".
 argument-hint: "[cliente]"
 ---
+
+Responde en el idioma del usuario (español o inglés). Reply in the user's language (Spanish or English).
 
 # Cambiar textos o títulos de anuncios
 

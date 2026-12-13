@@ -336,6 +336,28 @@ def _register_store(mcp: FastMCP, reg: Registry) -> None:
         from .report_doc import publish_doc
         return publish_doc(reg, client, file_path, month, title, dry_run, confirm)
 
+    @mcp.tool(annotations=PUBLISH)
+    @_clear_errors
+    def publish_deck_notes(notes: Annotated[dict[str, str], Field(description=(
+                               "Slide key -> 1-2 plain sentences (max 320 characters). Keys: numbers, daily, "
+                               "platforms, plan, crm, attention, top, next. Empty object deletes the month."))],
+                           month: Annotated[str | None, Field(description=(
+                               "Calendar month the analysis covers, YYYY-MM (default: last month)."))] = None,
+                           client: Client = None,
+                           dry_run: Annotated[bool, Field(description=(
+                               "True (default): check the texts and send nothing."))] = True,
+                           confirm: Annotated[bool, Field(description=(
+                               "Must be True, with dry_run=False, to send. Only after the user's OK."))] = False) -> dict:
+        """Publish the team's analysis for the slides of the client's monthly presentation in the
+        CROWBAR portal. When the client opens the presentation for that full calendar month, each
+        slide shows this text ("Análisis del equipo") instead of the portal's automatic sentence;
+        `next` adds "Próximos pasos". One set per month: sending again replaces it. Aggregates only:
+        refused if a text holds a phone number or an email address. Write from the stored data
+        (crm_funnel, data_status, the month's numbers), run with dry_run=True, show the user the
+        texts and send only after their OK."""
+        from .deck_notes import publish_deck_notes as send
+        return send(reg, client, month, notes, None, dry_run, confirm)
+
 
 def _register_notes(mcp: FastMCP, reg: Registry) -> None:
     from . import notes
@@ -774,7 +796,7 @@ def _version_info(get=None) -> dict:
 
 
 CLI_COMMANDS = ("lanzar", "sync", "atencion", "status", "export", "publish", "schedule", "google-auth", "freeroam", "backup",
-                "health", "notes", "informe")
+                "health", "notes", "informe", "presentacion")
 
 
 def main(argv: list[str] | None = None) -> None:

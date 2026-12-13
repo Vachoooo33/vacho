@@ -123,6 +123,11 @@ def run(argv: list[str]) -> int:
     inf.add_argument("--month", default=None, help="YYYY-MM (default: last month)")
     inf.add_argument("--title", default=None, help="Default: Informe comercial")
     inf.add_argument("--yes", action="store_true", help="Send it (default: check only, send nothing)")
+    dk = sub.add_parser("presentacion", help="Publish the team's analysis for the month's presentation slides")
+    dk.add_argument("--client")
+    dk.add_argument("--file", required=True, help='JSON file: {"numbers": "…", "crm": "…", "next": "…"}')
+    dk.add_argument("--month", default=None, help="YYYY-MM (default: last month)")
+    dk.add_argument("--yes", action="store_true", help="Send it (default: check only, send nothing)")
     st = sub.add_parser("status", help="Show what the local store holds")
     st.add_argument("--client")
     e = sub.add_parser("export", help="Export a table to data/exports/")
@@ -260,6 +265,11 @@ def run(argv: list[str]) -> int:
         if a.cmd == "informe":
             from .report_doc import publish_doc
             out = publish_doc(reg, a.client, a.file, a.month, a.title, dry_run=not a.yes, confirm=a.yes)
+            _print(out)
+            return 0 if out["ok"] else 1
+        if a.cmd == "presentacion":
+            from .deck_notes import publish_deck_notes
+            out = publish_deck_notes(reg, a.client, a.month, None, a.file, dry_run=not a.yes, confirm=a.yes)
             _print(out)
             return 0 if out["ok"] else 1
         if a.cmd == "notes":

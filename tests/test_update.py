@@ -87,7 +87,7 @@ def test_existing_user_on_main_moves_to_estable_keeping_folder(root):
     cmds = [" ".join(c[1:]) for c in run.calls]
     assert "plugin marketplace remove vacho" in cmds
     assert "plugin marketplace add Vachoooo33/vacho#estable" in cmds
-    assert "plugin install vacho@vacho --config vacho_home=C:/Users/f/vacho" in cmds
+    assert f"plugin install vacho@vacho --config vacho_home={Path('C:/Users/f/vacho')}" in cmds
     assert "tool install --force git+https://github.com/Vachoooo33/vacho@estable" in cmds
     assert "schedule install --at 06:30" in cmds  # keeps the task's time
     assert all(s["ok"] is True for s in out["steps"]) and out["now"].startswith("vacho 99.1.0")

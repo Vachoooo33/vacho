@@ -171,7 +171,7 @@ def test_run_raises_search_budget_within_plan_and_leaves_pmax(home):
     assert gc.sent and all(req.validate_only for req in gc.sent)  # preview = Google validate_only
     assert r["lines"][0]["daily_cap_today"] == round(900 / 23, 2)
     assert any("Meta" in x for x in r["skipped"])
-    assert "EXPERIMENTAL" in (home / "reports/freeroam/cd/2026-12-09_dry_run.md").read_text()
+    assert "EXPERIMENTAL" in (home / "reports/freeroam/cd/2026-12-09_dry_run.md").read_text(encoding="utf-8")
 
 
 class SlowSrc(FakeSrc):
@@ -193,7 +193,7 @@ def test_underspend_without_budget_limit_explains_what_to_explore(home):
     ln = r["lines"][0]
     assert ln["pacing"] == "bajo el plan" and ln["projected_month"] == 320.0
     assert any("82%" in x for x in ln["explore"]) and any("no es el límite" in q for q in r["questions"])
-    assert "Proyección del mes" in (home / "reports/freeroam/cd/2026-12-09_dry_run.md").read_text()
+    assert "Proyección del mes" in (home / "reports/freeroam/cd/2026-12-09_dry_run.md").read_text(encoding="utf-8")
 
 
 def test_plan_used_up_pauses_and_logs(home):
@@ -272,7 +272,7 @@ def test_mode_is_validated_and_efficiency_underspend_points_to_audit(home):
     r = fr.run(Reg(home, SlowSrc(mtd=100), FakeGC()), "cd", today=DEC9)
     assert r["lines"][0]["mode"] == "efficiency" and r["lines"][0]["explore"]
     assert any("auditoría" in q for q in r["questions"])
-    assert "Modo eficiencia" in (home / "reports/freeroam/cd/2026-12-09_dry_run.md").read_text()
+    assert "Modo eficiencia" in (home / "reports/freeroam/cd/2026-12-09_dry_run.md").read_text(encoding="utf-8")
 
 
 # ---- 0.13: GA4 contacts protect keywords ------------------------------------------------
@@ -341,7 +341,7 @@ def test_run_reports_cost_per_contact_and_kept_terms(home, monkeypatch):
     assert cc["cost_per_conversion"] == 12.0 and cc["cost_per_weighted_contact"] == round(600 / 51.2, 2)
     assert any(a["type"] == "kept_by_ga4" for a in r["actions"])
     assert not any(a["type"] == "negative" for a in r["actions"])
-    md = (home / "reports/freeroam/cd/2026-12-09_dry_run.md").read_text()
+    md = (home / "reports/freeroam/cd/2026-12-09_dry_run.md").read_text(encoding="utf-8")
     assert "Contactos 30 días" in md and "por contacto ponderado" in md
 
 
@@ -366,7 +366,7 @@ def test_high_health_alert_stops_raises(home, monkeypatch):
     r = fr.run(Reg(home, FakeSrc(), FakeGC()), "cd", today=DEC9)
     b = next(a for a in r["actions"] if a["type"] == "budget")
     assert b["after"] == b["before"] and "tracking" in b["why"]
-    assert "Alertas de salud" in (home / "reports/freeroam/cd/2026-12-09_dry_run.md").read_text()
+    assert "Alertas de salud" in (home / "reports/freeroam/cd/2026-12-09_dry_run.md").read_text(encoding="utf-8")
 
 
 def test_recent_budget_change_defers_the_not_the_limit_verdict(home):
@@ -458,7 +458,7 @@ def test_portal_plan_lowers_the_line(home, monkeypatch):
     assert ln["daily_cap_today"] == round(600 / 23, 2)
     assert any("las ajusto al portal" in q for q in r["questions"])
     assert r["portal_plan"]["source"] == "portal"
-    md = (home / "reports/freeroam/cd/2026-12-09_dry_run.md").read_text()
+    md = (home / "reports/freeroam/cd/2026-12-09_dry_run.md").read_text(encoding="utf-8")
     assert "Plan del portal" in md and "Ajustada al plan del portal" in md
     assert (home / "plans/cd.portal.json").exists()
 

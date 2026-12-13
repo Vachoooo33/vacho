@@ -43,7 +43,8 @@ def scopes_for(only: str | None) -> tuple[list[str], list[str]]:
 
 def upsert_env(path: Path, values: dict[str, str]) -> list[str]:
     """Set KEY=value in a .env file, replacing an existing (or commented) line, else appending."""
-    lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+    from .config import read_env_text
+    lines = read_env_text(path).splitlines() if path.is_file() else []
     done = []
     for key, val in values.items():
         pat = re.compile(rf"^\s*#?\s*{re.escape(key)}\s*=")
@@ -116,9 +117,9 @@ def authorize(root: Path, oauth_file: str, login_customer_id: str | None = None,
 
 def shadowing_clients(root: Path) -> list[str]:
     """Client profiles whose own refresh token hides the root .env login (names only, no values)."""
-    from dotenv import dotenv_values
+    from .config import env_values
     d = root / "clients"
     if not d.is_dir():
         return []
     return sorted(p.stem for p in d.glob("*.env")
-                  if (dotenv_values(p).get("GOOGLE_ADS_REFRESH_TOKEN") or "").strip())
+                  if (env_values(p).get("GOOGLE_ADS_REFRESH_TOKEN") or "").strip())

@@ -18,6 +18,7 @@ Decisions:
 
 from __future__ import annotations
 
+import io
 import os
 import re
 from dataclasses import dataclass, field
@@ -26,6 +27,28 @@ from pathlib import Path
 from dotenv import dotenv_values
 
 from .errors import ConfigError
+
+
+def read_env_text(path: str | os.PathLike) -> str:
+    """Text of a .env file in whatever encoding Windows left it.
+
+    UTF-8 with or without BOM (Notepad), UTF-16 (PowerShell 5.1 `>` and Out-File) or the old ANSI
+    code page (cp1252). Reading only UTF-8 broke a profile with accents (e.g. CRM_STAGE_NAMES=Agendó)
+    saved by PowerShell, and a BOM glued itself to the first key's name.
+    """
+    raw = Path(path).read_bytes()
+    if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        return raw.decode("utf-16")
+    try:
+        return raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return raw.decode("cp1252", errors="replace")
+
+
+def env_values(path: str | os.PathLike) -> dict[str, str | None]:
+    """dotenv_values() over read_env_text(): {} if the file does not exist."""
+    p = Path(path)
+    return dotenv_values(stream=io.StringIO(read_env_text(p))) if p.is_file() else {}
 
 DEFAULT_META_RESULT_ACTIONS = "onsite_conversion.messaging_conversation_started_7d,lead"
 
@@ -319,7 +342,7 @@ class ClientConfigs:
 
     def __init__(self, root: str | os.PathLike | None = None):
         self.root = Path(root or os.getenv("VACHO_HOME") or Path.cwd())
-        self.base = {k: v for k, v in dotenv_values(self.root / ".env").items() if v is not None}
+        self.base = {k: v for k, v in env_values(self.root / ".env").items() if v is not None}
         for k in GLOBAL_KEYS:
             if os.getenv(k) is not None:
                 self.base.setdefault(k, os.getenv(k))
@@ -367,7 +390,7 @@ class ClientConfigs:
         if name != "default":
             # Empty values in a client profile mean "not set here": the root .env value (e.g.
             # agency-wide Google OAuth credentials) still applies.
-            values.update({k: v for k, v in dotenv_values(self.clients_dir / f"{name}.env").items()
+            values.update({k: v for k, v in env_values(self.clients_dir / f"{name}.env").items()
                            if v and k not in GLOBAL_KEYS | ROOT_ONLY_KEYS})
         return Settings.from_values(values, client=name)
 

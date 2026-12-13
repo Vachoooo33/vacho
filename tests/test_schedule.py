@@ -1,4 +1,4 @@
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import pytest
 
@@ -16,14 +16,15 @@ def test_time_validation():
 def test_windows_script_quotes_paths_and_runs_when_missed():
     ps = schedule.windows_script(Path("C:/Users/O'Brien/vacho"), "C:/py/python.exe", "07:00")
     assert "-StartWhenAvailable" in ps and "'Vacho sync'" in ps
-    assert "'C:/Users/O''Brien/vacho'" in ps  # single quote escaped for PowerShell
+    home = str(Path("C:/Users/O'Brien/vacho"))  # C:\\Users\\… on Windows, C:/Users/… elsewhere
+    assert "'" + home.replace("'", "''") + "'" in ps  # single quote escaped for PowerShell
     assert "'-m vacho sync --log data/logs/sync.log --freeroam'" in ps
     assert "-At '07:00'" in ps
     assert "'Vacho backup'" in ps and "-Weekly -DaysOfWeek Sunday -At '23:00'" in ps
 
 
 def test_cron_line_and_merge_replaces_previous():
-    line = schedule.cron_line(Path("/home/v/my vacho"), "/usr/bin/python3", "6:30")
+    line = schedule.cron_line(PurePosixPath("/home/v/my vacho"), "/usr/bin/python3", "6:30")
     assert line.startswith("30 6 * * * cd '/home/v/my vacho' && '/usr/bin/python3' -m vacho sync")
     sync, backup = line.splitlines()
     assert sync.endswith("# vacho-sync") and backup.startswith("0 23 * * 0 ") and "-m vacho backup" in backup

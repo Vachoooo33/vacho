@@ -172,3 +172,53 @@ def test_portal_gets_real_cost_per_month_with_the_business_words(home):
     assert all(len(r) == 7 for m in out["months"] for r in m["rows"])
     assert not re.search(r"\\d{9}|k\\d{4}", repr(out))  # no phones or contact keys
     assert build_real_cost(reg.store, s, date(2026, 11, 30))["months"][0]["month"] == "2026-11"
+
+
+def _stages(home, reg, sheet=True):
+    """CRM stages as the source of outcomes (0.43): accents and case don't matter."""
+    with (home / "clients/cliente_demo.env").open("a") as f:
+        f.write("CRM_BOOKED_STAGES=Agendado,No asistió a consulta\n"
+                "CRM_WON_STAGES=En evaluacion,EN TRATAMIENTO\n")
+    with reg.store.connect() as con:
+        if not sheet:
+            con.execute("DELETE FROM crm_outcomes")
+        con.execute("UPDATE crm_contacts SET lifecycle = 'Contactado'")
+        for key, stage in (("k0001", "En evaluación"), ("k0002", "En evaluación"), ("k0003", "En evaluación"),
+                           ("k0004", "Agendado"), ("k0005", "No asistió a consulta"),
+                           ("k0007", "En evaluación"), ("k0011", "En tratamiento"),
+                           ("k0021", "En evaluación")):
+            con.execute("UPDATE crm_contacts SET lifecycle = ? WHERE contact_key = ?", [stage, key])
+
+
+def test_real_cost_from_crm_stages_without_a_sheet(home):
+    reg = seed(home)
+    _stages(home, reg, sheet=False)
+    out = tools.real_cost(reg, "cliente_demo", "2026-11")
+    rows = {r["origin"]: r for r in out["rows"]}
+    w1, w2 = rows["Wave1"], rows["Wave2"]
+    assert (w1["leads"], w1["booked"], w1["won"], w1["cost_per_won"]) == (10, 6, 4, 150.0)
+    assert (w2["booked"], w2["won"]) == (2, 2)  # k0011 en tratamiento, k0021 en evaluación
+    assert out["outcome_source"] == "stages" and "revenue" not in w1
+    assert any("current CRM stage" in n for n in out["notes"])
+    from vacho.publish import build_real_cost
+    nov = build_real_cost(reg.store, reg.settings("cliente_demo"), date(2026, 11, 30))["months"][0]
+    assert next(r for r in nov["rows"] if r[0] == "Wave1")[1:5] == [600, 10, 6, 4]
+
+
+def test_the_sheet_wins_over_the_crm_stage(home):
+    """With both, a contact that has sheet rows is counted from the sheet only; the rest by stage."""
+    reg = seed(home)
+    _stages(home, reg)
+    out = tools.real_cost(reg, "cliente_demo", "2026-11")
+    rows = {r["origin"]: r for r in out["rows"]}
+    assert rows["Wave1"]["won"] == 7  # 6 from the sheet + k0007 by stage
+    assert rows["Wave2"]["won"] == 3  # k0021 booked but didn't come in the sheet: its stage doesn't count
+    assert out["outcome_source"] == "sheet+stages"
+
+
+def test_without_stage_settings_only_the_sheet_counts(home):
+    reg = seed(home)
+    with reg.store.connect() as con:
+        con.execute("UPDATE crm_contacts SET lifecycle = 'En evaluación'")
+    out = tools.real_cost(reg, "cliente_demo", "2026-11")
+    assert out["outcome_source"] == "sheet" and {r["origin"]: r for r in out["rows"]}["Wave1"]["won"] == 6

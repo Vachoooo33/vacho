@@ -339,8 +339,9 @@ def _register_store(mcp: FastMCP, reg: Registry) -> None:
         """Real cost per Meta ad set (or campaign/ad) for one month's leads: what those same people did
         within horizon_days, counted once per person: `booked` (the middle step) and `won` (the final
         result the business counts: came to the visit, bought, enrolled…; `stage_names` has the client's
-        words), plus revenue and ROAS if the sheet has a MONTO column; the previous month's cost per
-        final result beside it; and a verdict per row against the account's own average (better,
+        words), plus revenue and ROAS if the sheet has a MONTO column (outcomes come from the sheet and,
+        with CRM_BOOKED_STAGES / CRM_WON_STAGES, from the contacts' current CRM stage: `outcome_source`);
+        the previous month's cost per final result beside it; and a verdict per row against the account's own average (better,
         in_line, costlier, no_wins, small_sample). Use it every month before the brief, so pauses are
         decided by real results, not by conversations. Verdicts are readings: propose changes and act
         only after the user's yes. If `maturing` is set, say the month is not closed yet. Holds no

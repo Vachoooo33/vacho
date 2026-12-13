@@ -439,6 +439,7 @@ def build_bookings(store, s, ref: date) -> dict | None:
     date, as in get_crm_funnel; names are matched to the CRM origin (case and accents ignored).
     Bookings without an ad origin, or not found in Respond.io, go apart as `other`."""
     from .errors import VachoError
+    from .tools import outcome_stages
     end = ref - timedelta(days=(ref.weekday() + 1) % 7)  # last Sunday on or before ref
     try:
         level = store.crm_origin_level(s.client) or "adset"
@@ -449,7 +450,7 @@ def build_bookings(store, s, ref: date) -> dict | None:
         b = end - timedelta(days=7 * i)
         a = b - timedelta(days=6)
         try:
-            f = store.crm_funnel(s.client, a, b, level=level)
+            f = store.crm_funnel(s.client, a, b, level=level, stages=outcome_stages(s))
         except VachoError:
             return None  # no CRM data for this client
         rows, other = [], 0
@@ -488,7 +489,7 @@ def build_real_cost(store, s, ref: date) -> dict | None:
     verdict|None]; totals: [spend, leads, booked, won, revenue|None]. `stages` = the business's own
     words for booked and won (CRM_STAGE_NAMES), so the portal never assumes a kind of business."""
     from .errors import VachoError
-    from .tools import stage_names
+    from .tools import outcome_stages, stage_names
     try:
         level = store.crm_origin_level(s.client) or "adset"
     except Exception:  # noqa: BLE001 - no store yet
@@ -502,7 +503,8 @@ def build_real_cost(store, s, ref: date) -> dict | None:
         start = first
         end = (start.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
         try:
-            f = store.crm_funnel(s.client, start, end, level=level, cohort=True, horizon=REAL_HORIZON)
+            f = store.crm_funnel(s.client, start, end, level=level, cohort=True, horizon=REAL_HORIZON,
+                                 stages=outcome_stages(s))
         except VachoError:
             f = None
         if f and f["totals"]["leads"]:

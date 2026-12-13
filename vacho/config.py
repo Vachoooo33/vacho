@@ -80,6 +80,8 @@ class Settings:
     crm_funnel: list[str] = field(default_factory=list)  # CRM lifecycle stages in funnel order
     crm_markers: dict = field(default_factory=dict)  # YYYY-MM-DD -> change shown on the portal's rate chart
     crm_stage_names: str | None = None  # "Agendó|Asistió": the client's words for the last two steps
+    crm_booked_stages: list[str] = field(default_factory=list)  # CRM stages that count as the middle step
+    crm_won_stages: list[str] = field(default_factory=list)  # CRM stages that count as the final result
     crm_handoff_text: str = "en breve le brindamos"  # AI hand-off phrase for `vacho atencion`
     sensitive_data_auth: str | None = None  # SENSITIVE_DATA_AUTH="Who authorised|YYYY-MM-DD" (conversations)
     publish_start: str | None = None  # YYYY-MM-DD: the portal never shows data before this day
@@ -172,6 +174,8 @@ class Settings:
             crm_funnel=_csv(g("CRM_FUNNEL")),
             crm_markers=_pairs(g("CRM_MARKERS")),
             crm_stage_names=(g("CRM_STAGE_NAMES") or "").strip() or None,
+            crm_booked_stages=_csv(g("CRM_BOOKED_STAGES")),
+            crm_won_stages=_csv(g("CRM_WON_STAGES")),
             crm_handoff_text=g("CRM_HANDOFF_TEXT", "en breve le brindamos"),
             sensitive_data_auth=(g("SENSITIVE_DATA_AUTH") or "").strip() or None,
             crm_sheet_range=g("CRM_SHEET_RANGE", "A1:Z"),

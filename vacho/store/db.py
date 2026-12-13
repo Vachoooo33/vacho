@@ -465,14 +465,50 @@ class Store:
                                WHERE client = ?""", [client]).fetchall()[0]
         return "adset" if n[0] else "campaign" if n[1] else None
 
+    def _outcome_rows(self, con, client: str, stages) -> tuple[str, list, int]:
+        """SQL (and its parameters) for the client's outcomes: the sheet rows and, with
+        stages=(booked, won), one row per contact whose current CRM stage is one of them and that has
+        no sheet row (the sheet wins). Stage names are matched without case or accents. Also returns
+        how many contacts count by stage."""
+        from ..sources.crm import norm_text
+        sheet = ("SELECT date, contact_key, booked, won, amount FROM crm_outcomes "
+                 "WHERE client = ?")
+        booked, won = stages or ([], [])
+        want_won = {norm_text(x) for x in won} - {""}
+        want_all = want_won | ({norm_text(x) for x in booked} - {""})
+        if not want_all:
+            return sheet, [client], 0
+        have = [r[0] for r in con.execute(
+            "SELECT DISTINCT lifecycle FROM crm_contacts WHERE client = ? AND lifecycle IS NOT NULL",
+            [client]).fetchall()]
+        all_vals = [v for v in have if norm_text(v) in want_all]
+        won_vals = [v for v in have if norm_text(v) in want_won] or [""]
+        if not all_vals:
+            return sheet, [client], 0
+        by_stage = """
+            SELECT min(created_date) AS date, contact_key, TRUE AS booked,
+                   bool_or(list_contains(?::VARCHAR[], lifecycle)) AS won, NULL::DOUBLE AS amount
+            FROM crm_contacts
+            WHERE client = ? AND contact_key IS NOT NULL AND list_contains(?::VARCHAR[], lifecycle)
+              AND contact_key NOT IN (SELECT contact_key FROM crm_outcomes
+                                      WHERE client = ? AND contact_key IS NOT NULL)
+            GROUP BY contact_key"""
+        params = [won_vals, client, all_vals, client]
+        n = con.execute(f"SELECT count(*) FROM ({by_stage})", params).fetchall()[0][0]
+        return f"{sheet} UNION ALL {by_stage}", [client] + params, n
+
     def crm_funnel(self, client: str, start: date, end: date, level: str = "campaign",
-                   cohort: bool = False, horizon: int = 60) -> dict:
+                   cohort: bool = False, horizon: int = 60,
+                   stages: tuple[list[str], list[str]] | None = None) -> dict:
         """Leads (Respond.io), sheet entries, booked and won (won = the last step of the funnel: a
         sale closed, a visit kept, a student enrolled…) and Meta spend per origin name. Joins by name because
         the CRM stores names, not ids.
         cohort=True: the leads created in the range and what those same people did within `horizon`
         days of becoming a lead (booked, won, revenue), counted once per person; spend is the
-        range's. That is the real cost per final result of each ad set, comparable month to month."""
+        range's. That is the real cost per final result of each ad set, comparable month to month.
+        stages=(booked, won): CRM lifecycle stage names (CRM_BOOKED_STAGES / CRM_WON_STAGES) that also
+        count as an outcome for contacts with no sheet row, so the funnel works without the sheet. The
+        CRM keeps only the current stage, so such a contact counts once, on its lead date."""
         from ..sources.crm import norm_text
 
         if level not in LEVELS:
@@ -481,13 +517,15 @@ class Store:
             raise ConfigError("The local store is empty.", hint="Run sync_data first.")
         col = f"{level}_name"
         with self.connect() as con:
+            o_sql, o_params, by_stage = self._outcome_rows(con, client, stages)
             leads = con.execute(f"""
                 SELECT {col}, count(*) FROM crm_contacts
                 WHERE client = ? AND created_date BETWEEN ? AND ? GROUP BY 1""",
                 [client, start, end]).fetchall()
             if cohort:  # what this range's leads did afterwards, once per person
                 appts = con.execute(f"""
-                    WITH c AS (SELECT contact_key, min(created_date) AS created,
+                    WITH o AS ({o_sql}),
+                    c AS (SELECT contact_key, min(created_date) AS created,
                                       arg_max({col}, created_date) AS origin
                                FROM crm_contacts WHERE client = ? AND contact_key IS NOT NULL
                                  AND created_date BETWEEN ? AND ? GROUP BY 1)
@@ -496,12 +534,13 @@ class Store:
                            count(DISTINCT a.contact_key) FILTER (WHERE a.won),
                            count(*) FILTER (WHERE a.won IS NULL),
                            sum(a.amount) FILTER (WHERE a.won IS NOT FALSE), count(a.amount)
-                    FROM crm_outcomes a JOIN c USING (contact_key)
-                    WHERE a.client = ? AND a.date BETWEEN c.created AND c.created + CAST(? AS INTEGER)
-                    GROUP BY 1""", [client, start, end, client, horizon]).fetchall()
+                    FROM o a JOIN c USING (contact_key)
+                    WHERE a.date BETWEEN c.created AND c.created + CAST(? AS INTEGER)
+                    GROUP BY 1""", o_params + [client, start, end, horizon]).fetchall()
             else:
                 appts = con.execute(f"""
-                    WITH c AS (SELECT contact_key, arg_max({col}, created_date) AS origin
+                    WITH o AS ({o_sql}),
+                    c AS (SELECT contact_key, arg_max({col}, created_date) AS origin
                                FROM crm_contacts WHERE client = ? AND contact_key IS NOT NULL
                                GROUP BY 1)
                     SELECT CASE WHEN c.contact_key IS NULL THEN '__unmatched' ELSE c.origin END,
@@ -509,11 +548,11 @@ class Store:
                            count(*) FILTER (WHERE a.won),
                            count(*) FILTER (WHERE a.won IS NULL),
                            sum(a.amount) FILTER (WHERE a.won IS NOT FALSE), count(a.amount)
-                    FROM crm_outcomes a LEFT JOIN c USING (contact_key)
-                    WHERE a.client = ? AND a.date BETWEEN ? AND ? GROUP BY 1""",
-                    [client, client, start, end]).fetchall()
-            entries_until = con.execute("SELECT max(date) FROM crm_outcomes WHERE client = ?",
-                                     [client]).fetchall()[0][0]
+                    FROM o a LEFT JOIN c USING (contact_key)
+                    WHERE a.date BETWEEN ? AND ? GROUP BY 1""",
+                    o_params + [client, start, end]).fetchall()
+            entries_until = con.execute(f"WITH o AS ({o_sql}) SELECT max(date) FROM o",
+                                        o_params).fetchall()[0][0]
             spend = con.execute(f"""
                 SELECT {col}, sum(spend), any_value(currency) FROM fact_daily
                 WHERE client = ? AND platform = 'meta' AND level = ? AND date BETWEEN ? AND ?
@@ -619,8 +658,10 @@ class Store:
         extra: dict = {}
         if cohort:
             extra = outcome_verdicts(out, tot, end, horizon, entries_until)
+        source = "sheet+stages" if counts[1] and by_stage else "stages" if by_stage else "sheet"
         return {
             "client": client, "level": level, "currency": currency, "totals": tot, "rows": out, **extra,
+            "outcome_source": source,
             "data_quality": {
                 "leads_without_origin_pct": div(100 * no_origin.get("leads", 0), tot["leads"]),
                 "entries_not_found_in_crm_pct":
@@ -634,7 +675,10 @@ class Store:
                       "date, both inside the range: a lead from late last month that booked this "
                       "month counts here as a booking, not as a lead.",
                       "booked = sheet rows not marked 'no' in the booked column; won = rows "
-                      "marked yes."]),
+                      "marked yes."]) + ([] if source == "sheet" else [
+                      "Contacts with no sheet row count by their current CRM stage (CRM_BOOKED_STAGES / "
+                      "CRM_WON_STAGES), once, on their lead date: the CRM does not say when the stage "
+                      "changed, so the horizon does not apply to them."]),
         }
 
     def export(self, client: str, table: str, start: date, end: date, fmt: str = "csv") -> dict:

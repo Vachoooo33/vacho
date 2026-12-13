@@ -257,9 +257,17 @@ def quick_view(reg: Registry, client=None, level="campaign", platform=None, max_
 def crm_funnel(reg: Registry, client=None, date_range="last_30d", level="campaign") -> dict:
     s = reg.settings(client)
     dr = _dr(reg, s, date_range)
-    out = reg.store.crm_funnel(s.client, dr.start, dr.end, level)
+    out = reg.store.crm_funnel(s.client, dr.start, dr.end, level, stages=outcome_stages(s))
     out["date_range"] = dr.as_dict()
     return out
+
+
+def outcome_stages(s) -> tuple[list[str], list[str]] | None:
+    """CRM_BOOKED_STAGES / CRM_WON_STAGES: the CRM stages that count as the middle step and the final
+    result for contacts the outcomes sheet doesn't have (or for every contact, with no sheet)."""
+    if not (s.crm_booked_stages or s.crm_won_stages):
+        return None
+    return list(s.crm_booked_stages), list(s.crm_won_stages)
 
 
 def stage_names(s) -> dict:
@@ -291,10 +299,12 @@ def real_cost(reg: Registry, client=None, month=None, level="adset", horizon=60)
         return d, d.replace(day=calendar.monthrange(d.year, d.month)[1])
 
     start, end = bounds(first)
-    out = reg.store.crm_funnel(s.client, start, end, level, cohort=True, horizon=horizon)
+    st = outcome_stages(s)
+    out = reg.store.crm_funnel(s.client, start, end, level, cohort=True, horizon=horizon, stages=st)
     p_start, p_end = bounds((first - timedelta(days=1)).replace(day=1))
     try:
-        prev = reg.store.crm_funnel(s.client, p_start, p_end, level, cohort=True, horizon=horizon)
+        prev = reg.store.crm_funnel(s.client, p_start, p_end, level, cohort=True, horizon=horizon,
+                                    stages=st)
     except Exception:  # noqa: BLE001 — no CRM data that month: just no comparison
         prev = None
     if prev:

@@ -13,6 +13,8 @@
                                                    Respond.io response times per agent (read-only report)
     vacho lanzar [--client NAME] [--mes YYYY-MM] [--execute --reason TEXT]
                                                    Meta: launch the month from the tracker (always paused)
+    vacho update [--canal estable|beta] [--dry-run]
+                                                   plugin + terminal command + daily task, in one go
     vacho google-auth [--oauth-file secrets/google-oauth-client.json] [--mcc 123-456-7890]
 
 Without --client, sync runs for every configured client.
@@ -159,6 +161,10 @@ def run(argv: list[str]) -> int:
     la.add_argument("--mes", help="YYYY-MM (default: this month)")
     la.add_argument("--execute", action="store_true", help="Create in Meta (default: check and plan only)")
     la.add_argument("--reason", default="", help="Required with --execute (goes to the changelog)")
+    up = sub.add_parser("update", help="Update the plugin, the terminal command and the daily task in one go")
+    up.add_argument("--canal", choices=["estable", "beta"], default=None,
+                    help="estable (default) or beta (main); saved as VACHO_CANAL in the root .env")
+    up.add_argument("--dry-run", action="store_true", help="Show what would run, change nothing")
     ga = sub.add_parser("google-auth", help="Authorise Google (Ads, GA4, Sheets) once (saves to .env, prints no secret)")
     ga.add_argument("--oauth-file", default="secrets/google-oauth-client.json")
     ga.add_argument("--mcc", help="Your manager account id; saved as GOOGLE_ADS_LOGIN_CUSTOMER_ID")
@@ -172,6 +178,11 @@ def run(argv: list[str]) -> int:
             from .google_auth import authorize
             _print(authorize(reg.configs.root.resolve(), a.oauth_file, a.mcc, only=a.only))
             return 0
+        if a.cmd == "update":
+            from .update import update
+            out = update(reg.configs.root, a.canal, reg.configs.base, dry_run=a.dry_run)
+            _print(out)
+            return 0 if all(st.get("ok") is not False for st in out["steps"]) else 1
         if a.cmd == "schedule":
             from . import schedule
             home = reg.configs.root.resolve()

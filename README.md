@@ -19,7 +19,7 @@ Corre **en tu PC**: tus tokens y datos no pasan por ningún servidor intermedio.
 La forma más fácil es el instalador de [crowbar.pe/vacho](https://crowbar.pe/vacho/): lo puede correr Claude por ti, sin terminal ni cuenta de GitHub. A mano, necesitas [uv](https://docs.astral.sh/uv/) y, en Claude Code:
 
 ```bash
-/plugin marketplace add Vachoooo33/vacho
+/plugin marketplace add Vachoooo33/vacho#estable
 ```
 
 ```bash
@@ -29,6 +29,14 @@ La forma más fácil es el instalador de [crowbar.pe/vacho](https://crowbar.pe/v
 Al instalar te pide la **carpeta de Vacho**: donde vivirán `.env`, `clients/` y `data/` en tu PC (por ejemplo `Documentos/vacho`). Después corre `/vacho:setup` y te guía paso a paso: credenciales de solo lectura, primer sync y sync diario automático. Para conectar tus cuentas por primera vez, sigue [docs/CONECTAR.md](docs/CONECTAR.md): Meta, GA4, Google Ads y Respond.io, paso a paso y sin experiencia técnica.
 
 Skills incluidas: `/vacho:reporte-semanal`, `/vacho:auditoria-utm`, `/vacho:fatiga-creativa`, `/vacho:comparar-periodos` y `/vacho:setup`.
+
+**Actualizar:** desde tu carpeta de Vacho, en la terminal:
+
+```bash
+vacho update
+```
+
+Actualiza el plugin, el comando `vacho` y la tarea diaria de una vez, y te dice qué cambió. Después reinicia Claude Code (o `/reload-plugins`). Hay dos canales: **estable** (por defecto: lo que ya corrió al menos una semana con clientes reales) y **beta** (`main`, donde se desarrolla en vivo): `vacho update --canal beta` o `--canal estable` lo cambia y lo recuerda.
 
 ## Instalar en Claude Desktop
 

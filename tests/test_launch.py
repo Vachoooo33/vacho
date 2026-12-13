@@ -404,13 +404,14 @@ def test_version_info():
 
         def json(self):
             return {"version": self.v}
-    assert _version_info(lambda u, timeout: R(__version__))["up_to_date"] is True
-    old = _version_info(lambda u, timeout: R("99.0.0"))
+    assert _version_info(lambda u, timeout: R(__version__), {})["up_to_date"] is True
+    old = _version_info(lambda u, timeout: R("99.0.0"), {})
     assert old["up_to_date"] is False and "update" in old
 
     def boom(u, timeout):
         raise OSError("offline")
-    assert _version_info(boom) == {"installed": __version__, "latest": None, "up_to_date": None}
+    assert _version_info(boom, {}) == {"installed": __version__, "latest": None, "channel": "estable",
+                                       "up_to_date": None}
 
 
 class NoMonthMeta(FakeMeta):

@@ -192,6 +192,22 @@ Tip para Meta: en los URL parameters del anuncio usa `utm_source=facebook&utm_me
 
 ---
 
+## Actualizar y canales (0.38)
+
+Un solo comando, desde tu carpeta de Vacho:
+
+```bash
+vacho update
+```
+
+1. **Plugin de Claude Code:** `claude plugin marketplace update` y `claude plugin update`. Si el marketplace sigue otra rama que la del canal, lo quita, lo vuelve a agregar con `Vachoooo33/vacho#<rama>` y reinstala el plugin con la misma carpeta de Vacho.
+2. **Comando de terminal:** `uv tool install --force "git+https://github.com/Vachoooo33/vacho@<rama>"`.
+3. **Tarea diaria:** si hay una, la vuelve a instalar con la misma hora, apuntando a la copia nueva.
+
+En Windows, `vacho.exe` no se puede reemplazar mientras corre: los pasos 2 y 3 siguen en una ventana nueva de PowerShell en cuanto termina el comando, con registro en `data/logs/update.log`. Si no hay `claude` o `uv`, te dice qué hacer a mano. `--dry-run` muestra los pasos sin cambiar nada. Al final, reinicia Claude Code (o `/reload-plugins`).
+
+**Canales:** `estable` (por defecto) es la rama `estable`: lo que ya corrió al menos una semana con clientes reales. `beta` es `main`, donde se desarrolla en vivo. `vacho update --canal beta` (o `estable`) cambia de canal y lo guarda como `VACHO_CANAL` en el `.env` de la raíz. `vacho --version`, `/vacho:version` y `data_status` avisan cuando hay una versión nueva en tu canal y qué trae (sale de las líneas de este roadmap).
+
 ## Almacén local (raw data)
 
 Vacho puede guardar tu data en un archivo **DuckDB en tu PC** (`data/vacho.duckdb`). Así no le preguntas a la API cada vez: Claude consulta la copia local, que es rápida, guarda historia y sirve aunque una plataforma esté caída. Nada de esto sale de tu máquina.
@@ -250,7 +266,7 @@ Para backfills grandes usa la terminal: desde Claude, un sync de 180 días a niv
 vacho schedule install --at 07:00
 ```
 
-Corre desde tu carpeta de Vacho y sincroniza todos los clientes cada día. En Windows crea la tarea "Vacho sync" en el Programador de tareas, que se ejecuta en cuanto prendes la PC si se perdió la hora. En Mac y Linux agrega una línea de cron. Cada corrida deja una línea en `data/logs/sync.log`, con estados y conteos, nunca credenciales. `vacho schedule show` muestra lo que se instalaría y `vacho schedule remove` lo quita. Después de actualizar Vacho, vuelve a correr `install`.
+Corre desde tu carpeta de Vacho y sincroniza todos los clientes cada día. En Windows crea la tarea "Vacho sync" en el Programador de tareas, que se ejecuta en cuanto prendes la PC si se perdió la hora. En Mac y Linux agrega una línea de cron. Cada corrida deja una línea en `data/logs/sync.log`, con estados y conteos, nunca credenciales. `vacho schedule show` muestra lo que se instalaría y `vacho schedule remove` lo quita. `vacho update` la vuelve a apuntar a la copia nueva y conserva su hora.
 
 Ojo con Google: mientras la app OAuth esté en modo *Testing*, el refresh token vence a los 7 días y el sync de Google Ads se cae. Publica la app (pásala a producción). Mientras Google no la verifique, al autorizar puede aparecer la pantalla de "app no verificada", que puedes aceptar para tus propias cuentas.
 

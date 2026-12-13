@@ -184,7 +184,7 @@ def build_server(registry: Registry | None = None) -> FastMCP:
     def vacho_version() -> dict:
         """Vacho's installed version and the latest published one on GitHub (3-second check; if it
         fails, latest is null). Answer in one line: installed, latest, and whether to update."""
-        return _version_info()
+        return _version_info(base=reg.configs.base)
 
     @mcp.tool(annotations=STORE)
     @_clear_errors
@@ -238,7 +238,11 @@ def _register_store(mcp: FastMCP, reg: Registry) -> None:
     def data_status(client: Client = None) -> dict:
         """What the local store holds: date coverage and row counts per client, platform and
         level, plus the last sync runs and their errors."""
-        return tools.data_status(reg, client)
+        out = tools.data_status(reg, client)
+        hint = _update_hint(reg.configs.base)
+        if hint and isinstance(out, dict):
+            out["vacho_update"] = hint
+        return out
 
     @mcp.tool(annotations=STORE)
     @_clear_errors
@@ -772,30 +776,45 @@ def _register_gads_writes(mcp: FastMCP, reg: Registry) -> None:
                                              dry_run, confirm, reason)
 
 
-LATEST_URL = "https://raw.githubusercontent.com/Vachoooo33/vacho/main/.claude-plugin/plugin.json"
-
-
-def _vkey(v: str) -> tuple:
-    return tuple(int(x) if x.isdigit() else 0 for x in str(v).split("."))
-
-
-def _version_info(get=None) -> dict:
-    import requests
-    latest = None
+def _version_info(get=None, base: dict | None = None) -> dict:
+    """Installed version vs the latest on this PC's channel (VACHO_CANAL: estable by default)."""
+    from .update import CHANNELS, channel, latest_version, release_notes, vkey
     try:
-        r = (get or requests.get)(LATEST_URL, timeout=3)
-        if r.status_code == 200:
-            latest = r.json().get("version")
-    except Exception:  # noqa: BLE001 — offline or blocked: say unknown, never fail
-        latest = None
-    out = {"installed": __version__, "latest": latest,
-           "up_to_date": None if not latest else _vkey(__version__) >= _vkey(latest)}
+        ch = channel(base if base is not None else _root_env())
+    except Exception:  # noqa: BLE001 — a typo in VACHO_CANAL must not break the version check
+        ch = "estable"
+    latest = latest_version(CHANNELS[ch], get)
+    out = {"installed": __version__, "latest": latest, "channel": ch,
+           "up_to_date": None if not latest else vkey(__version__) >= vkey(latest)}
     if out["up_to_date"] is False:
-        out["update"] = "/plugin marketplace update vacho → /plugin → vacho → actualizar → /reload-plugins"
+        out["update"] = "vacho update (en la terminal, desde tu carpeta de Vacho)"
+        out["notes"] = release_notes(CHANNELS[ch], __version__, latest, get, limit=5)
     return out
 
 
-CLI_COMMANDS = ("lanzar", "sync", "atencion", "status", "export", "publish", "schedule", "google-auth", "freeroam", "backup",
+_HINT: dict = {}
+
+
+def _update_hint(base: dict | None, get=None, now=None) -> str | None:
+    """One line when a newer Vacho is out on this PC's channel; checked at most every 12 h."""
+    import time
+    t = now if now is not None else time.time()
+    if "at" not in _HINT or t - _HINT["at"] > 12 * 3600:
+        v = _version_info(get, base or {})
+        _HINT.update(at=t, text=(f"Hay Vacho {v['latest']} (tienes {v['installed']}): corre `vacho update` "
+                                 "en la terminal, desde tu carpeta de Vacho.") if v["up_to_date"] is False else None)
+    return _HINT["text"]
+
+
+def _root_env() -> dict:
+    try:
+        from .config import ClientConfigs
+        return ClientConfigs().base
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+CLI_COMMANDS = ("update", "lanzar", "sync", "atencion", "status", "export", "publish", "schedule", "google-auth", "freeroam", "backup",
                 "health", "notes", "informe", "presentacion")
 
 

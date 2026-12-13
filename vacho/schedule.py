@@ -125,3 +125,32 @@ def show(home: Path, at: str = "07:00", python: str | None = None,
         return {"system": "Windows Task Scheduler", "publish": publish,
                 "powershell": windows_script(home, python, at, publish)}
     return {"system": "cron", "publish": publish, "line": cron_line(home, python, at, publish)}
+
+
+def time_from_cron(text: str) -> str | None:
+    """HH:MM of the daily `# vacho-sync` line (not the backup one), or None."""
+    for ln in text.splitlines():
+        if ln.rstrip().endswith(TAG):
+            parts = ln.split()
+            if len(parts) > 2 and parts[0].isdigit() and parts[1].isdigit():
+                return f"{int(parts[1]):02d}:{int(parts[0]):02d}"
+    return None
+
+
+def current_time() -> str | None:
+    """HH:MM of the installed daily task, or None if there is none (used by `vacho update`)."""
+    try:
+        return _current_time()
+    except OSError:  # no crontab / PowerShell on this machine: there is no task to keep
+        return None
+
+
+def _current_time() -> str | None:
+    if sys.platform == "win32":
+        r = _run(["powershell", "-NoProfile", "-Command",
+                  f"$t = Get-ScheduledTask -TaskName {_ps_quote(TASK)} -ErrorAction SilentlyContinue; "
+                  "if ($t) { ([datetime]$t.Triggers[0].StartBoundary).ToString('HH:mm') }"])
+        at = (r.stdout or "").strip()
+        return at if r.returncode == 0 and TIME_RE.match(at) else None
+    r = _run(["crontab", "-l"])
+    return time_from_cron(r.stdout) if r.returncode == 0 else None

@@ -306,7 +306,7 @@ Luego, desde Claude: *"¿qué anuncios traen resultados reales?"* → `get_crm_f
 - Respond.io y el Sheet se sincronizan siempre juntos, para que ambos usen la misma llave del código.
 - El cruce con la inversión es por **nombre** (sin tildes ni mayúsculas), porque el CRM guarda nombres. Si renombras un anuncio en Meta, el cruce se rompe para ese anuncio; lo ideal es que el workflow guarde también el ID del anuncio.
 - En `get_crm_funnel`, leads se cuentan por fecha de creación del contacto y filas por la fecha del Sheet: no es un cohorte (`get_real_cost` sí lo es).
-- Nada de esto se publica al portal todavía.
+- Desde 0.42, `vacho publish` manda al portal el costo real de los 3 últimos meses completos (solo agregados: inversión, leads, los dos pasos, ingreso y la lectura de cada conjunto) con las palabras de `CRM_STAGE_NAMES`.
 
 ### Tiempos de respuesta por agente (0.17)
 

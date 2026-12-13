@@ -146,7 +146,7 @@ def test_crm_sync_and_funnel(home):
     assert a1["spend"] == 450 and a1["cost_per_won"] == 450 and a1["cost_per_booked"] == 225
     assert rows["Video a2"]["leads"] == 1 and rows["Video a2"]["booked"] == 0
     assert rows["(sin origen de anuncio)"]["leads"] == 1
-    assert rows["(cita sin contacto en Respond.io)"]["entries"] == 1  # the +34 contact
+    assert rows["(fila sin contacto en Respond.io)"]["entries"] == 1  # the +34 contact
     t = f["totals"]
     assert (t["leads"], t["entries"], t["booked"], t["won"]) == (4, 3, 2, 1)
     assert f["currency"] == "PEN" and f["data_quality"]["leads_without_origin_pct"] == 25.0

@@ -153,3 +153,22 @@ def test_profile_keys_from_before_0_41_still_work(home):
         f.write("CRM_SHEET_COL_ATTENDED=¿VINO?\nCRM_SHEET_COL_BRANCH=LOCAL\n")
     cols = ClientConfigs(home).settings("cliente_demo").crm_sheet_cols
     assert (cols["won"], cols["location"]) == ("¿VINO?", "LOCAL")
+
+
+def test_portal_gets_real_cost_per_month_with_the_business_words(home):
+    from vacho.publish import build_real_cost
+    reg = seed(home)
+    with (home / "clients/cliente_demo.env").open("a") as f:
+        f.write("CRM_STAGE_NAMES=Visitó|Compró\n")
+    s = reg.settings("cliente_demo")
+    out = build_real_cost(reg.store, s, date(2026, 12, 3))  # December is not over: Nov, Oct, Sep
+    assert out["stages"] == ["Visitó", "Compró"] and out["horizon"] == 60
+    nov, oct_ = out["months"][0], out["months"][1]
+    assert (nov["month"], oct_["month"]) == ("2026-11", "2026-10")
+    w1 = next(r for r in nov["rows"] if r[0] == "Wave1")
+    assert w1[1:5] == [600, 10, 6, 6] and w1[5] == 700.0 and w1[6] == "better"
+    assert nov["totals"][0] == 1950 and nov["avg"] == round(1950 / 9, 2)
+    assert nov["complete_on"] == "2027-01-29"  # still maturing
+    assert all(len(r) == 7 for m in out["months"] for r in m["rows"])
+    assert not re.search(r"\\d{9}|k\\d{4}", repr(out))  # no phones or contact keys
+    assert build_real_cost(reg.store, s, date(2026, 11, 30))["months"][0]["month"] == "2026-11"

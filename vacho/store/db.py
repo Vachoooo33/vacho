@@ -564,7 +564,7 @@ class Store:
             key = keyof(name)
             if key in current:  # always show the name it has today in Meta Ads Manager
                 name, meta_name = current[key], True
-            label = {"__unmatched": "(cita sin contacto en Respond.io)",
+            label = {"__unmatched": "(fila sin contacto en Respond.io)",
                      "__no_origin": "(sin origen de anuncio)"}.get(key, name)
             r = rows.setdefault(key, {"origin": label.strip(), "spend": 0.0, "leads": 0,
                                       "entries": 0, "booked": 0, "won": 0,

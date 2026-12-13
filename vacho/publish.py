@@ -350,6 +350,9 @@ def build_workspace(reg, client: str | None = None, days: int = 180, detail: str
     bookings = build_bookings(store, s, min(last, complete))
     if bookings:
         ws["bookings"] = bookings
+    real = build_real_cost(store, s, min(last, complete))
+    if real:
+        ws["real_cost"] = real
     attention = build_attention(store, s)
     if attention:
         ws["attention"] = attention
@@ -451,7 +454,7 @@ def build_bookings(store, s, ref: date) -> dict | None:
             return None  # no CRM data for this client
         rows, other = [], 0
         for r in f["rows"]:
-            if r["origin"].startswith("("):  # (sin origen de anuncio) / (cita sin contacto en Respond.io)
+            if r["origin"].startswith("("):  # (sin origen de anuncio) / (fila sin contacto en Respond.io)
                 other += r["booked"]
                 continue
             if r["spend"] or r["booked"]:
@@ -462,12 +465,73 @@ def build_bookings(store, s, ref: date) -> dict | None:
         weeks.append({"end": b.isoformat(), "rows": rows[:BOOKING_ROWS], "other": other})
     if not any(w["rows"] for w in weeks):
         return None
-    out = {"level": level, "weeks": weeks}
+    from .tools import stage_names
+    names = stage_names(s)
+    out = {"level": level, "weeks": weeks, "stages": [names["booked"][:30], names["won"][:30]]}
     shown = {r[0] for w in weeks for r in w["rows"]}
     pairs = sorted([k, v] for k, v in parents.items() if k in shown)
     if pairs:  # campaign of each ad set: the portal groups the rows by it (rows stay 5 long)
         out["parents"] = pairs[:BOOKING_PARENTS]
     return out
+
+
+REAL_MONTHS = 3
+REAL_ROWS = 25
+REAL_HORIZON = 60
+VERDICT_CODES = ("better", "in_line", "costlier", "no_wins", "small_sample")
+
+
+def build_real_cost(store, s, ref: date) -> dict | None:
+    """Real cost per ad set (or campaign, as the CRM origin allows) for the last REAL_MONTHS complete
+    months, newest first: each month's leads and what those same people did within REAL_HORIZON days
+    (cohort, as get_real_cost). Aggregates only. Rows: [name, spend, leads, booked, won, revenue|None,
+    verdict|None]; totals: [spend, leads, booked, won, revenue|None]. `stages` = the business's own
+    words for booked and won (CRM_STAGE_NAMES), so the portal never assumes a kind of business."""
+    from .errors import VachoError
+    from .tools import stage_names
+    try:
+        level = store.crm_origin_level(s.client) or "adset"
+    except Exception:  # noqa: BLE001 - no store yet
+        return None
+    # the month of `ref` counts only when ref is its last day
+    first = ref.replace(day=1)
+    if (ref + timedelta(days=1)).month == ref.month:
+        first = (first - timedelta(days=1)).replace(day=1)
+    months = []
+    for _ in range(REAL_MONTHS):
+        start = first
+        end = (start.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
+        try:
+            f = store.crm_funnel(s.client, start, end, level=level, cohort=True, horizon=REAL_HORIZON)
+        except VachoError:
+            f = None
+        if f and f["totals"]["leads"]:
+            has_rev = "revenue" in f["totals"]
+            rows, other = [], 0
+            for r in f["rows"]:
+                if r["origin"].startswith("("):  # no ad origin / not found in Respond.io
+                    other += r["won"]
+                    continue
+                if r["spend"] or r["won"]:
+                    v = r.get("verdict")
+                    rows.append([r["origin"][:120], round(r["spend"], 2), r["leads"], r["booked"], r["won"],
+                                 round(r["revenue"], 2) if has_rev else None,
+                                 v if v in VERDICT_CODES else None])
+            rows.sort(key=lambda x: (-x[1], -x[4]))
+            t = f["totals"]
+            mat = f.get("maturing")
+            months.append({"month": start.strftime("%Y-%m"),
+                           "complete_on": mat["complete_on"] if mat else None,
+                           "avg": f.get("average_cost_per_won"),
+                           "totals": [t["spend"], t["leads"], t["booked"], t["won"],
+                                      t["revenue"] if has_rev else None],
+                           "rows": rows[:REAL_ROWS], "other": other})
+        first = (first - timedelta(days=1)).replace(day=1)
+    if not any(m["rows"] for m in months):
+        return None
+    names = stage_names(s)
+    return {"level": level, "horizon": REAL_HORIZON, "stages": [names["booked"][:30], names["won"][:30]],
+            "months": months}
 
 
 def build_attention(store, s) -> dict | None:
@@ -602,6 +666,9 @@ def publish(reg, client: str | None = None, days: int | None = None, dry_run: bo
                "bookings": None if not ws.get("bookings") else {
                    "weeks": len(ws["bookings"]["weeks"]), "last_week_end": ws["bookings"]["weeks"][0]["end"],
                    "adsets": len(ws["bookings"]["weeks"][0]["rows"])},
+               "real_cost": None if not ws.get("real_cost") else {
+                   "months": [m["month"] for m in ws["real_cost"]["months"]],
+                   "rows": len(ws["real_cost"]["months"][0]["rows"]), "stages": ws["real_cost"]["stages"]},
                "attention": None if not ws.get("attention") else {
                    "weeks": len(ws["attention"]["weeks"]), "last_week_end": ws["attention"]["weeks"][0][0]},
                "crm": None if not ws.get("crm") else {

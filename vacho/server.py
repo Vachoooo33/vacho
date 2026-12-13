@@ -55,6 +55,9 @@ Any kind of business (clinic, shop, school…): call the steps by stage_names, n
 audit_google_ads is a read-only account audit: ask the user its scope first (whole account,
 campaign types or one campaign; campaign by campaign or not), the period and the goal.
 publish_report sends daily totals to the client portal; it defaults to dry_run=True.
+Client context (0.44): before recommending messages, conversations, flows or how the team answers,
+call get_client_context and follow its `rule` (who answers first: person, bot or AI agent; its rules;
+existing flows). Never assume there is no bot or automation; ask if the file does not say.
 Team notes: suggest_notes finds breaks in the data and the account changes behind them; show
 them, write the cause in plain words, and save with add_notes only the lines the user approves.
 Tracker (0.22): read_tracker shows the month's rows of the client's trafficker sheet with checks;
@@ -445,6 +448,35 @@ def _register_notes(mcp: FastMCP, reg: Registry) -> None:
         portal after the next publish). Call it ONLY with lines the user approved in this
         conversation, word for word. If one line is bad, nothing is saved. Then offer to publish."""
         return notes.add_notes(reg, client, lines)
+
+    @mcp.tool(annotations=STORE)
+    @_clear_errors
+    def get_client_context(client: Client = None) -> dict:
+        """The client's context file (clients/<client>.contexto.md on this PC): what it sells, how
+        customers arrive, who answers first (a person, a bot or an AI agent), the conversation rules,
+        the flows that already exist, what counts as a result and the restrictions. Call it BEFORE
+        recommending anything about messages, conversations, follow-ups, flows or how the team
+        answers, and follow `rule`: say what the file says about the current flow and what it does
+        not; if `missing_conversation` is not empty, ask before proposing texts."""
+        from . import context
+        return context.read_context(reg, client)
+
+    @mcp.tool(annotations=LOCAL)
+    @_clear_errors
+    def save_client_context(sections: Annotated[dict[str, str], Field(description=(
+                                "Sections to write, by key: negocio, canales, atencion, reglas, flujos, "
+                                "resultado, restricciones, notas. Short facts and rules, max 3000 characters "
+                                "each. An empty string clears a section."))],
+                            client: Client = None,
+                            replace: Annotated[bool, Field(description=(
+                                "True rewrites the file with only these sections; default False changes "
+                                "only the sections given."))] = False) -> dict:
+        """Save the client's context file on this PC (clients/<client>.contexto.md; the previous one
+        stays as .bak). Call it ONLY with text the user approved in this conversation. Never put
+        credentials or personal data of the business's customers (names, phones) in it: a text that
+        looks like a credential is refused."""
+        from . import context
+        return context.save_context(reg, client, sections, replace)
 
 
 Month = Annotated[str | None, Field(description="YYYY-MM; default this month")]
@@ -862,7 +894,7 @@ def _root_env() -> dict:
 
 
 CLI_COMMANDS = ("update", "lanzar", "sync", "atencion", "status", "export", "publish", "schedule", "google-auth", "freeroam", "backup",
-                "health", "notes", "informe", "presentacion")
+                "health", "notes", "informe", "presentacion", "contexto")
 
 
 def main(argv: list[str] | None = None) -> None:

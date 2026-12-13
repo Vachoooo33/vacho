@@ -6,6 +6,8 @@ argument-hint: "[cliente] [AAAA-MM]"
 
 Responde en el idioma del usuario (español o inglés). Reply in the user's language (Spanish or English).
 
+**Antes de recomendar mensajes, flujos o atención (0.44):** llama a `get_client_context`. Di en una línea qué dice la ficha sobre quién responde primero (persona, bot o agente de IA), sus reglas y los flujos que ya existen, y qué no dice. Si `missing_conversation` no está vacío, pregunta antes de proponer textos u ofrece `/vacho:contexto`. Nunca asumas que no hay un bot o una automatización porque los datos no la muestran.
+
 # Informe comercial del mes
 
 Argumentos: `$ARGUMENTS`. Cliente (si hay varios, pregunta) y mes `AAAA-MM` (por defecto, el mes pasado).

@@ -6,6 +6,8 @@ argument-hint: "[cliente] [AAAA-MM]"
 
 Responde en el idioma del usuario (español o inglés). Reply in the user's language (Spanish or English).
 
+**Antes de recomendar mensajes, flujos o atención (0.44):** llama a `get_client_context`. Di en una línea qué dice la ficha sobre quién responde primero (persona, bot o agente de IA), sus reglas y los flujos que ya existen, y qué no dice. Si `missing_conversation` no está vacío, pregunta antes de proponer textos u ofrece `/vacho:contexto`. Nunca asumas que no hay un bot o una automatización porque los datos no la muestran.
+
 **Antes del brief (0.41):** si el cliente tiene CRM, corre primero `/vacho:costo-real` del mes pasado: qué conjunto copiar, subir o revisar sale de los resultados reales que trajo (ventas, visitas, inscritos…), no de las conversaciones.
 
 # Lanzar el mes desde el tracker

@@ -150,6 +150,9 @@ def run(argv: list[str]) -> int:
     at.add_argument("--semanal", action="store_true",
                     help="Weekly team board for the portal (aggregates only): computes the weeks still missing")
     at.add_argument("--to", dest="end", help="YYYY-MM-DD, last creation day (default: yesterday)")
+    cx = sub.add_parser("contexto", help="Client context file (who answers, rules, flows): show it or create the template")
+    cx.add_argument("--client")
+    cx.add_argument("--crear", action="store_true", help="Write the empty template if the file does not exist yet")
     nt = sub.add_parser("notes", help="Team notes for the portal: suggest them from the data, list, add")
     nt.add_argument("action", choices=["suggest", "list", "add"])
     nt.add_argument("--client")
@@ -285,6 +288,10 @@ def run(argv: list[str]) -> int:
             out = publish_deck_notes(reg, a.client, a.month, None, a.file, dry_run=not a.yes, confirm=a.yes)
             _print(out)
             return 0 if out["ok"] else 1
+        if a.cmd == "contexto":
+            from . import context
+            _print(context.create_template(reg, a.client) if a.crear else context.read_context(reg, a.client))
+            return 0
         if a.cmd == "notes":
             from . import notes
             if a.action == "suggest":

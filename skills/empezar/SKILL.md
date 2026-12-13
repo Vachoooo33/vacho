@@ -18,6 +18,7 @@ Vacho conecta tus cuentas de anuncios con Claude: baja cada día los datos de **
 - **Negocio, no solo plataforma:** si conectas el CRM, costo por lead y por resultado real (cita, venta, matrícula: lo que cuente el negocio).
 - **Ordenar y cambiar con cuidado:** nombres en lote (`/vacho:nombres`), textos de anuncios (`/vacho:editar-anuncios`), lanzar el mes desde tu tracker (`/vacho:lanzar-mes`). Todo en pausa y con ensayo primero.
 - **Para el cliente:** informe del mes y presentación (`/vacho:informe-comercial`, `/vacho:presentacion`), y notas del equipo (`/vacho:notas`) en el portal, si trabajas con CROWBAR.
+- **Que Claude conozca al negocio:** la ficha de contexto (`/vacho:contexto`) dice quién responde los mensajes (persona, bot o agente de IA), con qué reglas y qué flujos ya existen, para que las recomendaciones no vayan a ciegas.
 - **Exportar** a Excel o Power BI, y consultas libres sobre tus datos.
 
 ## 3. En qué paso vas

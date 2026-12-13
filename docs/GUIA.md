@@ -452,6 +452,16 @@ Los ids salen de la auditoría: los términos traen `campaign_id` y `ad_group_id
 
 ---
 
+## Ficha de contexto del cliente (0.44)
+
+Los datos de anuncios y del CRM dicen qué pasó, no cómo responde el negocio. Sin eso, Claude rellena el hueco con consejos genéricos ("manda un primer mensaje amable") aunque ya exista un bot o un agente de IA con sus propias reglas. La ficha lo evita.
+
+- Vive solo en tu PC: `clients/<cliente>.contexto.md`, en Markdown, junto al perfil del cliente. No es un perfil: `list_clients` la ignora.
+- Secciones: qué vende y a quién, cómo llega el cliente, quién responde primero (persona, bot o agente de IA), reglas de la conversación, flujos que ya existen, qué cuenta como resultado, restricciones y notas. Las líneas que empiezan con `>` son ayudas y no cuentan como contenido.
+- Se llena con `/vacho:contexto` (unas preguntas y Claude guarda con tu "sí") o a mano: `vacho contexto --crear` deja la plantilla. `vacho contexto` muestra qué falta.
+- `save_client_context` cambia solo las secciones que le pasas y deja la versión anterior como `.bak`. Rechaza textos que parecen credenciales. No pongas datos personales de clientes finales.
+- Las skills de lanzar el mes, informe comercial y costo real llaman a `get_client_context` antes de recomendar mensajes, flujos o atención: dicen qué sabe la ficha y qué no, y preguntan si falta quién responde, sus reglas o los flujos.
+
 ## Lanzar el mes en Meta desde el tracker (0.22)
 
 El equipo y el cliente ya trabajan en un Google Sheet de piezas (el "tracker"): una fila por pieza con la campaña del mes ("AON DICIEMBRE"), el nombre del asset tal como se verá en Meta, el link de Drive, hasta 5 textos principales, la fecha de fin, el status y el preview. Vacho lo lee y lanza el mes.

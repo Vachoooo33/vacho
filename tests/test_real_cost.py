@@ -1,4 +1,4 @@
-"""Cost per attended patient per ad set for a month's leads (cohort), with a verdict per ad set."""
+"""Real cost per final result per ad set for a month's leads (cohort), with a verdict per ad set."""
 
 from datetime import date, timedelta
 
@@ -53,33 +53,35 @@ def seed(home, amounts=True):
     return reg
 
 
-def test_cost_per_patient_by_ad_set_with_verdicts(home):
-    out = tools.patient_cost(seed(home), "clinica_demo", "2026-11")
+def test_real_cost_by_ad_set_with_verdicts(home):
+    out = tools.real_cost(seed(home), "clinica_demo", "2026-11")
     rows = {r["origin"]: r for r in out["rows"]}
     w1, w2, w3 = rows["Wave1"], rows["Wave2"], rows["Wave3"]
-    assert (w1["leads"], w1["attended"], w1["cost_per_attended"]) == (10, 6, 100.0)  # the repeat visit counts once
-    assert (w2["leads"], w2["booked"], w2["attended"], w2["cost_per_attended"]) == (11, 4, 3, 300.0)
-    assert (w3["leads"], w3["attended"]) == (9, 0)
-    assert out["average_cost_per_attended"] == round(1950 / 9, 2)
-    assert (w1["verdict"], w2["verdict"], w3["verdict"]) == ("better", "costlier", "no_patients")
+    assert (w1["leads"], w1["won"], w1["cost_per_won"]) == (10, 6, 100.0)  # the repeat visit counts once
+    assert (w2["leads"], w2["booked"], w2["won"], w2["cost_per_won"]) == (11, 4, 3, 300.0)
+    assert (w3["leads"], w3["won"]) == (9, 0)
+    assert out["average_cost_per_won"] == round(1950 / 9, 2)
+    assert (w1["verdict"], w2["verdict"], w3["verdict"]) == ("better", "costlier", "no_wins")
+    assert not any("attended" in k for r in out["rows"] for k in r)  # generic words outside the store
+    assert out["stage_names"] == {"booked": "Agendó", "won": "Concretó"}
     assert w1["revenue"] == 700.0 and w1["roas"] == round(700 / 600, 2)
     assert out["totals"]["revenue"] == 1000.0  # Wave1 7 visits + Wave2 3; the no-show's MONTO doesn't count
     assert out["maturing"]["complete_on"] == "2027-01-29"
     assert out["month"] == "2026-11" and out["previous"]["month"] == "2026-10"
-    assert w1["prev_cost_per_attended"] == 500.0  # October: S/500 and one patient
+    assert w1["prev_cost_per_won"] == 500.0  # October: S/500 and one final result
 
 
 def test_small_sample_and_no_revenue_column(home):
-    out = tools.patient_cost(seed(home, amounts=False), "clinica_demo", "2026-11", horizon=4)
+    out = tools.real_cost(seed(home, amounts=False), "clinica_demo", "2026-11", horizon=4)
     rows = {r["origin"]: r for r in out["rows"]}
-    assert rows["Wave1"]["attended"] == 6 and rows["Wave2"]["attended"] == 0  # Wave2 came on day 5
-    assert rows["Wave2"]["verdict"] == "no_patients" and "revenue" not in rows["Wave1"] and "roas" not in out["totals"]
+    assert rows["Wave1"]["won"] == 6 and rows["Wave2"]["won"] == 0  # Wave2 came on day 5
+    assert rows["Wave2"]["verdict"] == "no_wins" and "revenue" not in rows["Wave1"] and "roas" not in out["totals"]
 
 
 def test_month_must_be_well_formed(home):
     from vacho.errors import InputError
     with pytest.raises(InputError):
-        tools.patient_cost(seed(home), "clinica_demo", "noviembre")
+        tools.real_cost(seed(home), "clinica_demo", "noviembre")
 
 
 def test_sheet_reads_tipo_and_monto():
@@ -96,3 +98,10 @@ def test_sheet_reads_tipo_and_monto():
                                         ("no pagó", None), ("-5", None)])
 def test_parse_amount(raw, value):
     assert parse_amount(raw) == value
+
+
+def test_stage_names_use_the_business_words(home):
+    with (home / "clients/clinica_demo.env").open("a") as f:
+        f.write("CRM_STAGE_NAMES=Visitó|Compró\n")
+    out = tools.real_cost(seed(home), "clinica_demo", "2026-11")
+    assert out["stage_names"] == {"booked": "Visitó", "won": "Compró"}

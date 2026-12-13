@@ -248,7 +248,7 @@ def quick_view(reg: Registry, client=None, level="campaign", platform=None, max_
             "data_until": str(last) if last else None,
             "source": "local store (run sync_data to refresh)",
             "notes": ["trend: cost per result of the last 7 days vs the last 30 (±20%).",
-                      "results follow each platform's definition; for patients use get_crm_funnel.",
+                      "results follow each platform's definition; for business results use get_crm_funnel or get_real_cost.",
                       "Meta campaigns that optimise for ThruPlays, views, reach/impressions, clicks or engagement "
                       "show that unit in result_type and its cost (impressions: CPM, per 1,000); the platform "
                       "totals' cost_per_result leaves their spend out and by_goal has them apart. Never add units."]}
@@ -262,9 +262,27 @@ def crm_funnel(reg: Registry, client=None, date_range="last_30d", level="campaig
     return out
 
 
-def patient_cost(reg: Registry, client=None, month=None, level="adset", horizon=60) -> dict:
-    """Cost per attended patient per ad set (or campaign/ad) for one month's leads (cohort), with
-    the previous month beside it and a verdict against the account's own average."""
+REAL_KEYS = {"attended": "won", "attended_unknown": "won_unknown", "cost_per_attended": "cost_per_won",
+             "average_cost_per_attended": "average_cost_per_won"}
+
+
+def _generic(d: dict) -> dict:
+    """The store says `attended` (its first client was a clinic); outside it, the final step is `won`."""
+    return {REAL_KEYS.get(k, k): v for k, v in d.items()}
+
+
+def stage_names(s) -> dict:
+    """The client's own words for the middle and final step (CRM_STAGE_NAMES="Agendó|Asistió",
+    "Visitó|Compró", "Se inscribió|Se matriculó"…); generic ones by default."""
+    mid, _, last = (s.crm_stage_names or "").partition("|")
+    return {"booked": mid.strip() or "Agendó", "won": last.strip() or "Concretó"}
+
+
+def real_cost(reg: Registry, client=None, month=None, level="adset", horizon=60) -> dict:
+    """Real cost per ad set (or campaign/ad): one month's leads and what those same people did
+    afterwards (the middle step and the final result the business counts), with the previous month
+    beside it and a verdict against the account's own average. Any business: the steps are named by
+    CRM_STAGE_NAMES."""
     import calendar
     from datetime import date, timedelta
     from .errors import InputError
@@ -282,7 +300,11 @@ def patient_cost(reg: Registry, client=None, month=None, level="adset", horizon=
         return d, d.replace(day=calendar.monthrange(d.year, d.month)[1])
 
     start, end = bounds(first)
-    out = reg.store.crm_funnel(s.client, start, end, level, cohort=True, horizon=horizon)
+    out = _generic(reg.store.crm_funnel(s.client, start, end, level, cohort=True, horizon=horizon))
+    out["rows"] = [_generic(r) for r in out["rows"]]
+    out["totals"] = _generic(out["totals"])
+    out["data_quality"] = {("won_not_filled_pct" if k == "attended_not_filled_pct" else k): v
+                           for k, v in out["data_quality"].items()}
     p_start, p_end = bounds((first - timedelta(days=1)).replace(day=1))
     try:
         prev = reg.store.crm_funnel(s.client, p_start, p_end, level, cohort=True, horizon=horizon)
@@ -293,9 +315,10 @@ def patient_cost(reg: Registry, client=None, month=None, level="adset", horizon=
         for r in out["rows"]:
             p = by_origin.get(r["origin"])
             if p and p.get("cost_per_attended") is not None:
-                r["prev_cost_per_attended"] = p["cost_per_attended"]
-        out["previous"] = {"month": p_start.strftime("%Y-%m"), "totals": prev["totals"],
-                           "average_cost_per_attended": prev.get("average_cost_per_attended")}
+                r["prev_cost_per_won"] = p["cost_per_attended"]
+        out["previous"] = {"month": p_start.strftime("%Y-%m"), "totals": _generic(prev["totals"]),
+                           "average_cost_per_won": prev.get("average_cost_per_attended")}
+    out["stage_names"] = stage_names(s)
     out["month"] = start.strftime("%Y-%m")
     out["date_range"] = {"start": str(start), "end": str(end)}
     return out

@@ -6,7 +6,7 @@ argument-hint: "[cliente] [AAAA-MM]"
 
 Responde en el idioma del usuario (español o inglés). Reply in the user's language (Spanish or English).
 
-**Antes del brief (0.41):** si el cliente tiene CRM, corre primero `/vacho:costo-paciente` del mes pasado: qué conjunto copiar, subir o revisar sale de los pacientes que trajo, no de las conversaciones.
+**Antes del brief (0.41):** si el cliente tiene CRM, corre primero `/vacho:costo-real` del mes pasado: qué conjunto copiar, subir o revisar sale de los resultados reales que trajo (ventas, visitas, inscritos…), no de las conversaciones.
 
 # Lanzar el mes desde el tracker
 

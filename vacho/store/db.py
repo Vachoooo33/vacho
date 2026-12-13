@@ -451,11 +451,12 @@ class Store:
 
     def crm_funnel(self, client: str, start: date, end: date, level: str = "campaign",
                    cohort: bool = False, horizon: int = 60) -> dict:
-        """Leads (Respond.io), appointments and attended patients (sheet) and Meta spend per
-        origin name. Joins by name because the CRM stores names, not ids.
+        """Leads (Respond.io), appointments and attended (sheet: the last step of the funnel, e.g. a patient
+        who came, a buyer, a student who enrolled) and Meta spend per origin name. Joins by name because
+        the CRM stores names, not ids.
         cohort=True: the leads created in the range and what those same people did within `horizon`
         days of becoming a lead (booked, attended, revenue), counted once per person; spend is the
-        range's. That is the cost per patient of each ad set, comparable month to month."""
+        range's. That is the real cost per final result of each ad set, comparable month to month."""
         from ..sources.crm import norm_text
 
         if level not in LEVELS:
@@ -601,7 +602,7 @@ class Store:
         spend_only = [r["origin"] for r in out if r["spend"] and not (r["leads"] or r["booked"])]
         extra: dict = {}
         if cohort:
-            extra = patient_verdicts(out, tot, end, horizon, appt_until)
+            extra = outcome_verdicts(out, tot, end, horizon, appt_until)
         return {
             "client": client, "level": level, "currency": currency, "totals": tot, "rows": out, **extra,
             "data_quality": {
@@ -692,19 +693,21 @@ def _apply_goals(rows: list[dict], totals: list[dict], goals: dict) -> None:
                         for k, u in by_unit.items()}
 
 
-MIN_PATIENTS = 3  # fewer attended patients than this: too few to compare an ad set
+MIN_WINS = 3  # fewer final results than this: too few to compare an ad set
+# Business-agnostic on purpose: the final step is whatever the business counts (came to the visit,
+# bought, enrolled, signed). CRM_STAGE_NAMES gives it the client's own words.
 VERDICTS = {
-    "better": "cuesta 20% o menos que el promedio por paciente",
-    "in_line": "dentro de ±25% del promedio por paciente",
-    "costlier": "cuesta 25% o más que el promedio por paciente",
-    "no_patients": "gastó 2 pacientes promedio o más y no trajo ninguno",
-    "small_sample": f"menos de {MIN_PATIENTS} pacientes: muy pocos para comparar",
+    "better": "cuesta 20% o menos que el promedio por resultado final",
+    "in_line": "dentro de ±25% del promedio por resultado final",
+    "costlier": "cuesta 25% o más que el promedio por resultado final",
+    "no_wins": "gastó lo de 2 resultados finales promedio o más y no trajo ninguno",
+    "small_sample": f"menos de {MIN_WINS} resultados finales: muy pocos para comparar",
 }
 
 
-def patient_verdicts(rows: list[dict], tot: dict, end: date, horizon: int, appt_until) -> dict:
+def outcome_verdicts(rows: list[dict], tot: dict, end: date, horizon: int, appt_until) -> dict:
     """One verdict per ad set (or campaign/ad) of a cohort funnel against the account's own cost per
-    attended patient. A verdict is a reading, never an action: pausing is the user's call."""
+    final result (`attended` in the store). A verdict is a reading, never an action: pausing is the user's call."""
     from datetime import timedelta
     paid = [r for r in rows if r["spend"] > 0 and not r["origin"].startswith("(")]
     sp, att = sum(r["spend"] for r in paid), sum(r["attended"] for r in paid)
@@ -714,8 +717,8 @@ def patient_verdicts(rows: list[dict], tot: dict, end: date, horizon: int, appt_
         if avg is None:
             r["verdict"] = "small_sample"
         elif r["attended"] == 0:
-            r["verdict"] = "no_patients" if r["spend"] >= 2 * avg else "small_sample"
-        elif r["attended"] < MIN_PATIENTS:
+            r["verdict"] = "no_wins" if r["spend"] >= 2 * avg else "small_sample"
+        elif r["attended"] < MIN_WINS:
             r["verdict"] = "small_sample"
         else:
             ratio = cpa / avg
@@ -726,15 +729,15 @@ def patient_verdicts(rows: list[dict], tot: dict, end: date, horizon: int, appt_
     maturing = None
     if appt_until is None or appt_until < matured_on:
         maturing = {"complete_on": str(matured_on), "appointments_until": str(appt_until) if appt_until else None,
-                    "note": f"Las citas de estos leads se cuentan hasta {horizon} días después de que escribieron; "
-                            "algunas todavía no llegan, así que pacientes e ingresos van a subir."}
+                    "note": f"Lo que hacen estos leads se cuenta hasta {horizon} días después de que escribieron; "
+                            "algunas todavía no llegan, así que los resultados finales e ingresos van a subir."}
     unknown = tot.get("attended_unknown", 0)
     return {"mode": "cohort", "horizon_days": horizon, "average_cost_per_attended": avg,
             "maturing": maturing, "verdict_legend": VERDICTS,
             "cohort_notes": [
                 f"Cohort: leads created in the range and what those same people did within {horizon} days "
-                "(booked and attended counted once per person; revenue = MONTO of visits not marked as no-show); "
+                "(booked and won counted once per person; revenue = MONTO of rows not marked as a no-show); "
                 "spend is the range's Meta spend.",
-                "Verdicts compare each ad set's cost per attended patient with the account's own average; "
+                "Verdicts compare each ad set's cost per final result with the account's own average; "
                 "they are a reading, not an action: propose, and pause only with the user's yes.",
-            ] + ([f"{unknown} appointments have 'acudió' empty: attended may be undercounted."] if unknown else [])}
+            ] + ([f"{unknown} rows have the final-step column empty: won may be undercounted."] if unknown else [])}

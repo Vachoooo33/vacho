@@ -48,9 +48,10 @@ only whether each variable is set. If one is shown by mistake, treat it as expos
 Local store: sync_data pulls daily data (campaign, ad set and ad level) into a DuckDB file
 on this PC; get_stored_performance, query_data and export_data read it without calling the
 APIs. Check data_status for coverage before answering from the store; sync if it is stale.
-get_crm_funnel joins ad spend with CRM leads, bookings and attended patients (business
-outcomes): prefer it over platform results when CRM data exists. get_patient_cost: cost per attended
-patient per ad set for a month's leads, with a verdict; use it before each month's brief.
+get_crm_funnel joins ad spend with CRM leads, bookings and the final result the business counts
+(business outcomes): prefer it over platform results when CRM data exists. get_real_cost: real cost
+per final result per ad set for a month's leads, with a verdict; use it before each month's brief.
+Any kind of business: call the steps by stage_names, never assume a clinic.
 audit_google_ads is a read-only account audit: ask the user its scope first (whole account,
 campaign types or one campaign; campaign by campaign or not), the period and the goal.
 publish_report sends daily totals to the client portal; it defaults to dry_run=True.
@@ -320,29 +321,31 @@ def _register_store(mcp: FastMCP, reg: Registry) -> None:
                        level: Annotated[Literal["campaign", "adset", "ad"], Field(
                            description="Origin level to group by.")] = "campaign") -> dict:
         """Business funnel per ad origin from the local store: Meta spend, leads (Respond.io
-        contacts), booked appointments and attended patients (clinic sheet), with cost per
-        lead, per booking and per attended patient, plus data-quality gaps (leads without
+        contacts), booked and attended (the sheet's last step: patients who came, buyers…), with cost per
+        lead, per booking and per final result, plus data-quality gaps (leads without
         origin, bookings not found in Respond.io, attended not filled). Run sync_data with
         platforms=['meta','crm'] first. Holds no names or phone numbers."""
         return tools.crm_funnel(reg, client, date_range, level)
 
     @mcp.tool(annotations=STORE)
     @_clear_errors
-    def get_patient_cost(month: Annotated[str | None, Field(description=(
+    def get_real_cost(month: Annotated[str | None, Field(description=(
                              "Month of the leads, YYYY-MM (default: last month)."))] = None,
                          client: Client = None,
                          level: Annotated[Literal["campaign", "adset", "ad"], Field(
                              description="Origin level (default: ad set).")] = "adset",
                          horizon_days: Annotated[int, Field(ge=7, le=180, description=(
                              "Days after a lead writes in during which its booking and visit count."))] = 60) -> dict:
-        """Cost per attended patient per Meta ad set (or campaign/ad) for one month's leads: those
-        people's bookings, visits and, if the sheet has a MONTO column, revenue and ROAS, counted
-        once per person within horizon_days; the previous month's cost per patient beside it; and a
-        verdict per row against the account's own average (better, in_line, costlier, no_patients,
-        small_sample). Use it every month before the brief, so pauses are decided by patients, not by
-        conversations. Verdicts are readings: propose changes and act only after the user's yes. If
-        `maturing` is set, say that the month is not closed yet. Holds no names or phone numbers."""
-        return tools.patient_cost(reg, client, month, level, horizon_days)
+        """Real cost per Meta ad set (or campaign/ad) for one month's leads: what those same people did
+        within horizon_days, counted once per person: `booked` (the middle step) and `won` (the final
+        result the business counts: came to the visit, bought, enrolled…; `stage_names` has the client's
+        words), plus revenue and ROAS if the sheet has a MONTO column; the previous month's cost per
+        final result beside it; and a verdict per row against the account's own average (better,
+        in_line, costlier, no_wins, small_sample). Use it every month before the brief, so pauses are
+        decided by real results, not by conversations. Verdicts are readings: propose changes and act
+        only after the user's yes. If `maturing` is set, say the month is not closed yet. Holds no
+        names or phone numbers."""
+        return tools.real_cost(reg, client, month, level, horizon_days)
 
     @mcp.tool(annotations=PUBLISH)
     @_clear_errors

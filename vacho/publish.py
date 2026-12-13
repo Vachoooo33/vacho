@@ -130,6 +130,33 @@ def campaign_types(con, client: str, start: date, last: date) -> dict[tuple, str
     return {k: v[:40] for k, v in out.items()}
 
 
+# What a campaign is for, by its type: the portal measures each campaign by its own goal when the
+# user filters by type (a ThruPlay campaign in ThruPlays, cost per ThruPlay and VTR; an awareness
+# one in impressions and CPM). Meta only; anything else keeps the account's result.
+OBJECTIVE_UNIT = {
+    "THRUPLAY": "thruplays",
+    "TWO_SECOND_CONTINUOUS_VIDEO_VIEWS": "video_views", "VIDEO_VIEWS": "video_views",
+    "REACH": "impressions", "IMPRESSIONS": "impressions", "AD_RECALL_LIFT": "impressions",
+    "BRAND_AWARENESS": "impressions", "OUTCOME_AWARENESS": "impressions",
+    "LINK_CLICKS": "link_clicks", "OUTCOME_TRAFFIC": "link_clicks",
+    "LANDING_PAGE_VIEWS": "landing_page_views",
+    "POST_ENGAGEMENT": "engagement",
+}
+
+
+def _objective_value(unit: str, imp, thru, vv, lpv, eng, link, has_extra: bool):
+    """The row's count in its campaign's unit; None when the store doesn't have it (ThruPlays
+    synced before 0.37: a re-sync of those days fills them in)."""
+    if unit == "impressions":
+        return float(imp or 0)
+    if not has_extra:
+        return None
+    if unit == "thruplays":
+        return None if thru is None else float(thru)
+    return float({"video_views": vv, "landing_page_views": lpv, "engagement": eng,
+                  "link_clicks": link}[unit] or 0)
+
+
 def build_detail(con, client: str, account_index: dict, start: date, last: date,
                  level: str = "ad") -> dict | None:
     """Campaign / ad set / ad breakdown for the accounts in account_index ({(platform,
@@ -141,13 +168,23 @@ def build_detail(con, client: str, account_index: dict, start: date, last: date,
     levels = DETAIL_LEVELS[:DETAIL_LEVELS.index(level) + 1]
     rows = con.execute(
         "SELECT platform, account_id, level, entity_kind, entity_id, entity_name, campaign_id, "
-        "adset_id, date, spend, impressions, clicks, results FROM fact_daily "
+        "adset_id, date, spend, impressions, clicks, results, "
+        "TRY_CAST(json_extract_string(extra, '$.thruplays') AS DOUBLE), "
+        "TRY_CAST(json_extract_string(extra, '$.actions.video_view') AS DOUBLE), "
+        "TRY_CAST(json_extract_string(extra, '$.actions.landing_page_view') AS DOUBLE), "
+        "TRY_CAST(json_extract_string(extra, '$.actions.post_engagement') AS DOUBLE), "
+        "TRY_CAST(json_extract_string(extra, '$.link_clicks') AS DOUBLE), "
+        "json_extract(extra, '$.actions') IS NOT NULL FROM fact_daily "
         "WHERE client = ? AND date BETWEEN ? AND ? AND level IN (SELECT unnest(?)) "
         "AND (coalesce(spend,0) > 0 OR coalesce(impressions,0) > 0 OR coalesce(clicks,0) > 0 "
         "OR coalesce(results,0) > 0) ORDER BY date",
         [client, start, last, list(levels)]).fetchall()
     ents: dict[tuple, dict] = {}
-    for plat, acc, lvl, kind, eid, name, cid, sid, d, sp, imp, clk, res in rows:
+    types = campaign_types(con, client, start, last)
+    units = {k: OBJECTIVE_UNIT[v] for k, v in types.items() if k[0] == "meta" and v in OBJECTIVE_UNIT}
+    missing: set[tuple] = set()  # campaigns with a day the store can't measure in their unit
+    for (plat, acc, lvl, kind, eid, name, cid, sid, d, sp, imp, clk, res,
+         thru, vv, lpv, eng, link, has_extra) in rows:
         if (plat, acc) not in account_index or not eid:
             continue
         k = (plat, acc, lvl, str(eid))
@@ -156,7 +193,13 @@ def build_detail(con, client: str, account_index: dict, start: date, last: date,
         e["name"] = name or e["name"]  # latest non-empty name wins (rows come by date)
         e["spend"] += sp or 0
         e["imp"] += imp or 0
-        e["rows"].append(((d - start).days, sp, imp, clk, res))
+        ck = (plat, acc, str(cid if lvl != "campaign" else eid))
+        obj = None
+        if ck in units:
+            obj = _objective_value(units[ck], imp, thru, vv, lpv, eng, link, has_extra)
+            if obj is None:
+                missing.add(ck)
+        e["rows"].append(((d - start).days, sp, imp, clk, res, obj))
 
     kept: set[tuple] = set()
     omitted = {}
@@ -171,7 +214,7 @@ def build_detail(con, client: str, account_index: dict, start: date, last: date,
         if len(cand) > MAX_ENTITIES[lvl]:
             omitted[lvl] = len(cand) - MAX_ENTITIES[lvl]
 
-    types = campaign_types(con, client, start, last)
+    units = {k: u for k, u in units.items() if k not in missing}
     out_accounts, total_rows = [], 0
     for (plat, acc), idx in sorted(account_index.items(), key=lambda x: x[1]):
         order = [k for lvl in levels for k in sorted(
@@ -187,11 +230,17 @@ def build_detail(con, client: str, account_index: dict, start: date, last: date,
             elif e["level"] == "ad":
                 parent = pos.get((plat, acc, "adset", str(e["adset"])), -1)
             ent = [LEVEL_CODE[e["level"]], parent, (e["name"] or k[3])[:120], k[3][:40]]
-            if e["level"] == "campaign" and types.get((plat, acc, k[3])):
-                ent.append(types[(plat, acc, k[3])])  # campaign type, for the portal's filter
+            ck = (plat, acc, k[3] if e["level"] == "campaign" else str(e["campaign"]))
+            if e["level"] == "campaign" and types.get(ck):
+                ent.append(types[ck])  # campaign type, for the portal's filter
+                if ck in units:
+                    ent.append(units[ck])  # what it's measured in (0.37)
             entities.append(ent)
-            for day, sp, imp, clk, res in e["rows"]:
-                drows.append([pos[k], day, _num(sp), int(imp or 0), int(clk or 0), _num(res)])
+            for day, sp, imp, clk, res, obj in e["rows"]:
+                row = [pos[k], day, _num(sp), int(imp or 0), int(clk or 0), _num(res)]
+                if ck in units:
+                    row.append(_num(obj))  # the day's count in the campaign's own unit
+                drows.append(row)
         if entities:
             total_rows += len(drows)
             out_accounts.append({"account": idx, "entities": entities, "rows": drows})
@@ -200,7 +249,10 @@ def build_detail(con, client: str, account_index: dict, start: date, last: date,
     if total_rows > MAX_ROWS:
         raise InputError(f"The breakdown has {total_rows} rows (max {MAX_ROWS}).",
                          hint="Publish fewer days or detail='adset'.")
-    return {"level": level, "accounts": out_accounts, "omitted": omitted}
+    resync = sorted({ents[k]["name"] or k[3] for k in kept if k[2] == "campaign" and k[:2] + (k[3],) in missing})
+    return {"level": level, "accounts": out_accounts, "omitted": omitted,
+            "by_goal": {"campaigns": len({k for k in units if (k[0], k[1]) in account_index}),
+                        "needs_resync": resync[:10]}}
 
 
 def build_workspace(reg, client: str | None = None, days: int = 180, detail: str = "ad") -> dict:
@@ -562,7 +614,12 @@ def publish(reg, client: str | None = None, days: int | None = None, dry_run: bo
                          :DETAIL_LEVELS.index(det["level"]) + 1]},
         "rows": sum(len(a["rows"]) for a in det["accounts"]),
         "omitted": det["omitted"],
+        "by_goal": det.get("by_goal"),
     }
+    if det and det.get("by_goal", {}).get("needs_resync"):
+        summary["hint"] = ("Some ThruPlay campaigns were synced before Vacho 0.37 and have no ThruPlays "
+                           "stored: run `vacho sync --range <their dates>` and publish again to see them "
+                           "measured in ThruPlays in the portal.")
     summary["payload_kb"] = round(len(json.dumps(built, separators=(",", ":"))) / 1024, 1)
     if dry_run:
         return {"dry_run": True, **summary}

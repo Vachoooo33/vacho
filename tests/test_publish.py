@@ -270,6 +270,45 @@ def test_campaign_type_goes_with_each_campaign(home):
     assert all(len(e) == 4 for e in acc["entities"] if e[0] != "c")  # only campaigns carry a type
 
 
+def test_each_campaign_is_measured_by_its_own_goal(home):
+    reg = seeded(home)
+    with reg.store.connect() as con:  # every Meta campaign optimises for ThruPlay: 7 per row, synced with 0.37
+        con.execute("UPDATE fact_daily SET extra = json_object('optimization_goal', 'THRUPLAY', 'thruplays', 7, "
+                    "'actions', json_object('video_view', 30)) WHERE client = 'clinica_demo' AND platform = 'meta'")
+    det = publish.build_workspace(reg, "clinica_demo", days=14)["detail"]
+    (acc,) = det["accounts"]
+    camps = {i for i, e in enumerate(acc["entities"]) if e[0] == "c"}
+    assert camps and all(acc["entities"][i][4:] == ["THRUPLAY", "thruplays"] for i in camps)
+    assert all(len(e) == 4 for e in acc["entities"] if e[0] != "c")
+    assert acc["rows"] and all(len(r) == 7 and r[6] == 7 for r in acc["rows"])  # ad sets and ads too
+    assert det["by_goal"] == {"campaigns": len(camps), "needs_resync": []}
+
+    with reg.store.connect() as con:  # synced before 0.37: no ThruPlays stored → no unit, ask for a re-sync
+        con.execute("UPDATE fact_daily SET extra = json_object('optimization_goal', 'THRUPLAY', 'actions', "
+                    "json_object()) WHERE client = 'clinica_demo' AND platform = 'meta'")
+    det = publish.build_workspace(reg, "clinica_demo", days=14)["detail"]
+    (acc,) = det["accounts"]
+    assert all(len(e) == 5 for e in acc["entities"] if e[0] == "c") and all(len(r) == 6 for r in acc["rows"])
+    assert det["by_goal"]["campaigns"] == 0 and det["by_goal"]["needs_resync"]
+
+    with reg.store.connect() as con:  # awareness: impressions, always in the store
+        con.execute("UPDATE fact_daily SET extra = json_object('optimization_goal', 'REACH') "
+                    "WHERE client = 'clinica_demo' AND platform = 'meta'")
+    det = publish.build_workspace(reg, "clinica_demo", days=14)["detail"]
+    (acc,) = det["accounts"]
+    assert all(r[6] == r[3] for r in acc["rows"])
+
+
+def test_meta_rows_keep_thruplays_and_zero_when_meta_leaves_them_out():
+    from vacho.dates import DateRange
+    from vacho.sources.meta import BASE_FIELDS, normalize_meta_row
+    assert "video_thruplay_watched_actions" in BASE_FIELDS
+    dr = DateRange(date(2026, 12, 1), date(2026, 12, 1), "x")
+    row = {"campaign_id": "1", "spend": "3", "video_thruplay_watched_actions": [{"action_type": "video_view", "value": "12"}]}
+    assert normalize_meta_row(row, "campaign", [], dr, True).extra["thruplays"] == 12
+    assert normalize_meta_row({"campaign_id": "1"}, "campaign", [], dr, True).extra["thruplays"] == 0
+
+
 def test_campaign_types_google_channel_and_meta_objective_fallback():
     import duckdb
     con = duckdb.connect()

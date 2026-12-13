@@ -57,7 +57,7 @@ def meta_fact(client: str, account: str, level: str, raw: dict, result_actions: 
         "results": p.results, "result_type": p.result_type, "conversions_value": None,
         "extra": to_json({k: p.extra.get(k) for k in ("link_clicks", "frequency", "leads",
                                                       "messaging_conversations_started",
-                                                      "actions", "objective", "optimization_goal")}),
+                                                      "thruplays", "actions", "objective", "optimization_goal")}),
         "synced_at": synced,
     }
 

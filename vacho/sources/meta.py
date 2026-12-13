@@ -22,7 +22,7 @@ from .meta_http import MetaReadClient
 LEVELS = {"campaign", "adset", "ad"}
 BASE_FIELDS = ["account_currency", "campaign_id", "campaign_name", "spend", "impressions", "reach",
                "frequency", "cpm", "ctr", "cpc", "clicks", "inline_link_clicks", "actions",
-               "cost_per_action_type", "date_start", "date_stop"]
+               "cost_per_action_type", "video_thruplay_watched_actions", "date_start", "date_stop"]
 LEVEL_FIELDS = {"campaign": [], "adset": ["adset_id", "adset_name"],
                 "ad": ["adset_id", "adset_name", "ad_id", "ad_name"]}
 MESSAGING = "onsite_conversion.messaging_conversation_started_7d"
@@ -77,6 +77,8 @@ def normalize_meta_row(row: dict, level: str, result_actions: list[str], dr: Dat
             "link_clicks": _num(row.get("inline_link_clicks"), int),
             "messaging_conversations_started": actions.get(MESSAGING, 0.0),
             "leads": actions.get("lead", 0.0),
+            # Meta leaves the field out on days without ThruPlays: requested, so missing = 0
+            "thruplays": sum(_actions(row.get("video_thruplay_watched_actions")).values()),
             "actions": actions,
             "cost_per_action_type": cpa,
         },

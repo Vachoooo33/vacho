@@ -1,0 +1,49 @@
+# --- Secrets: never commit ---
+.env
+.env.*
+!.env.example
+clients/*
+!clients/_template.env.example
+secrets/
+*.json
+!.claude-plugin/plugin.json
+!.claude-plugin/marketplace.json
+*.pem
+*.p12
+*.key
+*token*
+!**/*token*.py
+google-ads.yaml
+googleads.yaml
+
+# --- Local data: client data stays on your machine ---
+changelog/
+data/
+*.duckdb
+*.duckdb.wal
+*.parquet
+logs/
+*.log
+*.csv
+
+# --- Build / packaging ---
+dist/
+build/
+*.zip
+*.egg-info/
+
+# --- Python / tooling ---
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+
+# --- OS / editors ---
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/

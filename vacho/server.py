@@ -1,0 +1,804 @@
+"""Vacho MCP server (FastMCP).
+
+Transport: stdio by default → runs locally on your machine, launched by
+Claude Desktop / Claude Code. Your tokens, client profiles and changelog
+never leave your PC except to call Meta/Google APIs directly.
+"""
+
+from __future__ import annotations
+
+import functools
+import logging
+import sys
+from typing import Annotated, Literal
+
+from fastmcp import FastMCP
+from fastmcp.exceptions import ToolError
+from mcp.types import ToolAnnotations
+from pydantic import BaseModel, Field
+
+from . import APP_NAME, TAGLINE, __version__, tools
+from .errors import VachoError
+from .registry import Registry
+
+log = logging.getLogger("vacho")
+
+READ = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True,
+                       open_world_hint=True)
+# Writes only to the local store on this PC; never to an ad platform.
+LOCAL = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=True,
+                        open_world_hint=True)
+STORE = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True,
+                        open_world_hint=False)
+# Sends aggregated daily totals to the user's own client portal (not to an ad platform).
+PUBLISH = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=True,
+                          open_world_hint=True)
+WRITE = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=True,
+                        open_world_hint=True)
+
+INSTRUCTIONS = f"""{APP_NAME} — {TAGLINE}.
+Analyse a client's Meta, GA4 and Google Ads performance. Call list_clients first if unsure
+which client to use. date_range: last_7d, last_14d, last_28d, last_30d, last_90d, today,
+yesterday, this_month, last_month or YYYY-MM-DD..YYYY-MM-DD. Platform metrics (CTR, platform
+conversions) are not business outcomes; prefer GA4 key events / CRM data to judge impact.
+Never print credentials: do not cat/type a .env file or print token values to check setup; say
+only whether each variable is set. If one is shown by mistake, treat it as exposed and ask to rotate it.
+Local store: sync_data pulls daily data (campaign, ad set and ad level) into a DuckDB file
+on this PC; get_stored_performance, query_data and export_data read it without calling the
+APIs. Check data_status for coverage before answering from the store; sync if it is stale.
+get_crm_funnel joins ad spend with CRM leads, bookings and attended patients (business
+outcomes): prefer it over platform results when CRM data exists.
+audit_google_ads is a read-only account audit: ask the user its scope first (whole account,
+campaign types or one campaign; campaign by campaign or not), the period and the goal.
+publish_report sends daily totals to the client portal; it defaults to dry_run=True.
+Team notes: suggest_notes finds breaks in the data and the account changes behind them; show
+them, write the cause in plain words, and save with add_notes only the lines the user approves.
+Tracker (0.22): read_tracker shows the month's rows of the client's trafficker sheet with checks;
+review copy there, propose fixes and write approved ones with tracker_note (Vacho's column only).
+launch_meta_month launches the month from the tracker: dry run first, always creates PAUSED.
+launch_meta_boost (0.28) boosts the month's organic posts from the "Boost orgánico" tab (existing posts, PAUSED).
+launch_brief / launch_brief_save (0.24): before launching, a prefilled brief (ad set to copy, budget vs
+the Meta plan, identities, dates); the user answers only what changes; the launch follows it.
+Names (0.26): naming_suggest/naming_save keep the client's naming convention; audit_names finds name
+problems; rename_meta_objects renames in bulk (dry run first). meta_update_ad_texts changes titles/texts of
+existing ads with a new paused version (default) or a creative swap. vacho_errors summarises local failures.
+tracker_review_month (0.23) copies the month to a new tab ("Diciembre 2026 · Vacho") with corrected texts
+and titles, every status "Inactivo"; the team's tab is only read. Launch from it with tab=….
+Write tools (if present) default to dry_run=True. Always show the user the dry-run before/after
+and get their explicit approval before calling again with dry_run=False and confirm=True."""
+
+Client = Annotated[str | None, Field(description="Client profile name (see list_clients). "
+                                                 "Optional if only one client exists.")]
+DateRangeArg = Annotated[str, Field(description="last_7d | last_30d | ... | YYYY-MM-DD..YYYY-MM-DD")]
+Reason = Annotated[str, Field(description="Why this change is made. Required to execute; "
+                                          "saved in the changelog.")]
+MaxRows = Annotated[int, Field(ge=1, le=2000, description="Max rows returned (totals use all rows).")]
+
+
+_ERROR_ROOT: list = [None]  # Vacho home, set by build_server; errors go to <home>/logs/errors.jsonl
+
+
+def _clear_errors(fn):
+    """VachoError → ToolError with the actionable message; unexpected errors are labelled.
+    Every failure is also written to the local error log (no secrets, no argument values)."""
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        from . import errlog
+        try:
+            return fn(*args, **kwargs)
+        except VachoError as exc:
+            errlog.record(_ERROR_ROOT[0], fn.__name__, exc, kwargs, __version__)
+            raise ToolError(errlog.clean(str(exc))) from exc
+        except Exception as exc:  # noqa: BLE001
+            log.exception("Unexpected error in %s", fn.__name__)
+            errlog.record(_ERROR_ROOT[0], fn.__name__, exc, kwargs, __version__)
+            raise ToolError(errlog.clean(f"Unexpected {type(exc).__name__}: {exc}")) from exc
+    return wrapper
+
+
+def build_server(registry: Registry | None = None) -> FastMCP:
+    reg = registry or Registry()
+    _ERROR_ROOT[0] = reg.configs.root
+    mcp = FastMCP(APP_NAME, instructions=INSTRUCTIONS, version=__version__)
+
+    @mcp.tool(annotations=READ)
+    @_clear_errors
+    def list_clients() -> dict:
+        """List configured client profiles and whether write tools are enabled."""
+        return tools.list_clients(reg)
+
+    @mcp.tool(annotations=READ)
+    @_clear_errors
+    def get_meta_performance(date_range: DateRangeArg = "last_7d",
+                             level: Literal["campaign", "adset", "ad"] = "campaign",
+                             client: Client = None, daily: bool = False,
+                             max_rows: MaxRows = 200) -> dict:
+        """Meta Ads insights: spend, impressions, reach, frequency, CPM, CTR, CPC, actions
+        (messaging conversations started, leads) and cost per action, normalised.
+        results = messaging conversations started + leads (configurable per client)."""
+        return tools.meta_performance(reg, client, date_range, level, daily, max_rows)
+
+    @mcp.tool(annotations=READ)
+    @_clear_errors
+    def get_ga4_performance(date_range: DateRangeArg = "last_7d",
+                            dimensions: Annotated[list[str] | None, Field(
+                                description="Aliases: source, medium, campaign, source_medium, "
+                                            "channel, date, landing_page, device, country, "
+                                            "campaign_id (or raw GA4 API names). Default: "
+                                            "source, medium, campaign.")] = None,
+                            client: Client = None, max_rows: MaxRows = 200) -> dict:
+        """GA4 sessions, users and key events (formerly conversions) by UTM dimensions."""
+        return tools.ga4_performance(reg, client, date_range, dimensions, max_rows)
+
+    @mcp.tool(annotations=READ)
+    @_clear_errors
+    def get_google_ads_performance(date_range: DateRangeArg = "last_7d",
+                                   level: Literal["campaign", "ad_group", "ad",
+                                                  "asset_group"] = "campaign",
+                                   client: Client = None, daily: bool = False,
+                                   max_rows: MaxRows = 200) -> dict:
+        """Google Ads (GAQL): cost, clicks, conversions, conversion value, CPA and ROAS, incl.
+        Performance Max (use asset_group level) and Demand Gen."""
+        return tools.google_ads_performance(reg, client, date_range, level, daily, max_rows)
+
+    @mcp.tool(annotations=READ)
+    @_clear_errors
+    def audit_google_ads(
+            date_range: DateRangeArg = "last_30d", client: Client = None,
+            campaign_types: Annotated[list[Literal["SEARCH", "PERFORMANCE_MAX", "DEMAND_GEN", "DISPLAY",
+                                                   "VIDEO", "SHOPPING"]] | None, Field(description=(
+                "Campaign types to audit; empty = all."))] = None,
+            campaign_id: Annotated[str | None, Field(description="Numeric id of one campaign.")] = None,
+            only_enabled: Annotated[bool, Field(description="Only campaigns enabled today.")] = False,
+            by_campaign: Annotated[bool, Field(description=(
+                "True: findings campaign by campaign. False: one account-level view."))] = False,
+            min_spend: Annotated[float | None, Field(ge=0, description=(
+                "Spend needed before a term, keyword or segment is flagged; default about one CPA."))] = None,
+    ) -> dict:
+        """Read-only Google Ads audit with evidence and a proposed action per finding: primary
+        conversion actions that are not real leads, budget- vs rank-lost impression share,
+        wasted search terms, converting terms not yet keywords, low Quality Score, ad and
+        asset-group strength, policy issues, and costly device/hour/weekday segments. Changes
+        nothing. Before calling, ask the user the scope (whole account, some campaign types or
+        one campaign; only enabled; one view or campaign by campaign), the period and the
+        business goal, unless they already said. About 6-10 API operations per call."""
+        return tools.google_ads_audit(reg, client, date_range, campaign_types, campaign_id,
+                                      only_enabled, by_campaign, min_spend)
+
+    @mcp.tool(annotations=READ)
+    @_clear_errors
+    def get_blended_summary(date_range: DateRangeArg = "last_7d", client: Client = None) -> dict:
+        """One table per platform: spend, results, cost per result, plus GA4 paid key events
+        as a deduplicated yardstick. Failing platforms appear with status=error."""
+        return tools.blended(reg, client, date_range)
+
+    @mcp.tool(annotations=READ)
+    @_clear_errors
+    def check_utm_consistency(date_range: DateRangeArg = "last_30d", client: Client = None) -> dict:
+        """Cross ad campaign names against GA4 utm_campaign and flag gaps (missing tracking,
+        case mismatches, typos, orphan UTMs), sorted by spend at risk."""
+        return tools.utm_consistency(reg, client, date_range)
+
+    @mcp.tool(annotations=READ)
+    @_clear_errors
+    def vacho_version() -> dict:
+        """Vacho's installed version and the latest published one on GitHub (3-second check; if it
+        fails, latest is null). Answer in one line: installed, latest, and whether to update."""
+        return _version_info()
+
+    @mcp.tool(annotations=STORE)
+    @_clear_errors
+    def vacho_errors(days: Annotated[int, Field(ge=1, le=90)] = 14) -> dict:
+        """Recent failures of Vacho's tools on this PC, grouped (tool, count, versions, message; no tokens,
+        emails, phones or argument values). Show the 'markdown' block as is: the user pastes it in the chat
+        where Vacho is developed or in a GitHub issue so the fix gets a test."""
+        from .errlog import summary
+        return summary(reg.configs.root, days)
+
+    _register_store(mcp, reg)
+    _register_notes(mcp, reg)
+    _register_tracker(mcp, reg)
+    _register_naming(mcp, reg)
+    if reg.configs.enable_writes:
+        _register_writes(mcp, reg)
+        _register_launch(mcp, reg)
+        _register_gads_writes(mcp, reg)
+        _register_free_roam(mcp, reg)
+        log.warning("%s: WRITE TOOLS ENABLED (VACHO_ENABLE_WRITES=true)", APP_NAME)
+    return mcp
+
+
+def _register_store(mcp: FastMCP, reg: Registry) -> None:
+    @mcp.tool(annotations=LOCAL)
+    @_clear_errors
+    def sync_data(client: Client = None,
+                  date_range: Annotated[str | None, Field(
+                      description="Optional. Omit for incremental sync (last stored day minus 7 "
+                                  "days to yesterday; an empty store backfills 180 days).")] = None,
+                  platforms: Annotated[list[Literal["meta", "google_ads", "ga4", "crm"]] | None, Field(
+                      description="Default: every configured platform. 'crm' = Respond.io "
+                                  "contacts + the appointments sheet (full refresh).")] = None) -> dict:
+        """Pull daily Meta, Google Ads and GA4 data (and CRM data, if configured) into the local store at campaign, ad set and
+        ad level, keeping each API record raw plus a normalised copy. Reads from the platforms,
+        writes only to the DuckDB file on this PC. Large backfills are faster from the terminal:
+        `vacho sync --client <name>`."""
+        return tools.sync_data(reg, client, date_range, platforms)
+
+    @mcp.tool(annotations=STORE)
+    @_clear_errors
+    def health_check(client: Client = None) -> dict:
+        """Health alerts from the local store (no API call), the same the daily sync leaves in
+        reports/health/: broken tracking (clicks without conversions), a GA4 key event that stopped
+        arriving, Google Ads vs GA4 conversions apart by > 30%, spend at 0 / too low / too high,
+        CPC spikes, and syncs that failed or stopped running. Run sync_data first for fresh data."""
+        return tools.health_check(reg, client)
+
+    @mcp.tool(annotations=STORE)
+    @_clear_errors
+    def data_status(client: Client = None) -> dict:
+        """What the local store holds: date coverage and row counts per client, platform and
+        level, plus the last sync runs and their errors."""
+        return tools.data_status(reg, client)
+
+    @mcp.tool(annotations=STORE)
+    @_clear_errors
+    def get_stored_performance(date_range: DateRangeArg = "last_30d",
+                               level: Literal["campaign", "adset", "ad"] = "campaign",
+                               platform: Literal["meta", "google_ads"] | None = None,
+                               client: Client = None, max_rows: MaxRows = 200) -> dict:
+        """Totals per campaign, ad set or ad from the local store (no API call): spend,
+        impressions, clicks, results, cost per result, CTR, CPM, CPC."""
+        return tools.stored_performance(reg, client, date_range, level, platform, max_rows)
+
+    @mcp.tool(annotations=STORE)
+    @_clear_errors
+    def campaigns_quick_view(client: Client = None,
+                             level: Literal["campaign", "adset", "ad"] = "campaign",
+                             platform: Literal["meta", "google_ads"] | None = None) -> dict:
+        """Quick view of how the campaigns are doing: last 7, 15 and 30 days side by side (spend, results,
+        cost per result) per campaign, ad set or ad, totals per platform, and the trend of the cost per
+        result (7 days vs 30). From the local store, no API call; data_until says how fresh it is."""
+        return tools.quick_view(reg, client, level, platform)
+
+    @mcp.tool(annotations=STORE)
+    @_clear_errors
+    def query_data(sql: Annotated[str, Field(description=(
+            "One read-only DuckDB statement. Tables: fact_daily (client, platform, account_id, "
+            "level, entity_kind, date, entity_id, entity_name, campaign_id, campaign_name, "
+            "adset_id, adset_name, ad_id, ad_name, currency, spend, impressions, clicks, reach, "
+            "results, result_type, conversions_value, extra JSON), raw_rows (payload JSON as the "
+            "API returned it), ga4_daily (date, source, medium, campaign, sessions, users, "
+            "key_events), sync_runs. Views: v_campaign_daily, v_adset_daily, v_ad_daily, "
+            "v_account_daily. Always filter by client."))],
+                   max_rows: MaxRows = 200) -> dict:
+        """Run read-only SQL on the local store for questions the other tools don't cover
+        (trends, creative fatigue, day-of-week, custom breakdowns). Cannot write, read other
+        files or reach the network."""
+        return tools.query_data(reg, sql, max_rows)
+
+    @mcp.tool(annotations=LOCAL)
+    @_clear_errors
+    def export_data(table: Literal["campaign", "adset", "ad", "account", "ga4", "raw"] = "campaign",
+                    date_range: DateRangeArg = "last_90d", client: Client = None,
+                    format: Literal["csv", "parquet"] = "csv") -> dict:
+        """Export a slice of the local store to data/exports/ as CSV (Excel) or Parquet
+        (Power BI). Returns the file path on this PC."""
+        return tools.export_data(reg, client, table, date_range, format)
+
+    @mcp.tool(annotations=STORE)
+    @_clear_errors
+    def get_crm_funnel(date_range: DateRangeArg = "last_30d", client: Client = None,
+                       level: Annotated[Literal["campaign", "adset", "ad"], Field(
+                           description="Origin level to group by.")] = "campaign") -> dict:
+        """Business funnel per ad origin from the local store: Meta spend, leads (Respond.io
+        contacts), booked appointments and attended patients (clinic sheet), with cost per
+        lead, per booking and per attended patient, plus data-quality gaps (leads without
+        origin, bookings not found in Respond.io, attended not filled). Run sync_data with
+        platforms=['meta','crm'] first. Holds no names or phone numbers."""
+        return tools.crm_funnel(reg, client, date_range, level)
+
+    @mcp.tool(annotations=PUBLISH)
+    @_clear_errors
+    def publish_report(client: Client = None,
+                       days: Annotated[int | None, Field(ge=1, le=400, description=(
+                           "Days of history to send (default: the client's VACHO_PUBLISH_DAYS, else 180)."))] = None,
+                       dry_run: Annotated[bool, Field(description=(
+                           "True (default): show what would be sent and send nothing."))] = True,
+                       detail: Annotated[Literal["ad", "adset", "campaign", "none"] | None, Field(description=(
+                           "Deepest breakdown the portal can drill into (default: VACHO_PUBLISH_DETAIL, else ad)."))] = None) -> dict:
+        """Publish this client's daily totals (spend, impressions, clicks, results per ad account
+        and GA4 key events) from the local store to the CROWBAR client portal, where the people
+        it is shared with see it behind Google login. With detail it also sends those numbers per
+        campaign, ad set and ad (names and ids) so they can drill down; detail='none' sends totals
+        only. Never tokens, raw API records or CRM data. Show the user the dry-run summary
+        (including payload_kb and detail counts) and get their OK before dry_run=False."""
+        return tools.publish_report(reg, client, days, dry_run, detail)
+
+    @mcp.tool(annotations=PUBLISH)
+    @_clear_errors
+    def publish_monthly_report(file_path: Annotated[str, Field(description=(
+                                   "Path to the report's .html file (absolute, or relative to the Vacho folder)."))],
+                               month: Annotated[str | None, Field(description=(
+                                   "Month the report covers, YYYY-MM (default: last month)."))] = None,
+                               client: Client = None,
+                               title: Annotated[str | None, Field(description=(
+                                   "Title in the portal (default: Informe comercial)."))] = None,
+                               dry_run: Annotated[bool, Field(description=(
+                                   "True (default): check the file and send nothing."))] = True,
+                               confirm: Annotated[bool, Field(description=(
+                                   "Must be True, with dry_run=False, to send. Only after the user's OK."))] = False) -> dict:
+        """Publish the month's business report ("Informe comercial") to the client's space in the
+        CROWBAR portal, where it shows as a dropdown for that month for everyone the space is shared
+        with. One per month: the same month again replaces it. The file must be a complete HTML
+        document up to 3 MB with aggregates only: it is refused if it holds phone numbers or email
+        addresses. Save the report as a .html file in the Vacho folder (e.g. informes/<client>_<YYYY-MM>.html),
+        run this with dry_run=True, show the user the summary and send only after their OK."""
+        from .report_doc import publish_doc
+        return publish_doc(reg, client, file_path, month, title, dry_run, confirm)
+
+
+def _register_notes(mcp: FastMCP, reg: Registry) -> None:
+    from . import notes
+
+    @mcp.tool(annotations=READ)
+    @_clear_errors
+    def suggest_notes(client: Client = None,
+                      days: Annotated[int, Field(ge=14, le=400, description=(
+                          "Stored days to scan, ending on the last stored day (default 60)."))] = 60) -> dict:
+        """Find the days where a paid account's numbers broke (cost per result x2 or /2, daily
+        spend x2 or /2 or stopped, a campaign that started or stopped with 15%+ of the spend) and,
+        for each one, the changes made in the account around that day (Google Ads change history,
+        last 30 days only, plus conversion actions that stopped or started counting; Meta account
+        activity). Read-only; writes nothing. Each suggestion has the numbers, the evidence and a
+        draft note line. Skips days an existing note already covers. Use it when the user asks for
+        new team notes. Then explain each one, rewrite the draft with the cause in plain words for
+        the client (never names of people or patient data), and ask which to save."""
+        return notes.suggest(reg, client, days)
+
+    @mcp.tool(annotations=STORE)
+    @_clear_errors
+    def list_notes(client: Client = None) -> dict:
+        """The team notes in notes/<client>.txt, the ones the portal shows when they touch the range."""
+        return notes.list_notes(reg, client)
+
+    @mcp.tool(annotations=LOCAL)
+    @_clear_errors
+    def add_notes(lines: Annotated[list[str], Field(min_length=1, max_length=10, description=(
+                      "Note lines exactly as the user approved them: 'YYYY-MM-DD..YYYY-MM-DD | text', "
+                      "'YYYY-MM-DD.. | text', '..YYYY-MM-DD | text', 'YYYY-MM-DD | text' or '* | text'. "
+                      "Max 600 characters of text."))],
+                  client: Client = None) -> dict:
+        """Save team notes to notes/<client>.txt on this PC (the client will read them in the
+        portal after the next publish). Call it ONLY with lines the user approved in this
+        conversation, word for word. If one line is bad, nothing is saved. Then offer to publish."""
+        return notes.add_notes(reg, client, lines)
+
+
+Month = Annotated[str | None, Field(description="YYYY-MM; default this month")]
+
+
+Tab = Annotated[str | None, Field(default=None, max_length=90,
+                                  description="Sheet tab name; default TRACKER_TAB (the team's tab)")]
+
+
+class BriefAnswers(BaseModel):
+    mode: Literal["copy", "target"] = Field(description="copy: copy an ad set; target: use an existing one")
+    source_adset_id: str | None = Field(default=None, pattern=r"^\d{5,25}$")
+    target_adset_id: str | None = Field(default=None, pattern=r"^\d{5,25}$")
+    adset_name: str | None = Field(default=None, max_length=300, description="Name of the copy")
+    daily_budget: float | None = Field(default=None, gt=0, description="Copy's daily budget, account currency")
+    previous: Literal["pause", "keep"] = Field(default="keep",
+                                               description="What happens to the source ad set when the new one starts")
+    ig_user_id: str | None = Field(default=None, pattern=r"^\d{5,25}$", description="Default Instagram identity")
+    row_identity: dict[str, str] = Field(default_factory=dict,
+                                         description="{row in the launch tab: Instagram id} for pieces with another identity")
+    end: str | None = Field(default=None, description="YYYY-MM-DD, default month end")
+    whatsapp_number: str | None = Field(default=None, max_length=20,
+                                        description="WhatsApp number the new ad set sends to, e.g. +51900500500")
+    over_plan_reason: str | None = Field(default=None, max_length=300,
+                                         description="Only if the user accepts passing the Meta plan")
+    notes: str | None = Field(default=None, max_length=500)
+
+
+class ReviewEdit(BaseModel):
+    row: int = Field(ge=1, description="Row number in the team's tab (from read_tracker)")
+    texts: list[str] | None = Field(default=None, max_length=5, description="Corrected primary texts")
+    titles: list[str] | None = Field(default=None, max_length=5, description="Titles (headlines)")
+    why: str = Field(default="", max_length=500, description="Short reason, e.g. 'typo; 3rd person'")
+
+
+def _register_tracker(mcp: FastMCP, reg: Registry) -> None:
+    @mcp.tool(annotations=READ)
+    @_clear_errors
+    def read_tracker(month: Month = None, client: Client = None, tab: Tab = None) -> dict:
+        """The month's rows of the client's trafficker sheet (TRACKER_SHEET_ID): asset name as it will
+        show in Meta, texts, titles, status, Vacho's checks (empty or repeated copy, missing piece, copy
+        sensitive for health ads). Use it to review copy (typos, policy) before launching. Fixes go to a
+        review tab (tracker_review_month) or to 'Notas Vacho' (tracker_note); never edit the team's
+        columns. tab: read another tab, e.g. Vacho's review tab."""
+        from .launch import read_tracker as rt
+        return rt(reg, client, month, tab=tab)
+
+
+Level = Literal["campaign", "adset", "ad"]
+
+
+class AdTextItem(BaseModel):
+    ad_id: str = Field(pattern=r"^\d{5,25}$")
+    texts: list[str] | None = Field(default=None, max_length=5, description="New primary texts (all of them)")
+    titles: list[str] | None = Field(default=None, max_length=5, description="New titles (all of them)")
+
+
+class RenameItem(BaseModel):
+    id: str = Field(pattern=r"^\d{5,25}$")
+    new_name: str = Field(min_length=1, max_length=400)
+
+
+def _register_naming(mcp: FastMCP, reg: Registry) -> None:
+    @mcp.tool(annotations=READ)
+    @_clear_errors
+    def naming_suggest(level: Level = "adset", client: Client = None) -> dict:
+        """Infer the client's Meta naming convention from the newest names, e.g.
+        'Social {MES} AON | Wave{n} | {texto} | Q{T}{AAAA} {MES3}', with how many names follow it and which
+        do not. Show it to the user; if they approve (or edit it), save it with naming_save."""
+        from .naming import suggest
+        return suggest(reg, client, level)
+
+    @mcp.tool(annotations=LOCAL)
+    @_clear_errors
+    def naming_save(template: Annotated[str, Field(min_length=1, max_length=300)], level: Level = "adset",
+                    client: Client = None) -> dict:
+        """Save the approved naming convention for the client on this PC. Placeholders: {MES} {Mes} {mes}
+        {MES3} {n} {T} {AAAA} {texto}. Used by name audits, the launch preflight and copy names."""
+        from .naming import save
+        return save(reg.configs.root, reg.settings(client).client, level, template)
+
+    @mcp.tool(annotations=READ)
+    @_clear_errors
+    def audit_names(level: Level = "adset", only_active: bool = True, client: Client = None) -> dict:
+        """Name problems in the Meta account: repeated names, two different months in one name, '- Copia'
+        leftovers, double spaces, names outside the saved convention; each with a proposed fix. Show a
+        short table; with the user's yes, apply the fixes with rename_meta_objects (dry run first)."""
+        from .naming import audit
+        return audit(reg, client, level, only_active)
+
+
+def _register_launch(mcp: FastMCP, reg: Registry) -> None:
+    @mcp.tool(annotations=WRITE)
+    @_clear_errors
+    def tracker_note(row: Annotated[int, Field(ge=1, description="Sheet row number (from read_tracker)")],
+                     note: Annotated[str, Field(min_length=1, max_length=500)],
+                     month: Month = None, client: Client = None, tab: Tab = None) -> dict:
+        """Write a proposal or comment in the tracker's 'Notas Vacho' column for one row of the month
+        (needs TRACKER_WRITE=true). Only Vacho's column changes; say what you wrote."""
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        from .launch import write_note
+        s = reg.settings(client)
+        m = month or datetime.now(ZoneInfo(s.timezone)).strftime("%Y-%m")
+        return write_note(reg, client, m, row, note, tab=tab)
+
+    @mcp.tool(annotations=WRITE)
+    @_clear_errors
+    def tracker_review_month(month: Annotated[str, Field(description="YYYY-MM")],
+                             edits: Annotated[list[ReviewEdit], Field(
+                                 max_length=60, description="One entry per row you changed. Rows not listed "
+                                                            "are copied with the team's texts.")],
+                             tab_name: Tab = None, replace: bool = False, client: Client = None) -> dict:
+        """Copy the month's rows of the tracker to a NEW tab (default "<Mes> <AAAA> · Vacho") with your
+        corrected texts and titles. Every status in the new tab is 'Inactivo'; the original texts and the
+        reason for each change stay in their own columns. The team's tab is only read, never changed.
+        Base each text on the team's (keep its idea, tone and emojis): fix typos, remove repeats, rewrite
+        health copy that implies you know the person's condition in third person, no promises. Titles:
+        up to 5, short (about 40 characters). replace=true rewrites an existing review tab (only that tab).
+        Show the user what changed before launching; launch with launch_meta_month(tab=<new tab>)."""
+        from .launch import review_tab
+        return review_tab(reg, client, month, [e.model_dump() for e in edits], tab_name, replace)
+
+    @mcp.tool(annotations=READ)
+    @_clear_errors
+    def launch_brief(month: Annotated[str, Field(description="YYYY-MM")], client: Client = None,
+                     tab: Tab = None, source_adset_id: Annotated[str | None, Field(
+                         default=None, pattern=r"^\d{5,25}$",
+                         description="Prefill from this ad set instead of guessing")] = None) -> dict:
+        """Implementation brief, prefilled: the ad set Vacho would copy (ABO/CBO, objective, optimization,
+        budget, status), the Meta plan from the portal vs spend so far and the daily budget that fits,
+        identities connected to the ad account, conversion numbers in the tracker, dates, ads ready, plus
+        the few questions left and warnings. Show it as a short brief and ask ONLY the questions; never a
+        long form. Then save the answers with launch_brief_save. Read only."""
+        from .brief import draft
+        return draft(reg, client, month, tab=tab, source_adset_id=source_adset_id)
+
+    @mcp.tool(annotations=LOCAL)
+    @_clear_errors
+    def launch_brief_save(month: Annotated[str, Field(description="YYYY-MM")], answers: BriefAnswers,
+                          client: Client = None) -> dict:
+        """Save the month's implementation brief on this PC after the user answered. Checks the ad set is
+        the client's, the budget (copy only, ABO, at most 3x the source) and contrasts with the Meta plan:
+        if the month would pass the plan by >5% it refuses unless the user gives over_plan_reason.
+        launch_meta_month then uses it (ad set, name, daily budget of the copy, end date, identities).
+        Writes nothing to Meta."""
+        from .brief import save
+        return save(reg, client, month, answers.model_dump())
+
+    @mcp.tool(annotations=WRITE)
+    @_clear_errors
+    def launch_meta_month(month: Month = None, reason: Reason = "", client: Client = None,
+                          dry_run: bool = True, confirm: bool = False, tab: Tab = None,
+                          source_adset_id: Annotated[str | None, Field(
+                              default=None, pattern=r"^\d{5,25}$",
+                              description="Copy this ad set (instead of last month's found by name)")] = None,
+                          adset_name: Annotated[str | None, Field(
+                              default=None, max_length=300, description="Name for the copied ad set")] = None,
+                          target_adset_id: Annotated[str | None, Field(
+                              default=None, pattern=r"^\d{5,25}$",
+                              description="Put the ads in this existing ad set (no copy)")] = None,
+                          new_adset: Annotated[bool, Field(
+                              description="Create a new ad set when this month's one sends to another WhatsApp "
+                                          "number than the brief's (Meta locks the number once created)")] = False
+                          ) -> dict:
+        """Launch the month's Meta ads from the tracker. dry_run=True (default): checks every row and
+        shows the plan (ad set to copy and its new name, ads to create), writes nothing. Executing
+        (dry_run=False, confirm=True, reason) copies last month's ad set (paused, renamed to this month),
+        downloads each piece from Drive, uploads it and creates every ad PAUSED, then fills Vacho's columns
+        in the tracker (status, preview link, platform name, notes). It never activates anything: a person
+        reviews the previews and turns the ads on in Ads Manager. Running it again resumes, no duplicates.
+        tab: launch from another tab (e.g. Vacho's review tab), with its texts and titles.
+        Ad set: by default Vacho copies last month's (found by the month in its name). If it is not found,
+        the report lists adset_candidates: ask the user which one, then pass source_adset_id (+ adset_name,
+        following the account's naming) to copy it, or target_adset_id to use an existing ad set. Both must
+        be in the client's ad account.
+        WhatsApp number: Meta locks it once the ad set exists, so Vacho sets the brief's number when it creates
+        the ad set (creating instead of copying when the source sends elsewhere). If this month's ad set already
+        sends to another number, the preflight blocks; new_adset=True creates a new one (the old stays paused
+        for the user to delete in Ads Manager)."""
+        from .launch import run
+        return run(reg, client, month, execute=not dry_run, confirm=confirm, reason=reason, tab=tab,
+                   source_adset_id=source_adset_id, adset_name=adset_name, target_adset_id=target_adset_id,
+                   new_adset=new_adset)
+
+
+    @mcp.tool(annotations=WRITE)
+    @_clear_errors
+    def launch_meta_boost(month: Month = None, reason: Reason = "", client: Client = None,
+                          dry_run: bool = True, confirm: bool = False,
+                          tab: Annotated[str, Field(max_length=100, description="Tracker tab with the posts")] =
+                          "Boost orgánico",
+                          source_adset_id: Annotated[str | None, Field(
+                              default=None, pattern=r"^\d{5,25}$", description="Boost ad set to copy")] = None,
+                          target_adset_id: Annotated[str | None, Field(
+                              default=None, pattern=r"^\d{5,25}$", description="Existing ad set to use")] = None,
+                          adset_name: Annotated[str | None, Field(default=None, max_length=300)] = None,
+                          daily_budget: Annotated[float | None, Field(default=None, gt=0, le=100000)] = None,
+                          per_post: Annotated[bool, Field(
+                              description="One ad set per row (copies of source_adset_id); daily_budget is "
+                                          "then the total, split evenly")] = False,
+                          adset_template: Annotated[str | None, Field(
+                              default=None, max_length=200,
+                              description="Name of each ad set with per_post: {MES} {Mes} {MES3} {T} {AAAA} "
+                                          "{asset}. Default 'Boost {MES} | ThruPlay | {asset} | Q{T}{AAAA} "
+                                          "{MES3}'")] = None
+                          ) -> dict:
+        """Boost the month's organic posts from the tracker's "Boost orgánico" tab (Mes, Objetivo, Nombre de
+        Asset, Fecha de Finalización, Red social, Link post): each row becomes an ad that uses the post
+        already published on the Page or Instagram (its likes and comments stay), in the month's boost ad set
+        (video views/engagement), always PAUSED. dry_run=True (default) resolves every link to its post and
+        shows the ad set plan; executing (dry_run=False, confirm=True, reason) copies last month's boost ad
+        set (or uses target_adset_id), optionally sets daily_budget, and creates the ads. Re-running resumes
+        without duplicates. Nothing is activated and the team's tab is never written.
+        report["diagnostics"] lists Meta's own errors when a post cannot be found (permissions, wrong page).
+        per_post=True: one ad set per row, each a copy of source_adset_id (e.g. a ThruPlay ad set of last
+        month's boost campaign) named with adset_template, daily_budget split evenly."""
+        from .boost import run
+        return run(reg, client, month, execute=not dry_run, confirm=confirm, reason=reason, tab=tab,
+                   source_adset_id=source_adset_id, target_adset_id=target_adset_id, adset_name=adset_name,
+                   daily_budget=daily_budget, per_post=per_post, adset_template=adset_template)
+
+def _register_writes(mcp: FastMCP, reg: Registry) -> None:
+    @mcp.tool(annotations=WRITE)
+    @_clear_errors
+    def rename_meta_objects(level: Level, items: Annotated[list[RenameItem], Field(min_length=1, max_length=200)],
+                            reason: Reason = "", client: Client = None, dry_run: bool = True,
+                            confirm: bool = False) -> dict:
+        """Rename Meta campaigns, ad sets or ads in bulk. Only the name changes (Meta does not restart
+        learning for a rename). dry_run=True (default) shows before → after, repeated names and whether
+        each follows the saved convention. Executing needs dry_run=False, confirm=True and a reason; every
+        rename goes to the changelog; ids must be in the client's ad account."""
+        from .naming import rename
+        return rename(reg, client, level, [i.model_dump() for i in items], execute=not dry_run,
+                      confirm=confirm, reason=reason)
+
+    @mcp.tool(annotations=WRITE)
+    @_clear_errors
+    def meta_update_ad_texts(items: Annotated[list[AdTextItem], Field(min_length=1, max_length=20)],
+                             mode: Literal["version", "swap"] = "version", reason: Reason = "",
+                             client: Client = None, dry_run: bool = True, confirm: bool = False) -> dict:
+        """Change titles and/or texts of ads that already exist. Meta cannot edit a creative, so Vacho
+        makes a new one with the same video/image, page, identity, button and opt-outs. mode='version'
+        (default, recommended): new ad '<name> v2' in the same ad set, PAUSED; the old ad keeps its history.
+        mode='swap': the same ad gets the new creative; it goes back to review and may restart learning
+        (say so before asking). dry_run=True shows before → after and health-copy warnings."""
+        from .adversion import run
+        return run(reg, client, [i.model_dump() for i in items], mode, execute=not dry_run, confirm=confirm,
+                   reason=reason)
+
+    @mcp.tool(annotations=WRITE)
+    @_clear_errors
+    def meta_set_status(entity_type: Literal["campaign", "adset", "ad"], entity_id: str,
+                        status: Literal["ACTIVE", "PAUSED"], reason: Reason = "",
+                        client: Client = None, dry_run: bool = True, confirm: bool = False) -> dict:
+        """Pause or activate a Meta campaign, ad set or ad. dry_run=True (default) shows
+        before/after without changing anything. Executing needs dry_run=False AND confirm=True
+        AND a reason. Deleting/archiving is impossible by design."""
+        return tools.meta_set_status(reg, entity_type, entity_id, status, client, dry_run,
+                                     confirm, reason)
+
+    @mcp.tool(annotations=WRITE)
+    @_clear_errors
+    def meta_set_daily_budget(entity_type: Literal["campaign", "adset"], entity_id: str,
+                              new_daily_budget: Annotated[float, Field(
+                                  gt=0, description="New daily budget in account currency, "
+                                                    "e.g. 150.50")],
+                              reason: Reason = "", client: Client = None, dry_run: bool = True,
+                              confirm: bool = False) -> dict:
+        """Change a Meta daily budget, capped at ±20% per day vs the start-of-day budget.
+        dry_run=True by default; executing needs dry_run=False, confirm=True and a reason."""
+        return tools.meta_set_daily_budget(reg, entity_type, entity_id, new_daily_budget, client,
+                                           dry_run, confirm, reason)
+
+
+KW = Annotated[list[str], Field(min_length=1, max_length=20, description="1-20 keyword texts, no brackets.")]
+
+
+def _register_free_roam(mcp: FastMCP, reg: Registry) -> None:
+    """Free Roam ***** EXPERIMENTAL *****: budget + keywords inside the monthly media plan."""
+
+    @mcp.tool(annotations=LOCAL)
+    @_clear_errors
+    def set_media_plan(month: Annotated[str, Field(description="YYYY-MM")],
+                       lines: Annotated[list[dict], Field(description=(
+                           "One per platform/campaign type: {name, platform: google_ads|meta, channel: "
+                           "SEARCH|PERFORMANCE_MAX|DEMAND_GEN|DISPLAY|VIDEO|SHOPPING (Google), campaign_ids?: "
+                           "[ids], budget: monthly max in account currency, target_cpl: number or "
+                           "'since_launch', mode: 'deliver' (spend the whole plan, default) or 'efficiency' "
+                           "(best CPL; may not spend it all)}"))],
+                       currency: Annotated[str, Field(description="ISO code of the plan, e.g. PEN")],
+                       client: Client = None, notes: str = "",
+                       context: Annotated[dict | None, Field(description=(
+                           "Business context: {about: what the client sells / who the customer is, "
+                           "protect: [terms never to negate or pause, e.g. services they offer], "
+                           "block: [terms never to add as keywords, e.g. services they don't offer], "
+                           "negative_words: [words negated by intent as PHRASE campaign negatives whatever "
+                           "they spent, e.g. empleo, gratis, curso; only with a search term containing them in "
+                           "30 days, never if those terms converted or brought GA4 contacts; the user approves "
+                           "this list, take candidates from the report's suggested negatives], "
+                           "contact_events: {GA4 key event: weight 0-1} for contacts Google Ads does not "
+                           "count, e.g. {\"tmwhatsapp_click\": 0.3}; never the event Ads already imports. "
+                           "They only protect terms/keywords from being negated or paused and show cost "
+                           "per contact; they never raise budgets}"))] = None
+                       ) -> dict:
+        """Save the client's media plan for a month on this PC (plans/<client>.json). Free Roam
+        never spends past it. Read the user's plan back to them and confirm before saving; ask
+        about anything missing (monthly cap, target CPL) and about the business context (services
+        offered and not offered) instead of guessing."""
+        return tools.set_media_plan(reg, month, lines, currency, client, notes, context)
+
+    @mcp.tool(annotations=STORE)
+    @_clear_errors
+    def get_media_plan(month: Annotated[str | None, Field(description="YYYY-MM; default this month")] = None,
+                       client: Client = None) -> dict:
+        """The media plan for a client and month: Free Roam's lines (`plan`, null if none) and the plan per
+        platform from the portal (`portal_plan`: edited there by the admin or an analyst, read-only here;
+        it is a ceiling — the lower of the two wins)."""
+        return tools.get_media_plan(reg, month, client)
+
+    @mcp.tool(annotations=WRITE)
+    @_clear_errors
+    def free_roam_run(client: Client = None, execute: bool = False) -> dict:
+        """Free Roam ***** EXPERIMENTAL, it can make mistakes *****. Manages the client's Google Ads
+        budgets and keywords inside this month's media plan (pacing cap, target CPL, ±20%/day,
+        pauses when the plan is used up). execute=False (default) only previews: every change is
+        validated by Google with validate_only and nothing changes. execute=True applies it — only
+        when the user explicitly asks. Needs FREE_ROAM_ENABLED=true in the client profile. Always
+        show the user the banner, the changes table and the questions."""
+        return tools.free_roam_run(reg, client, execute)
+
+    @mcp.tool(annotations=STORE)
+    @_clear_errors
+    def free_roam_report(client: Client = None) -> dict:
+        """The latest Free Roam report (what it changed, why, and its questions for the user)."""
+        return tools.free_roam_report(reg, client)
+
+
+def _register_gads_writes(mcp: FastMCP, reg: Registry) -> None:
+    """Keywords only. Each call also needs GOOGLE_ADS_ENABLE_WRITES=true in that client's profile."""
+    @mcp.tool(annotations=WRITE)
+    @_clear_errors
+    def google_ads_add_keywords(ad_group_id: str, keywords: KW,
+                                match_type: Literal["EXACT", "PHRASE", "BROAD"] = "EXACT",
+                                negative: Annotated[bool, Field(description=(
+                                    "True: add them as negative keywords of the ad group."))] = False,
+                                reason: Reason = "", client: Client = None, dry_run: bool = True,
+                                confirm: bool = False) -> dict:
+        """Add keywords (or ad-group negatives) to a Google Ads Search ad group. dry_run=True
+        (default) sends the request with validate_only: Google checks it and nothing changes.
+        Executing needs dry_run=False AND confirm=True AND a reason. Skips duplicates. Cannot
+        touch budgets, bids, ads or remove anything."""
+        return tools.gads_add_keywords(reg, ad_group_id, keywords, match_type, negative, client,
+                                       dry_run, confirm, reason)
+
+    @mcp.tool(annotations=WRITE)
+    @_clear_errors
+    def google_ads_add_campaign_negatives(campaign_id: str, keywords: KW,
+                                          match_type: Literal["EXACT", "PHRASE", "BROAD"] = "PHRASE",
+                                          reason: Reason = "", client: Client = None, dry_run: bool = True,
+                                          confirm: bool = False) -> dict:
+        """Add negative keywords at campaign level (Search only). Same dry-run (validate_only),
+        confirm and reason rules as google_ads_add_keywords."""
+        return tools.gads_add_campaign_negatives(reg, campaign_id, keywords, match_type, client,
+                                                 dry_run, confirm, reason)
+
+    @mcp.tool(annotations=WRITE)
+    @_clear_errors
+    def google_ads_set_keyword_status(ad_group_id: str, criterion_id: str,
+                                      status: Literal["ENABLED", "PAUSED"], reason: Reason = "",
+                                      client: Client = None, dry_run: bool = True,
+                                      confirm: bool = False) -> dict:
+        """Pause or re-enable one keyword (ids come from audit_google_ads). Removing is impossible.
+        Same dry-run, confirm and reason rules."""
+        return tools.gads_set_keyword_status(reg, ad_group_id, criterion_id, status, client,
+                                             dry_run, confirm, reason)
+
+
+LATEST_URL = "https://raw.githubusercontent.com/Vachoooo33/vacho/main/.claude-plugin/plugin.json"
+
+
+def _vkey(v: str) -> tuple:
+    return tuple(int(x) if x.isdigit() else 0 for x in str(v).split("."))
+
+
+def _version_info(get=None) -> dict:
+    import requests
+    latest = None
+    try:
+        r = (get or requests.get)(LATEST_URL, timeout=3)
+        if r.status_code == 200:
+            latest = r.json().get("version")
+    except Exception:  # noqa: BLE001 — offline or blocked: say unknown, never fail
+        latest = None
+    out = {"installed": __version__, "latest": latest,
+           "up_to_date": None if not latest else _vkey(__version__) >= _vkey(latest)}
+    if out["up_to_date"] is False:
+        out["update"] = "/plugin marketplace update vacho → /plugin → vacho → actualizar → /reload-plugins"
+    return out
+
+
+CLI_COMMANDS = ("lanzar", "sync", "atencion", "status", "export", "publish", "schedule", "google-auth", "freeroam", "backup",
+                "health", "notes", "informe")
+
+
+def main(argv: list[str] | None = None) -> None:
+    """`vacho` runs the MCP server; `vacho sync|status|export|schedule ...` are terminal commands."""
+    argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] in ("--version", "-V", "version"):
+        v = _version_info()
+        tail = "" if not v["latest"] else (" (al día)" if v["up_to_date"] else f" (hay {v['latest']})")
+        print(f"vacho {__version__}{tail}")
+        raise SystemExit(0)
+    if argv and argv[0].startswith("-") and argv[0] not in ("--help", "-h"):
+        print(f"vacho: opción desconocida {argv[0]}. Comandos: {', '.join(CLI_COMMANDS)}, --version",
+              file=sys.stderr)
+        raise SystemExit(2)
+    if argv and argv[0] in ("--help", "-h"):
+        print("vacho            → servidor MCP (lo usa Claude)\n"
+              f"vacho <comando>  → {', '.join(CLI_COMMANDS)}\nvacho --version")
+        raise SystemExit(0)
+    if argv and argv[0] in CLI_COMMANDS:
+        from .cli import run
+        raise SystemExit(run(argv))
+    logging.basicConfig(level=logging.INFO, stream=sys.stderr)  # stdout is the MCP channel
+    build_server().run(show_banner=False)  # stdio transport: local-first
+
+
+if __name__ == "__main__":
+    main()

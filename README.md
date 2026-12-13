@@ -1,0 +1,92 @@
+# Vacho
+
+**fun way of running ads**
+
+Vacho es un servidor [MCP](https://modelcontextprotocol.io) que conecta Claude con las cuentas de anuncios de tus clientes: **Meta Ads, GA4 y Google Ads**. Le preguntas a Claude en lenguaje normal y él consulta los datos por ti:
+
+- rendimiento por campaña, ad set, anuncio o asset group (PMax y Demand Gen incluidos)
+- un resumen cruzado entre plataformas, con GA4 como métrica común
+- una auditoría de UTMs que te dice qué parte del gasto no llega a GA4
+- un **almacén local** con tu raw data diaria (campaña, ad set y anuncio) que Claude consulta sin volver a la API, y que puedes exportar a Excel o Power BI
+- **auditar Google Ads**: te pregunta el alcance y devuelve hallazgos con evidencia y una lista de cambios priorizada; si lo activas por cliente, aplica los de keywords (agregar, negativas, pausar) con dry-run y confirmación, nunca presupuestos ni pujas
+- **cruzar con tu CRM** (Respond.io + un Google Sheet de agendados) para ver costo por cita y por paciente que asistió, no solo por conversación
+- **publicar** un resumen diario por cuenta, con desglose por campaña, conjunto y anuncio, a un portal web para tus clientes (`vacho publish`), sin tokens ni raw data
+
+Corre **en tu PC**: tus tokens y datos no pasan por ningún servidor intermedio. Por defecto es **solo lectura**. Si las activas, hay acciones opcionales para pausar o activar y ajustar el presupuesto diario en Meta, con dry-run, confirmación explícita, un límite de ±20% por día y un changelog.
+
+## Instalar como plugin de Claude Code (recomendado)
+
+Necesitas [uv](https://docs.astral.sh/uv/) y acceso de lectura a este repo (`gh auth login` y luego `gh auth setup-git`, mientras sea privado). En Claude Code:
+
+```bash
+/plugin marketplace add Vachoooo33/vacho
+```
+
+```bash
+/plugin install vacho@vacho
+```
+
+Al instalar te pide la **carpeta de Vacho**: donde vivirán `.env`, `clients/` y `data/` en tu PC (por ejemplo `Documentos/vacho`). Después corre `/vacho:setup` y te guía paso a paso: credenciales de solo lectura, primer sync y sync diario automático.
+
+Skills incluidas: `/vacho:reporte-semanal`, `/vacho:auditoria-utm`, `/vacho:fatiga-creativa`, `/vacho:comparar-periodos` y `/vacho:setup`.
+
+## Instalar en Claude Desktop
+
+Necesitas Python 3.11 o superior.
+
+**1. Clona el repo e instala.** En Windows, usa PowerShell:
+
+```bash
+git clone https://github.com/Vachoooo33/vacho.git
+```
+
+```bash
+cd vacho
+```
+
+```bash
+python -m venv .venv
+```
+
+```bash
+.venv\Scripts\pip install -e .
+```
+
+En Mac o Linux, el último paso es `.venv/bin/pip install -e .`
+
+**2. Configura las credenciales.** Copia `.env.example` como `.env`. Luego, por cada cliente, copia `clients/_template.env.example` como `clients/<cliente>.env` y rellena sus tokens. Esos archivos nunca se suben a git.
+
+**3. Conecta Vacho a Claude Desktop.** Abre **Settings → Developer → Edit Config** y agrega:
+
+```json
+{
+  "mcpServers": {
+    "ads-readonly": {
+      "command": "C:\\ruta\\a\\vacho\\.venv\\Scripts\\vacho.exe",
+      "env": { "VACHO_HOME": "C:\\ruta\\a\\vacho" }
+    }
+  }
+}
+```
+
+En Mac o Linux, el comando es `/ruta/a/vacho/.venv/bin/vacho`.
+
+**4. Prueba.** Reinicia Claude Desktop y pídele: *"usa list_clients"*.
+
+**5. Guarda tu data en local (opcional).** Con `vacho sync --client <cliente>` bajas los últimos 180 días a `data/vacho.duckdb`. Después, Claude responde desde ahí con `get_stored_performance` y `query_data`. Para que se actualice solo cada mañana: `vacho schedule install --at 07:00`.
+
+La guía completa, con cómo sacar cada token de Meta, GA4 y Google Ads, las tools, los guardrails y las decisiones de diseño, está en [docs/GUIA.md](docs/GUIA.md).
+
+## Tests
+
+```bash
+pip install -e ".[dev]"
+```
+
+```bash
+pytest -q
+```
+
+## Licencia
+
+[Apache-2.0](LICENSE). Vacho es un proyecto independiente que usa las APIs públicas oficiales de Meta y Google, y no está afiliado a ellas. Ver [NOTICE](NOTICE).

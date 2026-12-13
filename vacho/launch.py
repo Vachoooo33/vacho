@@ -1,0 +1,1439 @@
+"""Monthly Meta launch from the client's trafficker sheet (0.22).
+
+The agency and the client already work in a shared Google Sheet ("tracker"): one row per piece
+with campaign/month, asset name as it will show on the platform, Drive link, up to 5 primary
+texts, end date, status and preview link. Vacho reads it and launches the month:
+
+1. Reads the month's rows (campaign cell ends with the month name, e.g. "AON DICIEMBRE").
+2. Checks each row: empty or repeated copy, missing Drive link, copy sensitive for health ads
+   (asks about the person's condition), end date, and ads that already exist in Meta.
+3. New ad set for the month = copy of last month's ad set (same targeting, optimisation and
+   WhatsApp destination), renamed by swapping the month name, dates set to the month. It never
+   invents targeting.
+4. Finds each piece by name (file name = the asset name of the tracker): the local folder of the
+   month first, then the month's Drive folder ("Videos Diciembre"), then the tracker's Drive link.
+   Downloads it if needed, uploads it, builds the creative (page, Instagram, the texts as
+   Meta "text options", WhatsApp button, Advantage+ creative enhancements opted out) and creates
+   the ad. Everything is created PAUSED: Vacho never activates. A person turns it on in Ads
+   Manager after reviewing the previews.
+5. Writes back only to its own columns of the tracker (status, preview link, "Nombre en
+   plataforma (Vacho)", "Notas Vacho"). It never edits the team's columns.
+
+Guardrails: dry run by default (plan only, no writes anywhere); executing needs confirm + reason;
+META_LAUNCH_ENABLED per client; the launch client can only POST to an allow-list of edges, with
+status forced to PAUSED and no delete; source ad set must belong to the client's ad account;
+max META_LAUNCH_MAX_ADS ads per run; every write goes to the changelog; a state file makes a
+second run continue where the first stopped instead of creating duplicates.
+"""
+from __future__ import annotations
+
+import json
+import re
+import time
+import unicodedata
+from calendar import monthrange
+from datetime import date, datetime
+from pathlib import Path
+from typing import Any, Callable
+from zoneinfo import ZoneInfo
+
+import requests
+from collections import Counter
+
+from .errors import APIError, ConfigError, GuardrailError, InputError, RateLimitError, VachoError
+
+MONTHS_ES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto",
+             "septiembre", "octubre", "noviembre", "diciembre"]
+SHEETS_URL = "https://sheets.googleapis.com/v4/spreadsheets"
+DRIVE_URL = "https://www.googleapis.com/drive/v3/files"
+TRACKER_SCOPES = ["https://www.googleapis.com/auth/spreadsheets",
+                  "https://www.googleapis.com/auth/drive.readonly"]
+VACHO_COLS = ("Nombre en plataforma (Vacho)", "Notas Vacho")
+STATUS_DONE = "Pausado (Vacho, revisar)"
+# When Meta refuses /copies because of the source's attribution window (e.g. 7-day click on an
+# objective that now only allows 1-day click), the ad set is recreated with this window.
+ATTRIBUTION_RX = re.compile(r"attribution|atribuci", re.I)
+DOF_KEY_RX = re.compile(r"Param key '([^']+)' in degrees_of_freedom_spec")
+ATTRIBUTION_FALLBACK = [{"event_type": "CLICK_THROUGH", "window_days": 1}]
+# Meta refuses ads whose post was created by an app in development mode (subcode 1885183).
+DEV_MODE_RX = re.compile(r"1885183|modo de desarrollo|development mode", re.I)
+
+
+class DevModeError(APIError):
+    """The Meta app is in development mode: no ad can be created until it is Live."""
+MAX_TEXTS = 5
+MAX_TITLE = 255  # Meta's limit; ~40 characters is what shows without cutting
+STATUS_REVIEW = "Inactivo"
+MAX_VIDEO_MB = 4000  # Meta's limit for ad videos (chunked upload)
+MAX_IMAGE_MB = 30
+# Advantage+ creative enhancements Meta may switch on by default. Health ads should show exactly
+# what the clinic approved, so Vacho opts out. Meta renames these often: the list is overridable.
+# "standard_enhancements" (the old bundle) is deprecated: Meta refuses any creative that carries it.
+DEPRECATED_FEATURES = ("standard_enhancements", "STANDARD_ENHANCEMENTS")
+OPT_OUT_FEATURES = ("image_touchups", "image_templates", "text_optimizations",
+                    "video_auto_crop", "inline_comment", "enhance_cta", "music", "add_text_overlay")
+
+# Copy that implies the advertiser knows the person's health condition (Meta: personal attributes)
+# or promises results. Flagged, never blocked: the team decides.
+SENSITIVE = [
+    (re.compile(r"¿\s*(te|le) duele", re.I), "pregunta por el dolor de la persona"),
+    (re.compile(r"¿\s*(sientes|sufres|padeces|tienes)\b", re.I), "pregunta por la condición de la persona"),
+    (re.compile(r"¿[^?]*\b(te|tu|tus|sientes|tienes)\b[^?]*\b(dolor|duele|molest\w*|cruj\w*|chasquid\w*|"
+                r"lesi[oó]n|hormigue\w*|rigidez|inflamad\w*)", re.I), "pregunta por los síntomas de la persona"),
+    (re.compile(r"¿\s*(dolor|molestias?|hormigueo|rigidez)\b", re.I), "pregunta por los síntomas de la persona"),
+    (re.compile(r"¿\s*tus?\s+(hombros?|rodillas?|espalda|cadera|columna|cuello|tobillos?|mu[nñ]ecas?|pies?|"
+                r"piernas?|brazos?|codos?|manos?)\b", re.I), "pregunta por el cuerpo de la persona"),
+    (re.compile(r"\btu (lesi[oó]n|enfermedad|diagn[oó]stico)\b", re.I), "da por hecho una condición"),
+    (re.compile(r"antes y despu[eé]s", re.I), "antes y después"),
+    (re.compile(r"\b(cura|curar[aá]?|garantiza\w*|100 ?%)\b", re.I), "promete resultados"),
+]
+
+COLS = {  # canonical key → words that identify the header (accents and case ignored)
+    "campaign": ("campana",), "objective": ("objetivo",), "wa_number": ("numero de conversion",),
+    "added": ("fecha de anadido",), "asset_type": ("tipo de asset",), "asset": ("nombre de asset",),
+    "end": ("fecha de finalizacion",), "drive": ("link drive",), "texts": ("textos principales",),
+    "titles": ("titulo",), "seconds": ("segundaje",), "live": ("live date",), "status": ("status",),
+    "comments": ("comentarios",), "preview": ("preview link",),
+    "vacho_name": ("nombre en plataforma (vacho)",), "vacho_notes": ("notas vacho",),
+}
+
+
+# ---------------------------------------------------------------- pure helpers --------------
+
+def _plain(s: str) -> str:
+    s = unicodedata.normalize("NFKD", str(s or "")).encode("ascii", "ignore").decode()
+    return re.sub(r"\s+", " ", s).strip().lower()
+
+
+def _col_letter(i: int) -> str:
+    out = ""
+    i += 1
+    while i:
+        i, r = divmod(i - 1, 26)
+        out = chr(65 + r) + out
+    return out
+
+
+def header_map(header: list[str]) -> dict[str, int]:
+    found = {}
+    for i, h in enumerate(header):
+        p = _plain(h).rstrip(":")
+        for key, words in COLS.items():
+            if key not in found and any(p.startswith(w) or p == w for w in words):
+                # "status" must not catch "nombre en plataforma (vacho)"-like headers
+                found[key] = i
+                break
+    return found
+
+
+def split_texts(cell: str) -> list[str]:
+    """'1. A\\n\\n2. B…' → ['A', 'B']. Empty variants are dropped."""
+    cell = str(cell or "").strip()
+    if not cell:
+        return []
+    parts = re.split(r"(?:^|\n)\s*\d{1,2}\s*[.,)]\s*", "\n" + cell)
+    out = [re.sub(r"\s+\n", "\n", p).strip() for p in parts]
+    out = [p for p in out if p and not re.fullmatch(r"[\d\s.,)]*", p)]
+    return out or ([cell] if not re.match(r"^\s*\d", cell) else [])
+
+
+def _norm_text(t: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", _plain(t)).strip()
+
+
+def drive_id(cell: str) -> str | None:
+    m = re.search(r"/d/([A-Za-z0-9_-]{20,})", str(cell or "")) or \
+        re.search(r"[?&]id=([A-Za-z0-9_-]{20,})", str(cell or ""))
+    return m.group(1) if m else None
+
+
+VIDEO_EXT = {".mp4", ".mov", ".m4v", ".avi", ".webm", ".mkv"}
+IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
+
+
+def name_key(s: str) -> str:
+    """'¿Te suena el hombro? - Dra. Ana Ruiz.mp4' and 'Te suena el hombro - Dra Ana Ruiz'
+    → same key (Windows does not allow '?' in file names, so punctuation never counts)."""
+    s = str(s or "")
+    stem, dot, ext = s.rpartition(".")
+    if dot and f".{ext.lower()}" in VIDEO_EXT | IMAGE_EXT:
+        s = stem
+    return re.sub(r"[^a-z0-9]+", " ", _plain(s)).strip()
+
+
+def fill_month(template: str, month: str, client: str = "") -> str:
+    y, m = month[:4], int(month[5:7])
+    name = MONTHS_ES[m - 1]
+    return (template.replace("{Mes}", name.capitalize()).replace("{MES}", name.upper())
+            .replace("{mes}", name).replace("{AAAA}", y).replace("{MM}", f"{m:02d}")
+            .replace("{cliente}", client))
+
+
+def local_pieces(folder: Path) -> dict[str, dict]:
+    out = {}
+    if folder and Path(folder).is_dir():
+        for f in sorted(Path(folder).iterdir()):
+            ext = f.suffix.lower()
+            if f.is_file() and ext in VIDEO_EXT | IMAGE_EXT:
+                out.setdefault(name_key(f.name), {"from": "local", "path": str(f), "name": f.name,
+                                                  "kind": "video" if ext in VIDEO_EXT else "image"})
+    return out
+
+
+def drive_pieces(http, folder_name: str) -> tuple[dict[str, dict], str | None]:
+    """Files of the newest Drive folder with that exact name → ({key: piece}, folder id)."""
+    q = (f"name = '{folder_name.replace(chr(39), chr(92) + chr(39))}' and "
+         "mimeType = 'application/vnd.google-apps.folder' and trashed = false")
+    r = http.get(DRIVE_URL, params={"q": q, "fields": "files(id,name,modifiedTime)", "orderBy": "modifiedTime desc",
+                                    "supportsAllDrives": "true", "includeItemsFromAllDrives": "true"}, timeout=60)
+    _gcheck(r, f"the Drive folder '{folder_name}'")
+    folders = r.json().get("files") or []
+    if not folders:
+        return {}, None
+    fid = folders[0]["id"]
+    r = http.get(DRIVE_URL, params={"q": f"'{fid}' in parents and trashed = false", "pageSize": 200,
+                                    "fields": "files(id,name,mimeType,size)", "supportsAllDrives": "true",
+                                    "includeItemsFromAllDrives": "true"}, timeout=60)
+    _gcheck(r, f"the files of '{folder_name}'")
+    out = {}
+    for f in r.json().get("files") or []:
+        mime = f.get("mimeType", "")
+        if mime.startswith(("video/", "image/")):
+            out.setdefault(name_key(f["name"]), {"from": "drive", "id": f["id"], "name": f["name"],
+                                                 "kind": "video" if mime.startswith("video/") else "image"})
+    return out, fid
+
+
+def parse_date(s: str) -> date | None:
+    m = re.match(r"^\s*(\d{1,2})/(\d{1,2})/(\d{4})\s*$", str(s or ""))
+    if not m:
+        return None
+    try:
+        return date(int(m.group(3)), int(m.group(2)), int(m.group(1)))
+    except ValueError:
+        return None
+
+
+def month_rows(values: list[list[str]], month: str) -> tuple[dict[str, int], list[dict]]:
+    """Rows of the tracker for YYYY-MM. The header is the first row that has the asset column."""
+    y, m = int(month[:4]), int(month[5:7])
+    name = MONTHS_ES[m - 1]
+    hdr_i = next((i for i, r in enumerate(values[:10]) if "asset" in header_map(r)), None)
+    if hdr_i is None:
+        raise InputError("No encontré la fila de encabezados del tracker (falta 'Nombre de Asset').",
+                         platform="Tracker")
+    cols = header_map(values[hdr_i])
+    for k in ("campaign", "asset", "texts"):
+        if k not in cols:
+            raise InputError(f"Al tracker le falta la columna '{k}'.", platform="Tracker")
+    rows = []
+    for i, r in enumerate(values[hdr_i + 1:], start=hdr_i + 2):
+        get = lambda k: (r[cols[k]] if k in cols and cols[k] < len(r) else "")  # noqa: E731
+        camp = _plain(get("campaign"))
+        if not camp or not camp.endswith(name):
+            continue
+        added = parse_date(get("added"))
+        if added and added.year != y:
+            continue
+        rows.append({"row": i, **{k: str(get(k)).strip() for k in cols}})
+    return cols, rows
+
+
+def check_row(r: dict, month: str, existing: set[str], pieces: dict | None = None) -> dict:
+    texts = split_texts(r.get("texts", ""))[:MAX_TEXTS + 2]
+    issues = []
+
+    def add(level, msg):
+        issues.append({"level": level, "msg": msg})
+    if not r.get("asset"):
+        add("error", "falta el nombre del asset (columna 'Nombre de Asset')")
+    if not texts:
+        add("error", "copy vacío: no hay textos principales")
+    if len(texts) > MAX_TEXTS:
+        add("warn", f"hay {len(texts)} textos; Meta acepta {MAX_TEXTS}: uso los primeros {MAX_TEXTS}")
+    seen = {}
+    for n, t in enumerate(texts[:MAX_TEXTS], 1):
+        k = _norm_text(t)
+        if k in seen:
+            add("warn", f"el texto {n} repite el {seen[k]} (solo cambian emojis o signos)")
+        seen.setdefault(k, n)
+        if len(t) > 2200:
+            add("error", f"el texto {n} pasa los 2.200 caracteres")
+        for rx, why in SENSITIVE:
+            if rx.search(t):
+                add("warn", f"texto {n}: copy sensible en salud ({why}); Meta puede rechazarlo")
+                break
+    piece = (pieces or {}).get(name_key(r.get("asset", "")))
+    if not piece and drive_id(r.get("drive", "")):
+        piece = {"from": "link", "id": drive_id(r.get("drive", "")), "name": r.get("drive")}
+    if not piece:
+        add("error", "no encontré la pieza: ni un archivo con el mismo nombre que el asset en la carpeta del "
+                     "mes, ni un link de Drive en el tracker")
+    end = parse_date(r.get("end", ""))
+    y, m = int(month[:4]), int(month[5:7])
+    if r.get("end") and not end:
+        add("warn", f"no entiendo la fecha de finalización '{r['end']}' (uso fin de mes)")
+    elif end and (end.year, end.month) != (y, m):
+        add("warn", f"la fecha de finalización {r['end']} no es de este mes")
+    if r.get("asset") and r["asset"] in existing:
+        add("skip", "ya existe un anuncio con este nombre en Meta: no lo vuelvo a crear")
+    uniq = []
+    for t in texts[:MAX_TEXTS]:
+        if _norm_text(t) not in {_norm_text(u) for u in uniq}:
+            uniq.append(t)
+    titles = []
+    for t in split_texts(r.get("titles", "")):
+        if _norm_text(t) not in {_norm_text(u) for u in titles}:
+            titles.append(t)
+    if len(titles) > MAX_TEXTS:
+        add("warn", f"hay {len(titles)} títulos; Meta acepta {MAX_TEXTS}: uso los primeros {MAX_TEXTS}")
+    for n, t in enumerate(titles[:MAX_TEXTS], 1):
+        if len(t) > MAX_TITLE:
+            add("error", f"el título {n} pasa los {MAX_TITLE} caracteres")
+    ok = not any(i["level"] in ("error", "skip") for i in issues)
+    return {"row": r["row"], "asset": r.get("asset"), "texts": uniq, "titles": titles[:MAX_TEXTS],
+            "piece": piece,
+            "end": (end or date(y, m, monthrange(y, m)[1])).isoformat(), "issues": issues, "ready": ok}
+
+
+def _swap_case(src: str, word: str) -> str:
+    if src.isupper():
+        return word.upper()
+    if src[:1].isupper():
+        return word.capitalize()
+    return word
+
+
+def rename_for_month(name: str, prev: str, month: str) -> str | None:
+    """'AON Noviembre 2026' + 2026-12 → 'AON Diciembre 2026'. None if the old month is not in it."""
+    y, m = int(month[:4]), int(month[5:7])
+    py, pm = (y, m - 1) if m > 1 else (y - 1, 12)
+    old = MONTHS_ES[pm - 1]
+    plain = _plain(name)
+    i = plain.find(old)
+    if i < 0:
+        return None
+    # _plain keeps length for Spanish month names (no multi-char accents), so positions match.
+    out = name[:i] + _swap_case(name[i:i + len(old)], MONTHS_ES[m - 1]) + name[i + len(old):]
+    if py != y:
+        out = out.replace(str(py), str(y))
+    return out
+
+
+WHATSAPP_LINK = "https://api.whatsapp.com/send"
+
+
+def build_creative(page_id: str, ig_user_id: str | None, asset: str, texts: list[str],
+                   media: dict, cta: str = "WHATSAPP_MESSAGE",
+                   opt_out: tuple[str, ...] = OPT_OUT_FEATURES, titles: list[str] | None = None) -> dict:
+    """Ad creative params. The full ad (media, first text, first title, button with its link) goes in
+    object_story_spec; extra texts and titles go in asset_feed_spec as text options (Meta's "multiple text
+    options"). Meta refuses a WhatsApp button without a link (code 100, subcode 2061015)."""
+    if not texts:
+        raise InputError("A creative needs at least one text.", platform="Meta")
+    titles = [t for t in (titles or []) if t][:MAX_TEXTS]
+    texts = texts[:MAX_TEXTS]
+    story: dict[str, Any] = {"page_id": page_id}
+    if ig_user_id:
+        story["instagram_user_id"] = ig_user_id
+    cta_obj: dict[str, Any] = {"type": cta, "value": {"link": WHATSAPP_LINK}}
+    if cta == "WHATSAPP_MESSAGE":
+        cta_obj["value"]["app_destination"] = "WHATSAPP"
+    if media["kind"] == "video":
+        story["video_data"] = {"video_id": media["video_id"], "image_url": media["thumbnail"],
+                               "message": texts[0], "call_to_action": cta_obj}
+        if titles:
+            story["video_data"]["title"] = titles[0]
+    else:
+        story["link_data"] = {"image_hash": media["hash"], "message": texts[0], "link": WHATSAPP_LINK,
+                              "call_to_action": cta_obj}
+        if titles:
+            story["link_data"]["name"] = titles[0]
+    params: dict[str, Any] = {"name": asset[:400], "object_story_spec": story,
+                              "degrees_of_freedom_spec": {"creative_features_spec": {
+                                  f: {"enroll_status": "OPT_OUT"} for f in opt_out}}}
+    if len(texts) > 1 or len(titles) > 1:
+        feed: dict[str, Any] = {"bodies": [{"text": t} for t in texts], "optimization_type": "DEGREES_OF_FREEDOM"}
+        if titles:
+            feed["titles"] = [{"text": t} for t in titles]
+        params["asset_feed_spec"] = feed
+    return params
+
+
+# ---------------------------------------------------------------- Google: tracker + Drive ---
+
+def google_session(s):
+    """The Google user of `vacho google-auth` (needs the 0.22 login: Sheets + Drive read)."""
+    if not (s.gads_client_id and s.gads_client_secret and s.gads_refresh_token):
+        raise ConfigError("No Google login.", platform="Tracker",
+                          hint="Run `vacho google-auth` (0.22 adds Sheets edit + Drive read).")
+    from google.auth.transport.requests import AuthorizedSession
+    from google.oauth2.credentials import Credentials
+    creds = Credentials(None, refresh_token=s.gads_refresh_token, client_id=s.gads_client_id,
+                        client_secret=s.gads_client_secret, token_uri="https://oauth2.googleapis.com/token")
+    # No `scopes` on refresh: asking for one the login lacks makes Google answer invalid_scope for
+    # everything. Without it Google returns what was granted and a missing scope shows as a clear 403.
+    return AuthorizedSession(creds)
+
+
+def _gcheck(r, what: str):
+    if r.status_code == 403 and "insufficient" in (getattr(r, "text", "") or "").lower():
+        raise ConfigError(f"Your Google login has no permission for {what}.", platform="Tracker",
+                          hint="Run `vacho google-auth` and tick every box (Sheets and Drive too), then restart "
+                               "the Claude Code session so Vacho reads the new login.")
+    if r.status_code in (401, 403):
+        raise ConfigError(f"Google refused {what} (HTTP {r.status_code}).", platform="Tracker",
+                          hint="Run `vacho google-auth` again (0.22 asks for Sheets edit and Drive read) and "
+                               "check the Google user has access to the sheet and the Drive files.")
+    if r.status_code == 404:
+        raise ConfigError(f"Google did not find {what} (404).", platform="Tracker",
+                          hint="Check TRACKER_SHEET_ID / TRACKER_TAB, or that the Drive file is shared.")
+    if r.status_code >= 400:
+        raise APIError(f"Google returned HTTP {r.status_code} for {what}.", platform="Tracker")
+
+
+class Tracker:
+    def __init__(self, http, sheet_id: str, tab: str):
+        self.http, self.sheet_id, self.tab = http, sheet_id, tab
+
+    def _rng(self, a1: str) -> str:
+        return f"'{self.tab.replace(chr(39), chr(39) * 2)}'!{a1}"
+
+    def values(self) -> list[list[str]]:
+        r = self.http.get(f"{SHEETS_URL}/{self.sheet_id}/values/{requests.utils.quote(self._rng('A1:AZ'))}",
+                          timeout=60)
+        _gcheck(r, "the tracker")
+        return r.json().get("values", [])
+
+    def write(self, cells: dict[str, str]) -> None:
+        """{'L71': 'text', …} → one batch update, RAW (no formulas)."""
+        if not cells:
+            return
+        body = {"valueInputOption": "RAW",
+                "data": [{"range": self._rng(a1), "values": [[v]]} for a1, v in cells.items()]}
+        r = self.http.post(f"{SHEETS_URL}/{self.sheet_id}/values:batchUpdate", json=body, timeout=60)
+        _gcheck(r, "writing to the tracker")
+
+
+def download(http, file_id: str, folder: Path) -> dict:
+    r = http.get(f"{DRIVE_URL}/{file_id}", params={"fields": "id,name,mimeType,size",
+                                                   "supportsAllDrives": "true"}, timeout=60)
+    _gcheck(r, f"the Drive file {file_id}")
+    meta = r.json()
+    mime = meta.get("mimeType", "")
+    kind = "video" if mime.startswith("video/") else "image" if mime.startswith("image/") else None
+    if not kind:
+        raise InputError(f"'{meta.get('name')}' is {mime or 'not a file'}: I only upload videos and images.",
+                         platform="Drive")
+    size = int(meta.get("size") or 0)
+    cap = MAX_VIDEO_MB if kind == "video" else MAX_IMAGE_MB
+    if size > cap * 1024 * 1024:
+        raise InputError(f"'{meta.get('name')}' weighs {size // 2**20} MB (max {cap} MB).", platform="Drive")
+    safe = re.sub(r"[^\w.\-]+", "_", meta.get("name") or file_id)[:120]
+    path = Path(folder) / f"{file_id}_{safe}"
+    if not (path.exists() and (not size or path.stat().st_size == size)):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with http.get(f"{DRIVE_URL}/{file_id}", params={"alt": "media", "supportsAllDrives": "true"},
+                      timeout=600, stream=True) as d:
+            _gcheck(d, f"the Drive file {file_id}")
+            tmp = path.with_suffix(path.suffix + ".part")
+            with open(tmp, "wb") as f:
+                for chunk in d.iter_content(1 << 20):
+                    f.write(chunk)
+            tmp.replace(path)
+    return {"path": path, "kind": kind, "name": meta.get("name"), "mime": mime}
+
+
+# ---------------------------------------------------------------- Meta launch client --------
+
+class LaunchClient:
+    """Meta reads + POSTs restricted to the launch edges. Ads and ad set copies are always PAUSED;
+    there is no delete and no way to set ACTIVE."""
+
+    def __init__(self, token: str, app_secret: str | None, version: str, account: str,
+                 session: requests.Session | None = None, sleep: Callable[[float], None] = time.sleep):
+        from .sources.meta_http import MetaReadClient
+        self.read = MetaReadClient(token, app_secret, version, session=session, sleep=sleep)
+        self.http = self.read._session
+        self.base, self.auth = self.read.base, self.read._auth
+        self.account, self.sleep = account, sleep
+        self._secret, self._version = app_secret, version
+        self.dropped_features: set[str] = set()
+
+    def get(self, path, params=None):
+        return self.read.get(path, params)
+
+    def page_reader(self, page_id: str):
+        """Reader with the Page's own token: Meta only shows a Page's posts and its Instagram's media to
+        a Page token. The token stays inside the client (never returned or logged)."""
+        from .sources.meta_http import MetaReadClient
+        tok = (self.get(str(page_id), {"fields": "access_token"}) or {}).get("access_token")
+        if not tok:
+            return None
+        return MetaReadClient(tok, self._secret, self._version, session=self.http, sleep=self.sleep)
+
+    def _post(self, path: str, data: dict | None = None, files=None, timeout=120) -> dict:
+        from .sources.meta_http import parse_meta_error
+        body = {k: (json.dumps(v) if isinstance(v, (dict, list)) else v) for k, v in (data or {}).items()}
+        url = path if path.startswith("https://") else f"{self.base}/{path}"
+        try:
+            resp = self.http.post(url, data={**body, **self.auth}, files=files, timeout=timeout)
+        except requests.RequestException as exc:
+            raise APIError(f"Network error during a write (state unknown; run again, Vacho resumes): {exc}",
+                           platform="Meta") from exc
+        if resp.status_code >= 400:
+            raise parse_meta_error(resp)
+        return resp.json()
+
+    def copy_adset(self, adset_id: str, start: str, end: str) -> str:
+        out = self._post(f"{adset_id}/copies", {"deep_copy": "false", "status_option": "PAUSED",
+                                                 "start_time": start, "end_time": end})
+        new = str(out.get("copied_adset_id") or "")
+        if not new.isdigit():
+            raise APIError(f"Meta did not return the copied ad set: {str(out)[:200]}", platform="Meta")
+        return new
+
+    RECREATE_FIELDS = ("campaign_id,billing_event,optimization_goal,bid_strategy,bid_amount,bid_constraints,"
+                       "targeting,promoted_object,destination_type,daily_budget,attribution_spec,account_id")
+
+    def create_adset_like(self, src: dict, name: str, start: str, end: str, daily_minor: int | None,
+                          attribution_spec: list, whatsapp: str | None = None) -> str:
+        """New PAUSED ad set in the same campaign with the source's settings (targeting, optimization,
+        destination, bid) and a given attribution. For when Meta refuses /copies over a setting it no
+        longer accepts on new ad sets."""
+        keep = ("campaign_id", "billing_event", "optimization_goal", "bid_strategy", "bid_amount",
+                "bid_constraints", "targeting", "promoted_object", "destination_type", "daily_budget")
+        params = {k: src[k] for k in keep if src.get(k) not in (None, "", [], {})}
+        if "campaign_id" not in params or "targeting" not in params:
+            raise APIError("Could not read the source ad set's campaign/targeting to recreate it.", platform="Meta")
+        params.update({"name": name[:400], "start_time": start, "end_time": end, "status": "PAUSED",
+                       "attribution_spec": attribution_spec})
+        if daily_minor:
+            params["daily_budget"] = int(daily_minor)
+        if whatsapp:
+            # the number lives in promoted_object and Meta locks it once the ad set exists: set it now
+            po = dict(params.get("promoted_object") or {})
+            if not po.get("page_id"):
+                raise APIError("The source ad set has no promoted_object/page to attach the WhatsApp number to.",
+                               platform="Meta")
+            po["whatsapp_phone_number"] = re.sub(r"\D", "", whatsapp)
+            params["promoted_object"] = po
+        out = self._post(f"{self.account}/adsets", params)
+        new = str(out.get("id") or "")
+        if not new.isdigit():
+            raise APIError(f"Meta did not return the new ad set: {str(out)[:200]}", platform="Meta")
+        return new
+
+    def swap_creative(self, ad_id: str, creative_id: str) -> None:
+        """Give an existing ad a new creative (only the creative field; status untouched)."""
+        if not str(ad_id).isdigit() or not str(creative_id).isdigit():
+            raise InputError("Invalid id.", platform="Meta")
+        self._post(str(ad_id), {"creative": {"creative_id": str(creative_id)}})
+
+    def set_copy_budget(self, adset_id: str, minor: int) -> None:
+        """Daily budget of the ad set this launch just copied (paused). Nothing else is writable here."""
+        if not str(adset_id).isdigit() or int(minor) <= 0:
+            raise InputError("Invalid ad set id or budget.", platform="Meta")
+        self._post(str(adset_id), {"daily_budget": int(minor)})
+
+    def rename(self, object_id: str, name: str) -> None:
+        if not object_id.isdigit():
+            raise InputError("Invalid id.", platform="Meta")
+        self._post(object_id, {"name": name[:400]})
+
+    def upload_image(self, path: Path) -> str:
+        with open(path, "rb") as f:
+            out = self._post(f"{self.account}/adimages", files={"filename": (path.name, f)})
+        imgs = out.get("images") or {}
+        h = next(iter(imgs.values()), {}).get("hash")
+        if not h:
+            raise APIError("Meta did not return an image hash.", platform="Meta")
+        return h
+
+    def upload_video(self, path: Path, name: str) -> str:
+        """Resumable upload in chunks to graph-video (what Ads Manager does). A single POST of a large
+        file to graph.facebook.com is refused with HTTP 413."""
+        path = Path(path)
+        size = path.stat().st_size
+        url = f"{self.base.replace('://graph.facebook.com', '://graph-video.facebook.com')}/{self.account}/advideos"
+        start = self._post(url, {"upload_phase": "start", "file_size": size})
+        session, vid = str(start.get("upload_session_id") or ""), str(start.get("video_id") or "")
+        if not session or not vid.isdigit():
+            raise APIError(f"Meta did not open the video upload: {str(start)[:200]}", platform="Meta")
+        lo, hi = int(start.get("start_offset", 0)), int(start.get("end_offset", 0))
+        with open(path, "rb") as f:
+            for _ in range(10_000):
+                if lo >= hi:
+                    break
+                f.seek(lo)
+                chunk = f.read(hi - lo)
+                out = self._post(url, {"upload_phase": "transfer", "upload_session_id": session,
+                                       "start_offset": lo},
+                                 files={"video_file_chunk": (path.name, chunk)}, timeout=600)
+                lo, hi = int(out.get("start_offset", hi)), int(out.get("end_offset", hi))
+        done = self._post(url, {"upload_phase": "finish", "upload_session_id": session, "title": name[:200]})
+        if done.get("success") is False:
+            raise APIError(f"Meta did not finish the video upload: {str(done)[:200]}", platform="Meta")
+        return vid
+
+    def video_ready(self, video_id: str, tries: int = 40, every: float = 15) -> str | None:
+        """→ thumbnail URL once Meta has processed the video, or None if still processing."""
+        for _ in range(tries):
+            st = self.get(video_id, {"fields": "status"}).get("status") or {}
+            if st.get("video_status") == "ready":
+                th = self.get(f"{video_id}/thumbnails", {}).get("data") or []
+                pick = next((t for t in th if t.get("is_preferred")), th[0] if th else None)
+                if pick and pick.get("uri"):
+                    return pick["uri"]
+            if st.get("video_status") == "error":
+                raise APIError(f"Meta could not process video {video_id}.", platform="Meta")
+            self.sleep(every)
+        return None
+
+    def create_creative(self, params: dict) -> str:
+        """Meta renames the Advantage+ creative features it accepts: when it refuses one ("Param key 'x' in
+        degrees_of_freedom_spec must be one of {...}"), use its uppercase name if Meta lists it, else drop
+        it, and retry. Dropped ones are kept in self.dropped_features to tell the user."""
+        params = json.loads(json.dumps(params))
+        spec0 = (params.get("degrees_of_freedom_spec") or {}).get("creative_features_spec")
+        if isinstance(spec0, dict):
+            for k in DEPRECATED_FEATURES:  # also when an old creative is reused (adversion)
+                spec0.pop(k, None)
+            if not spec0:
+                params.pop("degrees_of_freedom_spec", None)
+        for _ in range(20):
+            try:
+                out = self._post(f"{self.account}/adcreatives", params)
+                break
+            except VachoError as exc:
+                m = DOF_KEY_RX.search(str(exc))
+                spec = ((params.get("degrees_of_freedom_spec") or {}).get("creative_features_spec") or {})
+                if not m or m.group(1) not in spec:
+                    raise
+                key, val = m.group(1), spec.pop(m.group(1))
+                if key.upper() != key and re.search(rf"\b{re.escape(key.upper())}\b", str(exc)):
+                    spec[key.upper()] = val
+                else:
+                    self.dropped_features.add(key)
+                if not spec:
+                    params.pop("degrees_of_freedom_spec", None)
+        else:
+            raise APIError("Meta kept refusing the Advantage+ opt-outs.", platform="Meta")
+        cid = str(out.get("id") or "")
+        if not cid.isdigit():
+            raise APIError("Meta did not return a creative id.", platform="Meta")
+        return cid
+
+    def create_ad(self, name: str, adset_id: str, creative_id: str) -> str:
+        out = self._post(f"{self.account}/ads", {"name": name[:400], "adset_id": adset_id,
+                                                 "creative": {"creative_id": creative_id},
+                                                 "status": "PAUSED"})
+        aid = str(out.get("id") or "")
+        if not aid.isdigit():
+            raise APIError("Meta did not return an ad id.", platform="Meta")
+        return aid
+
+
+# ---------------------------------------------------------------- orchestration -------------
+
+def library_pieces(meta, account: str) -> dict[str, dict]:
+    """Videos and images already in the ad account's media library, by name (title without extension)."""
+    out: dict[str, dict] = {}
+    for v in meta.read.get_all(f"{account}/advideos", {"fields": "id,title,created_time", "limit": 200}):
+        t = v.get("title") or ""
+        if t and str(v.get("id", "")).isdigit():
+            out.setdefault(name_key(t), {"from": "library", "kind": "video", "video_id": str(v["id"]), "name": t})
+    for i in meta.read.get_all(f"{account}/adimages", {"fields": "name,hash", "limit": 200}):
+        t = i.get("name") or ""
+        if t and i.get("hash"):
+            out.setdefault(name_key(t), {"from": "library", "kind": "image", "hash": i["hash"], "name": t})
+    return out
+
+
+def find_pieces(reg, s, http, month: str, meta=None) -> tuple[dict, dict]:
+    """Pieces of the month, by name: the ad account's media library first (nothing to upload), then the
+    local folder, then the Drive folder. → (index, summary)."""
+    local_dir = Path(fill_month(s.meta_launch_local_dir, month, s.client)) if s.meta_launch_local_dir else \
+        Path(reg.configs.root) / "creativos" / s.client / month
+    if not local_dir.is_absolute():
+        local_dir = Path(reg.configs.root) / local_dir
+    local = local_pieces(local_dir)
+    folder = fill_month(s.meta_launch_drive_folder, month, s.client) if s.meta_launch_drive_folder else ""
+    drive, fid, err = {}, None, None
+    if folder:
+        try:
+            drive, fid = drive_pieces(http, folder)
+        except VachoError as exc:
+            err = str(exc)[:200]
+    lib, lib_err = {}, None
+    if meta is not None:
+        try:
+            lib = library_pieces(meta, s.meta_account)
+        except VachoError as exc:
+            lib_err = str(exc)[:200]
+    summary = {"local_dir": str(local_dir), "local_files": len(local), "drive_folder": folder,
+               "drive_folder_found": bool(fid), "drive_files": len(drive), "library_files": len(lib)}
+    if err:
+        summary["drive_error"] = err
+    if lib_err:
+        summary["library_error"] = lib_err
+    # only names that are pieces of this month matter from the library: keep the whole index, the tracker
+    # rows pick what they need; library wins (already uploaded and processed)
+    return {**drive, **local, **lib}, summary
+
+
+def state_path(root: Path, client: str, month: str) -> Path:
+    return Path(root) / "launch" / client / f"{month}.json"
+
+
+def _load_state(p: Path) -> dict:
+    return json.loads(p.read_text(encoding="utf-8")) if p.exists() else {"adset": None, "rows": {}}
+
+
+def _save_state(p: Path, st: dict) -> None:
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(st, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _existing_ads(meta, account: str) -> set[str]:
+    rows = meta.read.get_all(f"{account}/ads", {"fields": "name", "limit": 500,
+                                                "effective_status": json.dumps(
+                                                    ["ACTIVE", "PAUSED", "PENDING_REVIEW", "DISAPPROVED",
+                                                     "PREAPPROVED", "PENDING_BILLING_INFO", "CAMPAIGN_PAUSED",
+                                                     "ADSET_PAUSED", "IN_PROCESS", "WITH_ISSUES"])})
+    return {r.get("name", "") for r in rows}
+
+
+def _account_adsets(meta, s) -> list[dict]:
+    """The account's ad sets, read once per run (Meta counts every call toward the account's limit)."""
+    path = f"{s.meta_launch_campaign_id}/adsets" if s.meta_launch_campaign_id else f"{s.meta_account}/adsets"
+    cache = getattr(meta, "_adsets_cache", None)
+    if cache is not None and path in cache:
+        return [dict(a) for a in cache[path]]
+    sets = meta.read.get_all(path, {"fields": "id,name,account_id,campaign_id,created_time,effective_status",
+                                    "limit": 200})
+    try:
+        if cache is None:
+            meta._adsets_cache = cache = {}
+        cache[path] = [dict(a) for a in sets]
+    except AttributeError:
+        pass
+    acc = s.meta_account.removeprefix("act_")
+    sets = [a for a in sets if str(a.get("account_id", acc)) == acc]
+    sets.sort(key=lambda a: a.get("created_time", ""), reverse=True)
+    return sets
+
+
+def _own_adset(meta, s, adset_id: str) -> dict:
+    """The ad set, only if it belongs to the client's ad account."""
+    a = meta.get(str(adset_id), {"fields": "id,name,account_id,campaign_id,effective_status"}) or {}
+    if str(a.get("account_id", "")) != s.meta_account.removeprefix("act_"):
+        raise GuardrailError(f"The ad set {adset_id} is not in this client's ad account.", platform="Meta")
+    return {"id": str(a.get("id") or adset_id), "name": a.get("name", ""), "campaign_id": a.get("campaign_id"),
+            "effective_status": a.get("effective_status")}
+
+
+def _find_adsets(meta, s, month: str) -> tuple[dict | None, dict | None]:
+    """→ (last month's ad set to copy, this month's ad set if it already exists)."""
+    y, m = int(month[:4]), int(month[5:7])
+    prev = MONTHS_ES[(m - 2) % 12]
+    sets = _account_adsets(meta, s)
+    src = next((a for a in sets if prev in _plain(a.get("name"))), None)
+    target_name = rename_for_month(src["name"], prev, month) if src else None
+    cur = next((a for a in sets if target_name and a.get("name") == target_name), None) or \
+        next((a for a in sets if MONTHS_ES[m - 1] in _plain(a.get("name"))), None)
+    return src, cur
+
+
+def _wa(x) -> str:
+    return re.sub(r"\D", "", str(x or ""))[-9:]
+
+
+def _adset_wa(meta, adset_id: str) -> str | None:
+    """The WhatsApp number an ad set sends to (promoted_object), or None if the API does not show one."""
+    try:
+        po = (meta.get(adset_id, {"fields": "promoted_object"}) or {}).get("promoted_object") or {}
+    except VachoError:
+        return None
+    return str(po["whatsapp_phone_number"]) if po.get("whatsapp_phone_number") else None
+
+
+def _new_attribution(spec) -> list:
+    """Attribution for an ad set Vacho creates: the source's, unless it has a click window over 1 day
+    (Meta no longer accepts those on new ad sets)."""
+    spec = [x for x in (spec or []) if isinstance(x, dict)]
+    if not spec or any(x.get("event_type") == "CLICK_THROUGH" and int(x.get("window_days") or 0) > 1
+                       for x in spec):
+        return ATTRIBUTION_FALLBACK
+    return spec
+
+
+def preflight(reg, s, meta, report: dict, brief: dict | None) -> list[dict]:
+    """Everything that made a real run fail before, checked in the dry run: piece size and format, the
+    source ad set's attribution, identity, WhatsApp number, brief vs plan, naming, repeated ad names."""
+    out: list[dict] = []
+
+    def add(check, status, msg):
+        out.append({"check": check, "status": status, "msg": msg})
+    ready = [c for c in report.get("rows", []) if c.get("ready")]
+    for c in ready:
+        pc = c.get("piece") or {}
+        if pc.get("from") == "local" and pc.get("path"):
+            p = Path(pc["path"])
+            try:
+                mb = p.stat().st_size / 2**20
+            except OSError:
+                add("pieza", "error", f"«{c['asset']}»: no encuentro el archivo {p.name}")
+                continue
+            if p.suffix.lower() not in VIDEO_EXT | IMAGE_EXT:
+                add("pieza", "error", f"«{c['asset']}»: formato {p.suffix} no se sube")
+            elif mb > MAX_VIDEO_MB:
+                add("pieza", "error", f"«{c['asset']}»: {mb:.0f} MB pasa el tope de {MAX_VIDEO_MB} MB")
+            elif mb > 500:
+                add("pieza", "warn", f"«{c['asset']}»: {mb:.0f} MB, la subida tarda varios minutos")
+    names = Counter(c["asset"] for c in ready)
+    for n, k in names.items():
+        if k > 1:
+            add("nombres", "error", f"«{n}» está {k} veces en el mes: Meta tendría anuncios con el mismo nombre")
+    a = report.get("adset") or {}
+    if a.get("copy_from"):
+        try:
+            cfg = meta.get(a["copy_from"]["id"], {"fields": "attribution_spec,optimization_goal,promoted_object"}) or {}
+            long = [x for x in cfg.get("attribution_spec") or [] if x.get("event_type") == "CLICK_THROUGH"
+                    and int(x.get("window_days") or 0) > 1]
+            wa = (cfg.get("promoted_object") or {}).get("whatsapp_phone_number")
+            want = (brief or {}).get("whatsapp_number")
+            if long:
+                add("atribución", "warn", f"el conjunto origen usa {long[0]['window_days']} días después del clic: " +
+                    ("como Vacho crea el conjunto (no lo copia), va con 1 día después del clic"
+                     if want and _wa(wa) != _wa(want) else "si Meta rechaza la copia, Vacho lo recrea con 1 día"))
+            if want and _wa(wa) != _wa(want):
+                add("whatsapp", "warn", f"el conjunto origen manda al {wa or 'número de la página'}; el brief "
+                                        f"pide {want}: como Meta no deja cambiar el número después, Vacho crea "
+                                        "el conjunto nuevo (no lo copia) con el número del brief")
+        except VachoError as exc:
+            add("conjunto", "warn", f"no pude leer el conjunto origen ({str(exc)[:120]})")
+    want = (brief or {}).get("whatsapp_number")
+    if a.get("existing") and want:
+        wa = _adset_wa(meta, a["existing"]["id"])
+        if not wa:
+            add("whatsapp", "warn", f"no veo en la API a qué número manda «{a['existing']['name']}»: revísalo en "
+                                    f"Ads Manager (debe ser {want})")
+        elif _wa(wa) != _wa(want):
+            add("whatsapp", "error", f"«{a['existing']['name']}» manda al {wa} y Meta no deja cambiar el número "
+                                     f"una vez creado el conjunto. Lanza con new_adset=True (crea uno nuevo con "
+                                     f"{want}; el viejo queda pausado para que lo borres) o quita el número del brief")
+    if (brief or {}).get("whatsapp_number") and report.get("wa_numbers") and not any(
+            re.sub(r"\D", "", n)[-9:] == re.sub(r"\D", "", brief["whatsapp_number"])[-9:]
+            for n in report["wa_numbers"]):
+        add("whatsapp", "warn", f"el tracker dice {', '.join(report['wa_numbers'])}; el brief pide "
+                                f"{brief['whatsapp_number']}")
+    if not brief:
+        add("brief", "warn", "sin brief del mes: no se contrastó el presupuesto con el plan (launch_brief)")
+    elif (brief.get("contrast") or {}).get("pct") and brief["contrast"]["pct"] > 105:
+        add("plan", "warn", f"el brief cierra el mes en {brief['contrast']['pct']}% del plan "
+                            f"({brief.get('over_plan_reason') or 'sin razón'})")
+    try:
+        from .brief import _identities
+        ids = {i["id"] for i in _identities(meta, s)}
+        want = {str((brief or {}).get("ig_user_id") or s.meta_ig_user_id or "")} | \
+            set(((brief or {}).get("row_identity") or {}).values())
+        bad = sorted(i for i in want if i and ids and i not in ids)
+        if bad:
+            add("identidad", "error", f"Instagram {', '.join(bad)} no está conectado a la cuenta publicitaria")
+    except Exception:  # noqa: BLE001
+        pass
+    conv = None
+    try:
+        from .naming import load as nload, template_regex
+        conv = nload(reg.configs.root, s.client).get("adset", {}).get("template")
+        if conv and a.get("new_name") and not template_regex(conv).fullmatch(a["new_name"]):
+            add("nombres", "warn", f"«{a['new_name']}» no sigue la convención aprobada ({conv})")
+    except Exception:  # noqa: BLE001
+        pass
+    if not out:
+        add("todo", "ok", "sin problemas conocidos")
+    return out
+
+
+def _next_adset_name(meta, s, name: str, month: str) -> str | None:
+    """Name of the month's copy: month words, quarter and next free Wave (naming.next_name)."""
+    from .naming import month_words, next_name
+    try:
+        existing = [a.get("name", "") for a in _account_adsets(meta, s)]
+    except VachoError:
+        existing = []
+    out = next_name(name, month, existing)
+    return out if out != name or month_words(name) else None
+
+
+def _tz_iso(d: date, tz: str, end: bool) -> str:
+    t = datetime(d.year, d.month, d.day, 23, 59, 0) if end else datetime.now(ZoneInfo(tz)).replace(tzinfo=None)
+    return t.replace(tzinfo=ZoneInfo(tz)).isoformat(timespec="seconds")
+
+
+def run(reg, client: str | None = None, month: str | None = None, execute: bool = False,
+        confirm: bool = False, reason: str = "", google=None, meta=None, tab: str | None = None,
+        source_adset_id: str | None = None, adset_name: str | None = None,
+        target_adset_id: str | None = None, new_adset: bool = False) -> dict:
+    """source_adset_id: copy this ad set instead of guessing last month's by name. adset_name: name for
+    the copy. target_adset_id: put the ads in this existing ad set (no copy). Both must be in the
+    client's ad account. new_adset: do not reuse this month's ad set when it sends to another WhatsApp
+    number than the brief's (Meta locks the number): create a new one, the old one stays paused."""
+    s = reg.settings(client)
+    s.require_tracker()
+    tz = s.timezone
+    month = month or datetime.now(ZoneInfo(tz)).strftime("%Y-%m")
+    if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", month):
+        raise InputError("month must be YYYY-MM.")
+    if execute:
+        s.require_meta_launch()
+        if not confirm or not (reason or "").strip():
+            raise GuardrailError("Executing needs confirm=True and a reason (it goes to the changelog). "
+                                 "Run the dry run first and review it.", platform="Meta")
+    http = google or google_session(s)
+    tracker = Tracker(http, s.tracker_sheet_id, tab or s.tracker_tab)
+    values = tracker.values()
+    cols, rows = month_rows(values, month)
+    report: dict[str, Any] = {"client": s.client, "month": month, "tab": tracker.tab,
+                              "mode": "execute" if execute else "dry_run",
+                              "tracker_rows": len(rows), "rows": [], "adset": None, "created": [],
+                              "questions": [], "tracker_written": False}
+    if not rows:
+        report["questions"].append(f"El tracker no tiene filas de {MONTHS_ES[int(month[5:]) - 1]} "
+                                   f"(la columna Campaña debe terminar en el mes, p. ej. 'AON "
+                                   f"{MONTHS_ES[int(month[5:]) - 1].upper()}').")
+        return _save_report(reg, s, report)
+
+    existing: set[str] = set()
+    if meta is None and s.meta_write_access_token and s.meta_ad_account_id:
+        meta = LaunchClient(s.meta_write_access_token, s.meta_app_secret, s.meta_api_version, s.meta_account)
+    if meta is not None:
+        try:
+            existing = _existing_ads(meta, s.meta_account)
+        except VachoError as exc:
+            report["questions"].append(f"No pude leer los anuncios de Meta ({str(exc)[:160]}).")
+            if execute:
+                # without this read Vacho cannot check for duplicates: never create blind
+                limited = "(#17)" in str(exc) or "code 17" in str(exc).lower() or "rate" in str(exc).lower()
+                raise GuardrailError("No pude leer los anuncios que ya hay en Meta, así que no puedo comprobar "
+                                     "duplicados: no creo nada." + (" Meta limitó las llamadas de la cuenta; "
+                                     "reintenta en 15–30 minutos." if limited else ""), platform="Meta") from exc
+    pieces, report["pieces"] = find_pieces(reg, s, http, month, meta)
+    checked = [check_row(r, month, existing, pieces) for r in rows]
+    report["rows"] = checked
+    report["wa_numbers"] = sorted({r.get("wa_number", "").strip() for r in rows if r.get("wa_number", "").strip()})
+    from . import brief as brief_mod
+    brief = brief_mod.load(reg.configs.root, s.client, month)
+    from_brief = bool(brief and not (source_adset_id or target_adset_id))
+    if from_brief:
+        source_adset_id, target_adset_id = brief.get("source_adset_id"), brief.get("target_adset_id")
+        adset_name = adset_name or brief.get("adset_name")
+    want_wa = (brief or {}).get("whatsapp_number")
+    if new_adset and (target_adset_id or not want_wa):
+        raise InputError("new_adset rehace el conjunto del mes con el WhatsApp del brief: necesita un brief con "
+                         "whatsapp_number y en modo copia (no target_adset_id).")
+    report["brief"] = brief and {k: brief.get(k) for k in ("mode", "source_name", "adset_name", "daily_budget",
+                                                            "currency", "previous", "end", "contrast")}
+    if brief and "running_daily" not in (brief.get("contrast") or {}):
+        report["questions"].append("El brief se guardó con una versión que no contaba lo que la cuenta ya gasta "
+                                   "por día: rehazlo (launch_brief → launch_brief_save) antes de ejecutar.")
+        if execute:
+            raise GuardrailError("Brief guardado con la proyección vieja (0.24.0): rehazlo antes de ejecutar.",
+                                 platform="Meta")
+    if brief and brief.get("previous") == "pause":
+        report["questions"].append(f"Brief: al prender el mes nuevo, pausa «{brief.get('source_name')}» en Ads "
+                                   "Manager (Vacho no activa ni pausa conjuntos).")
+    used = {name_key(c["asset"] or "") for c in checked}
+    extra = sorted(p["name"] for k, p in pieces.items() if k not in used)
+    if extra:
+        report["questions"].append("Archivos en la carpeta del mes sin fila en el tracker (¿el nombre no coincide "
+                                   f"con 'Nombre de Asset'?): {', '.join(extra[:10])}.")
+    ready = [c for c in checked if c["ready"]]
+    if len(ready) > s.meta_launch_max_ads:
+        report["questions"].append(f"Hay {len(ready)} piezas listas y el tope por corrida es "
+                                   f"{s.meta_launch_max_ads}: subo las primeras.")
+        ready = ready[:s.meta_launch_max_ads]
+
+    # An ad set this launch already created (state file) or one with the planned name wins over copying:
+    # the dry run must show the same thing the execution will do.
+    made = _load_state(state_path(reg.configs.root, s.client, month)).get("adset") if meta is not None else None
+    if meta is not None and not target_adset_id and (made or adset_name):
+        hit = None
+        if made:
+            try:
+                hit = _own_adset(meta, s, made)
+            except VachoError:
+                hit = None
+        if not hit and adset_name:
+            hit = next((a for a in _account_adsets(meta, s) if a.get("name") == adset_name.strip()), None)
+        if hit and new_adset:
+            wa = _adset_wa(meta, hit["id"])
+            if _wa(wa) != _wa(want_wa):
+                report["adset_replaced"] = {"id": hit["id"], "name": hit.get("name"), "whatsapp": wa,
+                                            "why": f"manda al {wa or '¿?'} y el brief pide {want_wa}; el número "
+                                                   "no se cambia: creo uno nuevo y este queda pausado"}
+                hit = None
+        if hit:
+            source_adset_id, target_adset_id = None, hit["id"]
+            report["adset_reused"] = {"id": hit["id"], "name": hit.get("name"),
+                                      "why": "ya lo creó un lanzamiento anterior" if made else "ya existe con ese nombre"}
+
+    if meta is not None and (source_adset_id or target_adset_id):
+        if source_adset_id and target_adset_id:
+            raise InputError("Give source_adset_id (copy it) or target_adset_id (use it), not both.")
+        if target_adset_id:
+            cur = _own_adset(meta, s, target_adset_id)
+            report["adset"] = {"copy_from": None, "existing": {"id": cur["id"], "name": cur["name"]},
+                               "new_name": None, "chosen_by": "brief" if from_brief else "user"}
+        else:
+            src = _own_adset(meta, s, source_adset_id)
+            name = (adset_name or "").strip() or \
+                _next_adset_name(meta, s, src["name"], month)
+            if report.get("adset_replaced") and name and \
+                    name in {a.get("name") for a in _account_adsets(meta, s)}:
+                name = _next_adset_name(meta, s, src["name"], month) or f"{name} v2"
+            report["adset"] = {"copy_from": {"id": src["id"], "name": src["name"]}, "existing": None,
+                               "new_name": name, "chosen_by": "brief" if from_brief else "user"}
+            if not name:
+                report["questions"].append(f"¿Con qué nombre creo la copia de «{src['name']}»? Pásalo en "
+                                           "adset_name (el nombre no trae el mes pasado para cambiarlo solo).")
+    elif meta is not None:
+        src, cur = _find_adsets(meta, s, month)
+        new_name = _next_adset_name(meta, s, src["name"], month) if src else None
+        if src and adset_name and not cur:
+            new_name = adset_name.strip()
+        report["adset"] = {"copy_from": src and {"id": src["id"], "name": src["name"]},
+                           "existing": cur and {"id": cur["id"], "name": cur["name"]},
+                           "new_name": None if cur else new_name, "chosen_by": "name"}
+        if not src and not cur:
+            report["adset_candidates"] = [
+                {k: a.get(k) for k in ("id", "name", "campaign_id", "created_time", "effective_status")}
+                for a in _account_adsets(meta, s)[:5]]
+            report["questions"].append("No encontré el conjunto del mes pasado por su nombre. Elige uno de "
+                                       "adset_candidates: source_adset_id para copiarlo (con adset_name para "
+                                       "el nombre nuevo) o target_adset_id para poner los anuncios en uno que "
+                                       "ya existe.")
+    else:
+        report["questions"].append("Sin token de escritura de Meta: solo revisé el tracker.")
+
+    if meta is not None:
+        report["preflight"] = preflight(reg, s, meta, report, brief)
+        blocking = [p["msg"] for p in report["preflight"] if p["status"] == "error" and p["check"] != "pieza"]
+        if execute and blocking:
+            raise GuardrailError("La revisión previa encontró errores: " + "; ".join(blocking)[:400], platform="Meta")
+    a = report["adset"]
+    if not execute or not ready or not a or not (a["existing"] or (a["copy_from"] and a["new_name"])):
+        return _save_report(reg, s, report)
+
+    # ---- execute -------------------------------------------------------------------------
+    from .writes.changelog import Changelog
+    log = Changelog(reg.configs.root / s.changelog_path, tz)
+    sp = state_path(reg.configs.root, s.client, month)
+    st = _load_state(sp)
+    base = dict(client=s.client, platform="meta", reason=reason.strip())
+    y, m = int(month[:4]), int(month[5:7])
+    old = report.get("adset_replaced")
+    if old and st.get("adset") == old["id"]:
+        st.setdefault("replaced", []).append(old["id"])
+        for k in ("adset", "budget_set", "whatsapp_set"):
+            st.pop(k, None)
+        _save_state(sp, st)
+    adset_id = st.get("adset") or (report["adset"]["existing"] or {}).get("id")
+    if not adset_id:
+        src = report["adset"]["copy_from"]
+        acc_ok = str(meta.get(src["id"], {"fields": "account_id"}).get("account_id")) == \
+            s.meta_account.removeprefix("act_")
+        if not acc_ok:
+            raise GuardrailError("The source ad set is not in this client's ad account.", platform="Meta")
+        start = _tz_iso(date.today(), tz, end=False)
+        last = date.fromisoformat(brief["end"]) if brief and brief.get("end") else \
+            max(date.fromisoformat(c["end"]) for c in ready)
+        end = _tz_iso(last, tz, end=True)
+        def recreate(why: str, question: str) -> str:
+            """Same settings as the source, created (not copied) in its campaign, paused."""
+            cfg = meta.get(src["id"], {"fields": LaunchClient.RECREATE_FIELDS}) or {}
+            if str(cfg.get("account_id", "")) != s.meta_account.removeprefix("act_"):
+                raise GuardrailError("The source ad set is not in this client's ad account.", platform="Meta")
+            minor = None
+            if brief and brief.get("daily_budget") and brief.get("mode") == "copy":
+                minor = brief_mod.to_minor(brief["daily_budget"], brief.get("currency", "USD"))
+            attr = _new_attribution(cfg.get("attribution_spec"))
+            new = meta.create_adset_like(cfg, report["adset"]["new_name"], start, end, minor, attr,
+                                         whatsapp=want_wa or None)
+            st["adset"], st["budget_set"], st["whatsapp_set"] = new, bool(minor), bool(want_wa)
+            _save_state(sp, st)
+            report["adset"]["recreated"] = {
+                "why": why[:300], "whatsapp": want_wa or None, "old_attribution": cfg.get("attribution_spec"),
+                "attribution": "1 día después del clic" if attr == ATTRIBUTION_FALLBACK else "la del origen"}
+            report["questions"].append(question)
+            log.append(**base, entity_type="adset", entity_id=new, entity_name=report["adset"]["new_name"],
+                       action="launch_recreate_adset", field="attribution_spec,promoted_object",
+                       before=json.dumps(cfg.get("attribution_spec"))[:200],
+                       after=json.dumps({"attribution": attr, "whatsapp": want_wa or None})[:200], status="executed")
+            return new
+
+        try:
+            src_wa = _adset_wa(meta, src["id"]) if want_wa else None
+            if want_wa and _wa(src_wa) != _wa(want_wa):
+                adset_id = recreate(f"WhatsApp: el origen manda al {src_wa or 'número de la página'}, el brief "
+                                    f"pide {want_wa}",
+                                    f"Creé el conjunto nuevo (no copia) con el WhatsApp {want_wa}: Meta no deja "
+                                    "cambiar el número después. Misma segmentación, optimización, destino y puja "
+                                    "que el origen; revísalo en Ads Manager antes de prender.")
+            else:
+                try:
+                    adset_id = meta.copy_adset(src["id"], start, end)
+                except VachoError as exc:
+                    if not ATTRIBUTION_RX.search(str(exc)):
+                        raise
+                    adset_id = recreate(str(exc),
+                                        "Meta no aceptó copiar el conjunto por su ventana de atribución: lo "
+                                        "recreé igual (segmentación, optimización, destino, puja) con 1 día "
+                                        "después del clic. Revísalo en Ads Manager antes de prender.")
+            st["adset"] = adset_id  # saved before the rename: a re-run never copies twice
+            _save_state(sp, st)
+            if not report["adset"].get("recreated"):
+                meta.rename(adset_id, report["adset"]["new_name"])
+        except Exception as exc:
+            log.append(**base, entity_type="adset", entity_id=src["id"], entity_name=src["name"],
+                       action="launch_copy_adset", field="copy", before="", after="", status="failed",
+                       error=str(exc)[:300])
+            if isinstance(exc, VachoError) and not st.get("adset"):
+                raise type(exc)(str(exc), hint=(
+                    "Meta no aceptó copiar este conjunto tal cual. Duplícalo en Ads Manager con el nombre, "
+                    "presupuesto y fechas del brief, y guarda el brief con mode='target' y su id: Vacho sube "
+                    "los anuncios ahí.")) from exc
+            raise
+        if not report["adset"].get("recreated"):
+            log.append(**base, entity_type="adset", entity_id=adset_id, entity_name=report["adset"]["new_name"],
+                       action="launch_copy_adset", field="copy", before=src["id"], after="PAUSED",
+                       status="executed")
+    st["adset"] = adset_id
+    _save_state(sp, st)
+    report["adset"]["id"] = adset_id
+    if brief and brief.get("daily_budget") and brief.get("mode") == "copy" and not st.get("budget_set") \
+            and not report["adset"].get("existing"):
+        try:
+            meta.set_copy_budget(adset_id, brief_mod.to_minor(brief["daily_budget"], brief.get("currency", "USD")))
+            st["budget_set"] = True
+            _save_state(sp, st)
+            log.append(**base, entity_type="adset", entity_id=adset_id, entity_name=report["adset"]["new_name"],
+                       action="launch_set_budget", field="daily_budget", before="copy",
+                       after=str(brief["daily_budget"]), status="executed")
+        except VachoError as exc:
+            report["questions"].append(f"No pude poner el presupuesto del brief ({str(exc)[:160]}): revísalo "
+                                       "en Ads Manager antes de prender.")
+
+    files = reg.configs.root / "launch" / s.client / month / "files"
+    cells: dict[str, str] = {}
+    name_col, notes_col = _vacho_columns(cols, values, tracker, s.tracker_write)
+    for c in ready:
+        key = str(c["row"])
+        rs = st["rows"].setdefault(key, {})
+        try:
+            if not rs.get("media"):
+                pc = c["piece"]
+                if pc["from"] == "library":
+                    f = {"kind": pc["kind"], "path": None}
+                    if pc["kind"] == "image":
+                        rs["media"] = {"kind": "image", "hash": pc["hash"]}
+                    else:
+                        rs["video_id"] = rs.get("video_id") or pc["video_id"]
+                elif pc["from"] == "local":
+                    f = {"path": Path(pc["path"]), "kind": pc["kind"]}
+                else:
+                    f = download(http, pc["id"], files)
+                if rs.get("media"):
+                    pass
+                elif f["kind"] == "image":
+                    rs["media"] = {"kind": "image", "hash": meta.upload_image(f["path"])}
+                else:
+                    rs["video_id"] = rs.get("video_id") or meta.upload_video(f["path"], c["asset"])
+                    _save_state(sp, st)
+                    thumb = meta.video_ready(rs["video_id"])
+                    if not thumb:
+                        c["result"] = "video subido; Meta aún lo procesa: vuelve a correr en unos minutos"
+                        continue
+                    rs["media"] = {"kind": "video", "video_id": rs["video_id"], "thumbnail": thumb}
+                _save_state(sp, st)
+            if not rs.get("creative_id"):
+                ig = ((brief or {}).get("row_identity") or {}).get(str(c["row"])) or \
+                    (brief or {}).get("ig_user_id") or s.meta_ig_user_id
+                rs["creative_id"] = meta.create_creative(build_creative(
+                    s.meta_page_id, ig, c["asset"], c["texts"], rs["media"], s.meta_launch_cta,
+                    titles=c.get("titles")))
+                _save_state(sp, st)
+            if not rs.get("ad_id"):
+                try:
+                    rs["ad_id"] = meta.create_ad(c["asset"], adset_id, rs["creative_id"])
+                except VachoError as exc:
+                    if not DEV_MODE_RX.search(str(exc)):
+                        raise
+                    # the creative's post was made while the Meta app was in development mode and stays
+                    # unusable: forget it and make a new one (works once the app is Live)
+                    rs.pop("creative_id", None)
+                    _save_state(sp, st)
+                    rs["creative_id"] = meta.create_creative(build_creative(
+                        s.meta_page_id, ig, c["asset"], c["texts"], rs["media"], s.meta_launch_cta,
+                        titles=c.get("titles")))
+                    _save_state(sp, st)
+                    try:
+                        rs["ad_id"] = meta.create_ad(c["asset"], adset_id, rs["creative_id"])
+                    except VachoError as exc2:
+                        if DEV_MODE_RX.search(str(exc2)):
+                            rs.pop("creative_id", None)
+                            _save_state(sp, st)
+                            raise DevModeError(str(exc2), platform="Meta") from exc2
+                        raise
+                _save_state(sp, st)
+                log.append(**base, entity_type="ad", entity_id=rs["ad_id"], entity_name=c["asset"],
+                           action="launch_create_ad", field="status", before="", after="PAUSED",
+                           status="executed")
+            try:
+                rs["preview"] = meta.get(rs["ad_id"], {"fields": "preview_shareable_link"}).get(
+                    "preview_shareable_link")
+            except VachoError:
+                rs["preview"] = None
+            _save_state(sp, st)
+            c["result"] = "creado en pausa"
+            report["created"].append({"row": c["row"], "asset": c["asset"], "ad_id": rs["ad_id"],
+                                      "preview": rs.get("preview")})
+            if "status" in cols:
+                cells[f"{_col_letter(cols['status'])}{c['row']}"] = STATUS_DONE
+            if "preview" in cols and rs.get("preview"):
+                cells[f"{_col_letter(cols['preview'])}{c['row']}"] = rs["preview"]
+            if name_col is not None:
+                cells[f"{_col_letter(name_col)}{c['row']}"] = c["asset"]
+        except VachoError as exc:
+            c["result"] = f"falló: {str(exc)[:200]}"
+            log.append(**base, entity_type="ad", entity_id=rs.get("ad_id") or "", entity_name=c["asset"],
+                       action="launch_create_ad", field="status", before="", after="", status="failed",
+                       error=str(exc)[:300])
+            if isinstance(exc, DevModeError):
+                for x in [x for x in ready if x is not c and not x.get("result")]:
+                    x["result"] = "pendiente: la app de Meta está en modo desarrollo"
+                report["questions"].append(
+                    "Meta no deja crear anuncios con una app en modo desarrollo (subcode 1885183). En "
+                    "developers.facebook.com → la app de Vacho: carga la política de privacidad "
+                    "(https://crowbar.pe/privacidad) y una categoría, y pasa el interruptor a Live. Luego reintenta: "
+                    "Vacho rehace los creativos y usa el mismo conjunto, sin duplicar.")
+                break
+            if isinstance(exc, RateLimitError):
+                # every further call would also be refused and lengthen the wait: stop here, resume later
+                rest = [x for x in ready if x is not c and not x.get("result")]
+                for x in rest:
+                    x["result"] = "pendiente: Meta limitó las llamadas"
+                report["questions"].append("Meta limitó las llamadas de la cuenta a mitad del lanzamiento: paré "
+                                           "para no alargar la espera. Lo hecho quedó guardado; reintenta en "
+                                           "15–30 minutos y Vacho sigue donde quedó, sin duplicar.")
+                break
+    dropped = sorted(getattr(meta, "dropped_features", set()) or [])
+    if dropped:
+        report["questions"].append("Meta ya no acepta apagar por API estas mejoras de Advantage+ creative: "
+                                   f"{', '.join(dropped)}. Revisa en Ads Manager que estén apagadas antes de prender.")
+    if notes_col is not None:
+        for c in checked:
+            note = "; ".join(i["msg"] for i in c["issues"])
+            if c.get("result"):
+                note = (c["result"] + (". " + note if note else ""))
+            if note:
+                cells[f"{_col_letter(notes_col)}{c['row']}"] = note[:500]
+    if s.tracker_write and cells:
+        tracker.write(cells)
+        report["tracker_written"] = True
+    elif cells and not s.tracker_write:
+        report["questions"].append("No escribí en el tracker (TRACKER_WRITE no está activo).")
+    return _save_report(reg, s, report)
+
+
+def _vacho_columns(cols: dict, values: list[list[str]], tracker: Tracker, write: bool):
+    """Indexes of Vacho's own columns; creates their headers at the first free columns when allowed."""
+    hdr_i = next(i for i, r in enumerate(values[:10]) if "asset" in header_map(r))
+    header = values[hdr_i]
+    have = {"vacho_name": cols.get("vacho_name"), "vacho_notes": cols.get("vacho_notes")}
+    if all(v is not None for v in have.values()) or not write:
+        return have["vacho_name"], have["vacho_notes"]
+    width = max(len(r) for r in values[:hdr_i + 1] + values[hdr_i + 1:hdr_i + 200] if r) if values else 0
+    nxt, cells = max(width, len(header)), {}
+    for key, title in zip(("vacho_name", "vacho_notes"), VACHO_COLS):
+        if have[key] is None:
+            have[key] = nxt
+            cells[f"{_col_letter(nxt)}{hdr_i + 1}"] = title
+            nxt += 1
+    tracker.write(cells)
+    return have["vacho_name"], have["vacho_notes"]
+
+
+def _save_report(reg, s, report: dict) -> dict:
+    d = Path(reg.configs.root) / "reports" / "launch" / s.client
+    d.mkdir(parents=True, exist_ok=True)
+    p = d / f"{report['month']}_{report['mode']}.json"
+    p.write_text(json.dumps(report, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
+    report["saved_to"] = str(p)
+    return report
+
+
+def read_tracker(reg, client: str | None = None, month: str | None = None, google=None,
+                 tab: str | None = None) -> dict:
+    """The month's rows as the team wrote them, with Vacho's checks (no Meta call)."""
+    s = reg.settings(client)
+    s.require_tracker()
+    month = month or datetime.now(ZoneInfo(s.timezone)).strftime("%Y-%m")
+    http = google or google_session(s)
+    tracker = Tracker(http, s.tracker_sheet_id, tab or s.tracker_tab)
+    cols, rows = month_rows(tracker.values(), month)
+    pieces, summary = find_pieces(reg, s, http, month)
+    out = []
+    for r in rows:
+        c = check_row(r, month, set(), pieces)
+        out.append({"row": r["row"], "asset": r.get("asset"), "status": r.get("status"),
+                    "live": r.get("live"), "texts": split_texts(r.get("texts", "")),
+                    "titles": split_texts(r.get("titles", "")), "issues": c["issues"],
+                    "piece": c["piece"] and {k: c["piece"][k] for k in ("from", "name")},
+                    "vacho_notes": r.get("vacho_notes", "")})
+    return {"client": s.client, "month": month, "tab": tracker.tab,
+            "has_titles_column": "titles" in cols, "pieces": summary, "rows": out}
+
+
+def write_note(reg, client: str | None, month: str, row: int, note: str, google=None,
+               tab: str | None = None) -> dict:
+    """Write a proposal in the tracker's 'Notas Vacho' column for one row of the month."""
+    s = reg.settings(client)
+    s.require_tracker()
+    if not s.tracker_write:
+        raise ConfigError("Writing to the tracker is off.", platform="Tracker",
+                          hint=f"Add TRACKER_WRITE=true to clients/{s.client}.env.")
+    note = (note or "").strip()
+    if not note or len(note) > 500:
+        raise InputError("The note must have 1 to 500 characters.", platform="Tracker")
+    tracker = Tracker(google or google_session(s), s.tracker_sheet_id, tab or s.tracker_tab)
+    values = tracker.values()
+    cols, rows = month_rows(values, month)
+    if not any(r["row"] == row for r in rows):
+        raise InputError(f"Row {row} is not a row of {month} in the tracker.", platform="Tracker")
+    _, notes_col = _vacho_columns(cols, values, tracker, True)
+    tracker.write({f"{_col_letter(notes_col)}{row}": note})
+    return {"ok": True, "row": row, "cell": f"{_col_letter(notes_col)}{row}", "note": note}
+
+
+# ---------------------------------------------------------------- review tab -----------------
+
+REVIEW_EXTRA = ("Textos del equipo (original)", "Cambios Vacho", "Fila original")
+
+
+def review_tab_name(month: str) -> str:
+    return f"{MONTHS_ES[int(month[5:7]) - 1].capitalize()} {month[:4]} · Vacho"
+
+
+def join_texts(texts: list[str]) -> str:
+    """['A', 'B'] → '1. A\\n\\n2. B' (the format split_texts reads back)."""
+    return "\n\n".join(f"{n}. {t.strip()}" for n, t in enumerate(texts, 1))
+
+
+def _clean_edit(e: dict, month_row_ids: set[int]) -> dict:
+    row = int(e.get("row") or 0)
+    if row not in month_row_ids:
+        raise InputError(f"La fila {row} no es una fila del mes en el tracker.", platform="Tracker")
+    out: dict[str, Any] = {"row": row}
+    for key, cap, label in (("texts", 2200, "texto"), ("titles", MAX_TITLE, "título")):
+        if e.get(key) is None:
+            continue
+        items = [str(t).strip() for t in e[key] if str(t or "").strip()]
+        if len(items) > MAX_TEXTS:
+            raise InputError(f"Fila {row}: máximo {MAX_TEXTS} {label}s.", platform="Tracker")
+        for t in items:
+            if len(t) > cap:
+                raise InputError(f"Fila {row}: un {label} pasa los {cap} caracteres.", platform="Tracker")
+        out[key] = items
+    out["why"] = str(e.get("why") or "").strip()[:500]
+    return out
+
+
+def _sheet_titles(http, sheet_id: str) -> dict[str, int]:
+    r = http.get(f"{SHEETS_URL}/{sheet_id}", params={"fields": "sheets.properties(title,sheetId)"}, timeout=60)
+    _gcheck(r, "the tracker")
+    return {p["properties"]["title"]: p["properties"].get("sheetId")
+            for p in r.json().get("sheets", [])}
+
+
+def review_tab(reg, client: str | None, month: str, edits: list[dict], tab_name: str | None = None,
+               replace: bool = False, google=None) -> dict:
+    """Copy the month's rows to a new tab with Vacho's corrected texts and titles, every status set to
+    'Inactivo'. The team's tab is only read, never changed. The new tab can then be launched with
+    launch_meta_month(tab=…)."""
+    s = reg.settings(client)
+    s.require_tracker()
+    if not s.tracker_write:
+        raise ConfigError("Writing to the tracker is off.", platform="Tracker",
+                          hint=f"Add TRACKER_WRITE=true to clients/{s.client}.env.")
+    if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", month or ""):
+        raise InputError("month must be YYYY-MM.")
+    name = (tab_name or review_tab_name(month)).strip()[:90]
+    if _plain(name) == _plain(s.tracker_tab):
+        raise GuardrailError("The review goes to a new tab, never over the team's tab.", platform="Tracker")
+    http = google or google_session(s)
+    src = Tracker(http, s.tracker_sheet_id, s.tracker_tab)
+    values = src.values()
+    cols, rows = month_rows(values, month)
+    if not rows:
+        raise InputError(f"El tracker no tiene filas de {MONTHS_ES[int(month[5:]) - 1]}.", platform="Tracker")
+    by_row = {}
+    for e in edits or []:
+        ce = _clean_edit(e, {r["row"] for r in rows})
+        by_row[ce["row"]] = ce
+    hdr_i = next(i for i, r in enumerate(values[:10]) if "asset" in header_map(r))
+    header = list(values[hdr_i])
+    while header and not str(header[-1]).strip():
+        header.pop()
+    need = {}
+    if "titles" not in cols:
+        need["titles"] = "Títulos"
+    for key, title in zip(("vacho_name", "vacho_notes"), VACHO_COLS):
+        if key not in cols:
+            need[key] = title
+    for k, title in need.items():
+        cols = {**cols, k: len(header)}
+        header.append(title)
+    orig_i, why_i, src_i = (len(header) + n for n in range(3))
+    header += list(REVIEW_EXTRA)
+    header[orig_i + 2] = f"Fila en '{s.tracker_tab}'"
+    out_rows, summary = [header], []
+    for r in rows:
+        line = list(values[r["row"] - 1]) if r["row"] - 1 < len(values) else []
+        line = [str(v) for v in line[:len(header)]] + [""] * max(0, len(header) - len(line))
+        e = by_row.get(r["row"], {})
+        texts = e.get("texts") if e.get("texts") is not None else split_texts(r.get("texts", ""))
+        titles = e.get("titles") if e.get("titles") is not None else split_texts(r.get("titles", ""))
+        line[cols["texts"]] = join_texts(texts)
+        line[cols["titles"]] = join_texts(titles)
+        if "status" in cols:
+            line[cols["status"]] = STATUS_REVIEW
+        line[orig_i] = r.get("texts", "")
+        line[why_i] = e.get("why") or ("sin cambios" if not e else "")
+        line[src_i] = str(r["row"])
+        out_rows.append(line)
+        chk = check_row({**r, "texts": line[cols["texts"]], "titles": line[cols["titles"]]}, month, set(), None)
+        left = [i["msg"] for i in chk["issues"] if not i["msg"].startswith("no encontré la pieza")]
+        summary.append({"row": len(out_rows), "source_row": r["row"], "asset": r.get("asset"),
+                        "texts": len(texts), "titles": len(titles), "edited": bool(e), "warnings": left})
+    sheets = _sheet_titles(http, s.tracker_sheet_id)
+    dst = Tracker(http, s.tracker_sheet_id, name)
+    if name in sheets:
+        if not replace:
+            raise InputError(f"Ya existe la pestaña '{name}'.", platform="Tracker",
+                             hint="Pasa replace=true para reescribirla (solo esa pestaña) o usa otro nombre.")
+        r = http.post(f"{SHEETS_URL}/{s.tracker_sheet_id}/values/"
+                      f"{requests.utils.quote(dst._rng('A1:AZ2000'))}:clear", json={}, timeout=60)
+        _gcheck(r, "clearing the review tab")
+    else:
+        r = http.post(f"{SHEETS_URL}/{s.tracker_sheet_id}:batchUpdate",
+                      json={"requests": [{"addSheet": {"properties": {"title": name}}}]}, timeout=60)
+        _gcheck(r, "creating the review tab")
+    r = http.post(f"{SHEETS_URL}/{s.tracker_sheet_id}/values:batchUpdate",
+                  json={"valueInputOption": "RAW",
+                        "data": [{"range": dst._rng("A1"), "values": out_rows}]}, timeout=60)
+    _gcheck(r, "writing the review tab")
+    return {"ok": True, "tab": name, "rows": summary, "status_set": STATUS_REVIEW,
+            "source_tab": s.tracker_tab, "replaced": name in sheets,
+            "next": f"Revisa la pestaña y lanza con launch_meta_month(month='{month}', tab='{name}')."}

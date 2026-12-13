@@ -1,0 +1,12 @@
+---
+name: como-van
+description: Vista rápida de cómo van las campañas de un cliente hoy: últimos 7, 15 y 30 días lado a lado (inversión, resultados, costo por resultado) y la tendencia. Úsala cuando pregunten "cómo van mis campañas", "cómo vamos", "quick view", "últimos 7 días" o "/como-van".
+argument-hint: "[cliente] [campaign|adset|ad]"
+---
+
+# Cómo van las campañas
+
+1. `campaigns_quick_view` (nivel `campaign` por defecto). Si `data_until` es anterior a ayer, avisa en una línea y ofrece `sync_data` antes de leer los números.
+2. Muestra una tabla corta por plataforma: nombre, inversión 7d / 15d / 30d, resultados 7d / 30d, costo por resultado 7d vs 30d y tendencia. Máximo 10 filas, ordenadas por inversión; el resto en una línea.
+3. Debajo, solo lo que mueve la aguja (3 líneas como máximo): qué empeora (costo por resultado +20% o más), qué gasta sin resultados, qué mejora. Métrica de plataforma ≠ negocio: si hay CRM, ofrece `get_crm_funnel` para ver costo por paciente.
+4. Nada de cambios desde aquí: si algo pide acción, propónla y espera el "sí".

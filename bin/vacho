@@ -1,0 +1,5 @@
+#!/usr/bin/env sh
+# Vacho CLI inside Claude Code (this folder is on the Bash PATH while the plugin is enabled).
+# Runs the plugin's own copy with uv; run it from your Vacho folder (or set VACHO_HOME).
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+exec uvx --from "$ROOT" vacho "$@"

@@ -1,0 +1,26 @@
+{
+  "name": "vacho",
+  "displayName": "Vacho",
+  "version": "0.35.0",
+  "description": "Fun way of running ads: local-first connector for Meta Ads, Google Ads and GA4. Syncs your daily raw data (campaign, ad set and ad level) into a DuckDB file on your PC and lets Claude analyse it.",
+  "author": { "name": "CROWBAR", "url": "https://crowbar.pe" },
+  "homepage": "https://github.com/Vachoooo33/vacho",
+  "repository": "https://github.com/Vachoooo33/vacho",
+  "license": "Apache-2.0",
+  "keywords": ["ads", "meta-ads", "google-ads", "ga4", "marketing", "mcp", "duckdb"],
+  "userConfig": {
+    "vacho_home": {
+      "type": "directory",
+      "title": "Carpeta de Vacho",
+      "description": "Carpeta en tu PC con .env, clients/ (credenciales por cliente) y data/ (tu base local). Créala fuera del plugin, por ejemplo Documentos/vacho. Nada de esto sale de tu máquina.",
+      "required": true
+    }
+  },
+  "mcpServers": {
+    "vacho": {
+      "command": "uvx",
+      "args": ["--from", "${CLAUDE_PLUGIN_ROOT}", "vacho"],
+      "env": { "VACHO_HOME": "${user_config.vacho_home}" }
+    }
+  }
+}

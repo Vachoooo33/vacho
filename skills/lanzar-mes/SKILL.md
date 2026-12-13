@@ -1,0 +1,36 @@
+---
+name: lanzar-mes
+description: Implementa el mes de Meta desde el tracker del cliente (Google Sheet de piezas): revisa copy y links, corrige textos y títulos en una pestaña nueva del mes (todo en Inactivo), copia el conjunto del mes pasado con el nombre del mes y crea los anuncios siempre en pausa con sus textos y botón de WhatsApp. Úsala cuando pidan "implementa diciembre", "sube los anuncios del mes", "revisa el tracker" o "lanza las piezas nuevas".
+argument-hint: "[cliente] [AAAA-MM]"
+---
+
+# Lanzar el mes desde el tracker
+
+Argumentos: `$ARGUMENTS`. Cliente (si hay varios, pregunta) y mes (por defecto el actual).
+
+Vacho nunca activa anuncios: todo queda en pausa y una persona los prende en Ads Manager después de ver las vistas previas.
+
+1. `read_tracker` del mes. Muestra una tabla corta: fila, asset, cuántos textos, problemas.
+2. Revisa tú el copy de cada fila, además de los avisos de Vacho:
+   - erratas y textos repetidos;
+   - copy sensible en salud: preguntas que dan a entender que sabes la condición de la persona ("¿Te duele…?", "tu lesión"), antes/después, promesas ("cura", "garantizado"). Propón una versión que hable del tema y no de la persona ("Dolor de hombro al dormir: cuándo revisarlo");
+   - filas sin copy o sin pieza: no se pueden subir. Las piezas se buscan por nombre en la biblioteca de medios de la cuenta (lo más rápido: el equipo sube ahí el video con el nombre del tracker), luego en la carpeta local y en Drive.
+3. Corrige tú el copy en una pestaña nueva, sin tocar la del equipo:
+   - Básate en el texto del equipo: misma idea, tono y emojis. Arregla erratas, quita repetidos y pasa a tercera persona lo sensible.
+   - Propón títulos (hasta 5, unos 40 caracteres, sin promesas ni preguntas sobre la condición de la persona).
+   - Muestra una tabla corta: fila, texto original, texto corregido y por qué.
+   - Llama a `tracker_review_month` con una entrada por fila cambiada (`texts`, `titles`, `why`). Crea la pestaña "<Mes> <AAAA> · Vacho" con todo el mes en "Inactivo"; las filas sin cambios se copian igual. Para rehacerla: `replace=true`.
+   - Si el usuario prefiere no crear pestaña, deja las propuestas en "Notas Vacho" con `tracker_note`.
+   - Las filas sin copy quedan como están: avisa que el equipo debe escribirlas.
+4. **Brief de implementación.** `launch_brief` del mes (con `tab` si hay pestaña de Vacho). Muéstralo corto, como un planner:
+   - estructura: conjunto que se copia (ABO/CBO, objetivo, optimización, presupuesto, si sigue activo) y nombre nuevo propuesto siguiendo cómo nombra la cuenta;
+   - presupuesto: plan de Meta del portal, gastado en el mes, lo que cabe por día y el sugerido; la proyección si se copia igual;
+   - identidades (cuentas de Instagram) y número de conversión del tracker; fechas.
+   Haz **solo** las preguntas de `questions` (3 o 4), nunca un formulario. Si el usuario da un número de WhatsApp de destino, va en `whatsapp_number`: Meta bloquea el número una vez creado el conjunto, así que Vacho lo pone al crearlo (lo crea en vez de copiarlo si el origen manda a otro número). Si el conjunto del mes ya existe con otro número, `preflight` da error: ofrece `new_adset=true` (crea uno nuevo; el viejo queda en pausa para que el usuario lo borre en Ads Manager). Con las respuestas, `launch_brief_save`. Si dice que pasa el plan, ofrece bajar el presupuesto o pausar el conjunto anterior; `over_plan_reason` solo si el usuario decide pasarse y dice por qué.
+   Campaña nueva desde cero todavía no (fase 2): se arma en Ads Manager y Vacho sube los anuncios con `target_adset_id`.
+5. `launch_meta_month` con `dry_run=true`. Lee primero `preflight` (pieza, atribución, identidad, WhatsApp, plan, nombres): los `error` bloquean la ejecución; explica los `warn` en una línea cada uno y `tab="<pestaña de Vacho>"` si se creó. Muestra:
+   - el conjunto que se copia y su nombre nuevo (o el que ya existe);
+   - los anuncios que se crearán y los que se saltan (ya existen en Meta, sin copy, sin link).
+   - Si no hay brief y no encontró el conjunto del mes pasado, muestra `adset_candidates` y pregunta cuál copiar. Propón un nombre nuevo siguiendo cómo nombra la cuenta (mes, ola o "Wave", trimestre) y vuelve a correr con `source_adset_id` + `adset_name`. Si el equipo ya armó el conjunto del mes, usa `target_adset_id`.
+6. Pregunta: "¿Creo estos N anuncios en pausa en «nombre del conjunto»?". Con el sí, llama con `dry_run=false`, `confirm=true` y una razón corta ("Implementación diciembre").
+7. Al terminar: lista de anuncios creados con su vista previa, lo que falta (video aún procesándose: vuelve a correr en unos minutos; filas con errores) y recuerda que hay que revisarlos y activarlos en Ads Manager. Di que el tracker ya tiene Status, Preview Link y las notas.

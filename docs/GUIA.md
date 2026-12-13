@@ -1,0 +1,548 @@
+# Vacho
+
+**fun way of running ads**
+
+Vacho es un servidor [MCP](https://modelcontextprotocol.io) que le da a Claude acceso a los datos de anuncios de tus clientes (Meta, GA4 y Google Ads) para analizarlos en lenguaje natural:
+
+> "Dame el blended de Tienda Demo del último mes y dime qué campañas no están llegando a GA4."
+
+Es open source (Apache-2.0) y **local-first**: corre en tu PC, con tus credenciales, y tus datos no pasan por ningún servidor intermedio.
+
+---
+
+## Principios
+
+1. **Local-first.** Claude Desktop o Claude Code lanzan Vacho como un proceso en tu máquina (transporte `stdio`). Los tokens, los perfiles de clientes y el changelog viven en tu disco. Vacho solo se conecta a las APIs oficiales de Meta y Google. Desactivamos el chequeo de actualizaciones y la telemetría de FastMCP.
+2. **Solo lectura por defecto.** El cliente HTTP de lectura no tiene método POST. Las consultas a Google Ads son GAQL, que solo admite `SELECT`, y GA4 usa el scope `analytics.readonly`.
+3. **Escrituras opt-in y con guardrails** (Fase 2). Se activan con un flag y usan un token separado. Funcionan con dry-run por defecto, exigen confirmación explícita, limitan los cambios de presupuesto a ±20% por día, no permiten borrar y registran todo en un changelog.
+4. **Multi-cliente.** Un perfil por cliente. Las credenciales de un cliente nunca se cargan en el entorno del proceso, así que no se pueden cruzar con las de otro.
+5. **Solo APIs oficiales.** Nada de scraping ni de automatizar el navegador.
+
+---
+
+## Arquitectura
+
+```
+Claude (Desktop / Code)
+   │  MCP over stdio (local)
+   ▼
+vacho/server.py        FastMCP: expone tools, traduce errores a mensajes claros
+vacho/tools.py         lógica de cada tool (testeable sin MCP)
+vacho/registry.py      crea y cachea las fuentes por cliente (lazy)
+vacho/config.py        .env global + clients/<cliente>.env aislados
+   │
+   ├── sources/meta.py         Graph API insights   ─┐
+   ├── sources/ga4.py          GA4 Data API          ├─► PerfRow (esquema común)
+   ├── sources/google_ads.py   GAQL search_stream   ─┘
+   │
+   ├── analysis.py      blended summary + auditoría de UTMs (funciones puras)
+   ├── store/           almacén local DuckDB: sync diario + consultas + exportes
+   └── writes/          Meta status/budget con guardrails + changelog CSV (opt-in)
+```
+
+**Esquema común** (`PerfRow`): `platform, campaign, date, spend, impressions, clicks, results, cost_per_result`, más `level`, `entity_id`, `entity_name`, `result_type`, `currency` y `extra` (las métricas propias de cada plataforma: reach, frequency, ROAS, channel_type…).
+
+| Plataforma | `results` significa | `spend` |
+|---|---|---|
+| Meta | conversaciones de mensajería iniciadas + leads (configurable) | sí |
+| Google Ads | conversions (solo las acciones marcadas como *primary*) | sí |
+| GA4 | key events (antes "conversions") | `null`, porque GA4 no conoce el gasto de Meta |
+
+---
+
+## Setup paso a paso
+
+### 1. Instalar
+
+Requisitos: Python 3.11+.
+
+```bash
+git clone https://github.com/Vachoooo33/vacho.git
+```
+
+```bash
+cd vacho
+```
+
+```bash
+python3 -m venv .venv
+```
+
+```bash
+source .venv/bin/activate
+```
+
+En Windows, el paso anterior es `.venv\Scripts\activate`.
+
+```bash
+pip install -e ".[dev]"
+```
+
+### 2. Configuración global
+
+```bash
+cp .env.example .env
+```
+
+Ajusta `VACHO_TIMEZONE` (por defecto `America/Lima`). Ese valor define qué cuenta como "ayer" y cuándo empieza el "día" para el límite de presupuesto.
+
+### 3. Crear un perfil por cliente
+
+```bash
+cp clients/_template.env.example clients/tienda_demo.env
+```
+
+El nombre del archivo es el nombre del cliente (`client="tienda_demo"` en las tools). Solo se admiten minúsculas, números, `_` y `-`.
+
+Si manejas un solo cliente, puedes poner las credenciales directamente en `.env` y no crear la carpeta `clients/`.
+
+### 4. Meta Marketing API
+
+1. Entra a [developers.facebook.com](https://developers.facebook.com), crea una app de tipo **Business** y agrega el producto **Marketing API**.
+2. En **Business Settings → System Users**, crea un system user, asígnale la cuenta publicitaria del cliente y genera un token con **solo el permiso `ads_read`**. Ese es tu `META_ACCESS_TOKEN`.
+3. Copia el **App Secret** (App settings → Basic) en `META_APP_SECRET`. Con él Vacho firma cada llamada (`appsecret_proof`): si alguien roba el token, no le sirve sin el secret.
+4. Pon el ID de la cuenta publicitaria en `META_AD_ACCOUNT_ID`, con o sin el prefijo `act_`.
+5. `META_API_VERSION` viene en `v24.0`. Meta lanza versiones nuevas varias veces al año y cada una dura unos 2 años: revisa el [changelog](https://developers.facebook.com/docs/graph-api/changelog) y súbela cuando corresponda.
+6. Opcional: en `META_RESULT_ACTIONS` defines qué cuenta como "resultado". Por ejemplo, para un cliente de e-commerce sería `offsite_conversion.fb_pixel_purchase`.
+
+### 5. GA4 Data API
+
+1. En [Google Cloud Console](https://console.cloud.google.com), crea o elige un proyecto y habilita la **Google Analytics Data API**.
+2. Crea una **Service Account** y descarga su clave en JSON, dentro de `secrets/` (ignorada por git).
+3. En GA4, ve a **Admin → Property access management** y agrega el email de la service account como **Viewer**.
+4. Rellena `GA4_PROPERTY_ID`, que es el ID **numérico** de la propiedad (no el `G-XXXX`), y `GA4_CREDENTIALS_FILE=secrets/<archivo>.json`.
+5. Opcional: `GA4_KEY_EVENTS=generate_lead,purchase` desglosa key events específicos.
+
+### 6. Google Ads API
+
+Desde septiembre de 2026 el developer token ya no controla el acceso: el nivel de acceso es del **proyecto de Google Cloud** del cliente OAuth. `GOOGLE_ADS_DEVELOPER_TOKEN` queda opcional.
+
+1. En Google Cloud (el mismo proyecto de GA4), habilita la **Google Ads API** y, en su página *Descripción general*, solicita el nivel **Explorador** (se aprueba en minutos y ya llama a cuentas reales). *Básico* exige verificar la marca del proyecto.
+2. En **Google Auth Platform**: público **Externo** y **Publicar aplicación** (en modo prueba el permiso vence a los 7 días). Crea un cliente tipo **App de escritorio** y descarga su JSON a `secrets/google-oauth-client.json`.
+3. En la PC, desde tu carpeta de Vacho:
+
+```bash
+vacho google-auth --mcc 123-456-7890
+```
+
+   Se abre el navegador: entra con el usuario de Google que ve las cuentas (idealmente vía tu MCC) y acepta. Vacho guarda `GOOGLE_ADS_CLIENT_ID`, `GOOGLE_ADS_CLIENT_SECRET`, `GOOGLE_ADS_REFRESH_TOKEN` y `GOOGLE_ADS_LOGIN_CUSTOMER_ID` en el `.env` raíz, **sin imprimirlos**. Un solo login sirve para todos los clientes del MCC.
+4. En cada `clients/<cliente>.env` solo pones `GOOGLE_ADS_CUSTOMER_ID` (la cuenta del cliente). Los valores vacíos en un perfil no pisan los del `.env` raíz.
+5. Recomendado: que el usuario con el que autorizas tenga acceso **"Solo lectura"**. Google Ads no tiene un scope OAuth de solo lectura, así que esa es la segunda capa de seguridad.
+
+### 7. Conectar con Claude
+
+**Claude Code:**
+
+```bash
+claude mcp add ads-readonly --env VACHO_HOME=/ruta/a/vacho -- /ruta/a/vacho/.venv/bin/vacho
+```
+
+**Claude Desktop:** edita `claude_desktop_config.json` (en Settings → Developer → Edit Config):
+
+```json
+{
+  "mcpServers": {
+    "ads-readonly": {
+      "command": "/ruta/a/vacho/.venv/bin/vacho",
+      "env": { "VACHO_HOME": "/ruta/a/vacho" }
+    }
+  }
+}
+```
+
+En Windows, el comando es `C:\\ruta\\a\\vacho\\.venv\\Scripts\\vacho.exe`.
+
+`VACHO_HOME` le dice a Vacho dónde están `.env` y `clients/`, porque Claude lo lanza desde otra carpeta. Después de configurarlo, reinicia Claude y pregúntale: *"usa list_clients"*.
+
+---
+
+## Tools
+
+| Tool | Qué hace |
+|---|---|
+| `list_clients()` | Lista los perfiles configurados y si las escrituras están activas |
+| `get_meta_performance(date_range, level, client, daily, max_rows)` | Insights por `campaign` / `adset` / `ad` |
+| `get_ga4_performance(date_range, dimensions, client, max_rows)` | Sesiones, usuarios y key events por source, medium y campaign (o por las dimensiones que pidas) |
+| `get_google_ads_performance(date_range, level, client, daily, max_rows)` | `campaign` / `ad_group` / `ad` / `asset_group`, con PMax y Demand Gen |
+| `audit_google_ads(date_range, client, campaign_types, campaign_id, only_enabled, by_campaign, min_spend)` | Auditoría de solo lectura: conversiones principales dudosas, cuota de impresiones perdida por presupuesto o ranking, términos que gastan sin convertir, términos que convierten y no son keyword, Quality Score, calidad de anuncios y grupos de recursos, políticas, y dispositivos, horas o días caros. Cada hallazgo trae evidencia y una acción. Skill: `/vacho:auditoria-google-ads`, que primero pregunta el alcance |
+| `get_blended_summary(date_range, client)` | Una tabla por plataforma, más GA4 como métrica común deduplicada |
+| `check_utm_consistency(date_range, client)` | Cruza nombres de campaña con `utm_campaign` y marca los gaps, ordenados por gasto en riesgo |
+
+**`date_range`:** `last_7d`, `last_14d`, `last_28d`, `last_30d`, `last_90d`, `today`, `yesterday`, `this_month`, `last_month`, o un rango propio `2026-11-01..2026-11-30`. Los presets `last_Nd` son los N días completos que terminan ayer, porque el día de hoy está incompleto.
+
+### Decisiones de análisis
+
+- **Reach no se suma.** Por defecto, Meta devuelve el periodo completo (`time_increment=all_days`), así reach y frequency vienen deduplicados. Con `daily=True` obtienes la tendencia diaria, pero no sumes el reach de varios días.
+- **El blended no suma "results" entre plataformas.** Un chat de WhatsApp en Meta y una conversión primaria en Google son eventos distintos, con usuarios que se solapan. Como vara común se usa el **costo por key event pagado de GA4**: gasto total ÷ key events de tráfico pagado.
+- **Fallos parciales.** Si una plataforma falla, el blended sigue y la muestra con `status: error` y el motivo.
+- **PMax no tiene ad groups.** Para ver PMax por debajo del nivel de campaña, usa `level="asset_group"`.
+
+### Estados de `check_utm_consistency`
+
+| Estado | Significado |
+|---|---|
+| `missing_in_ga4` | Hay gasto, pero ninguna sesión en GA4 con ese `utm_campaign`. Es el gasto que no puedes medir on-site. |
+| `format_mismatch` | El nombre es el mismo, pero cambian mayúsculas o separadores. GA4 distingue mayúsculas y parte los datos en varias filas. |
+| `probable_typo` | Nombres muy parecidos pero no iguales (≥85% de similitud). |
+| `non_paid_medium` | La campaña coincide, pero GA4 la ve como orgánica o referral. |
+| `orphan_in_ga4` | Hay tráfico pagado en GA4 sin una campaña que le corresponda. |
+| `not_set_paid` | Hay tráfico pagado con `utm_campaign` vacío. |
+
+Tip para Meta: en los URL parameters del anuncio usa `utm_source=facebook&utm_medium=paid_social&utm_campaign={{campaign.name}}`.
+
+---
+
+## Almacén local (raw data)
+
+Vacho puede guardar tu data en un archivo **DuckDB en tu PC** (`data/vacho.duckdb`). Así no le preguntas a la API cada vez: Claude consulta la copia local, que es rápida, guarda historia y sirve aunque una plataforma esté caída. Nada de esto sale de tu máquina.
+
+**Tres capas, como un mini warehouse:**
+
+| Tabla | Qué guarda |
+|---|---|
+| `raw_rows` | Cada registro tal cual lo devolvió la API (JSON), por día |
+| `fact_daily` | Lo mismo en un formato común para todas las plataformas, con la jerarquía completa en cada fila: campaña → ad set / ad group → anuncio |
+| `ga4_daily` | Sesiones, usuarios y key events por día × source × medium × campaign |
+| `sync_runs` | Historial de cada sync, con errores |
+
+Vistas para leer: `v_campaign_daily`, `v_adset_daily`, `v_ad_daily` y `v_account_daily` (totales por cuenta y día, la base del portal de clientes).
+
+**Niveles que se guardan, por día:**
+
+| Plataforma | campaign | adset | ad |
+|---|---|---|---|
+| Meta | campaña | ad set | anuncio |
+| Google Ads | campaña | ad group y asset group (PMax) | anuncio |
+
+Cada nivel se guarda como lo reporta la plataforma, sin sumarlo desde el nivel de abajo: PMax no tiene anuncios y el reach no se suma. Por eso los totales de campaña siempre cuadran.
+
+**Sincronizar:**
+
+```bash
+vacho sync --client clinica_demo
+```
+
+- La primera vez trae los últimos 180 días (`VACHO_BACKFILL_DAYS`).
+- Después es incremental: vuelve a bajar los últimos 7 días guardados (`VACHO_SYNC_LOOKBACK_DAYS`), porque Meta sigue atribuyendo conversiones hasta 7 días después del clic, y sigue hasta ayer.
+- Un rango propio reescribe ese rango: `vacho sync --client clinica_demo --range 2026-11-01..2026-11-30`.
+- Sin `--client` sincroniza todos los clientes. Las plataformas sin credenciales se saltan.
+- `vacho status` muestra qué fechas tienes por cliente, plataforma y nivel.
+
+Para backfills grandes usa la terminal: desde Claude, un sync de 180 días a nivel anuncio puede tardar más de lo que espera la herramienta.
+
+**Tools del almacén:**
+
+| Tool | Qué hace |
+|---|---|
+| `sync_data(client, date_range, platforms)` | Baja la data a la base local (lee de las plataformas, escribe solo en tu PC) |
+| `data_status(client)` | Cobertura de fechas, filas y últimos syncs |
+| `get_stored_performance(date_range, level, platform, client)` | Totales por campaña, ad set o anuncio desde la base local |
+| `query_data(sql)` | SQL de solo lectura sobre la base (tendencias, fatiga creativa, día de la semana…) |
+| `export_data(table, date_range, client, format)` | CSV para Excel o Parquet para Power BI en `data/exports/` |
+| `publish_report(client, days, dry_run, detail)` | Publica los totales diarios y el desglose al portal de clientes (ver abajo) |
+| `get_crm_funnel(date_range, level, client)` | Inversión de Meta + leads, citas y pacientes que asistieron, por campaña, conjunto o anuncio (ver CRM) |
+
+`query_data` abre la base en modo solo lectura y sin acceso externo: no puede escribir, leer otros archivos ni salir a internet.
+
+**Sync diario automático:**
+
+```bash
+vacho schedule install --at 07:00
+```
+
+Corre desde tu carpeta de Vacho y sincroniza todos los clientes cada día. En Windows crea la tarea "Vacho sync" en el Programador de tareas, que se ejecuta en cuanto prendes la PC si se perdió la hora. En Mac y Linux agrega una línea de cron. Cada corrida deja una línea en `data/logs/sync.log`, con estados y conteos, nunca credenciales. `vacho schedule show` muestra lo que se instalaría y `vacho schedule remove` lo quita. Después de actualizar Vacho, vuelve a correr `install`.
+
+Ojo con Google: mientras la app OAuth esté en modo *Testing*, el refresh token vence a los 7 días y el sync de Google Ads se cae. Publica la app (pásala a producción). Mientras Google no la verifique, al autorizar puede aparecer la pantalla de "app no verificada", que puedes aceptar para tus propias cuentas.
+
+**Power BI:** exporta a Parquet con `vacho export --table ad --format parquet` y abre el archivo con *Obtener datos → Parquet*.
+
+## CRM: del anuncio al paciente (Respond.io + Google Sheet)
+
+Las plataformas cuentan conversaciones; al negocio le importan las citas y los pacientes que llegan. Vacho cruza tres fuentes en tu PC:
+
+1. **Meta:** inversión por campaña, conjunto y anuncio.
+2. **Respond.io:** cada contacto con su origen (campos *Campaña origen*, *Conjunto origen*, *Anuncio origen*, que llena un workflow) y su lifecycle.
+3. **Google Sheet de agendados:** fecha, si programó cita y si **acudió**.
+
+El cruce entre Respond.io y el Sheet se hace por teléfono, pero **el teléfono nunca se guarda**: Vacho lo normaliza (agrega 51 a celulares peruanos de 9 dígitos) y guarda solo un código (HMAC-SHA256 con una llave que se crea en `data/.crm_key` y no sale de tu PC). Tampoco se guardan nombres, emails ni la columna de observaciones.
+
+**Setup (en `clients/<cliente>.env`):**
+- `RESPONDIO_API_TOKEN`: token de la API de Respond.io (Settings → Integrations → Developer API). Ojo: ese token da acceso a todo el workspace; Vacho solo usa la lista de contactos.
+- `CRM_SHEET_ID`: el id largo de la URL del Sheet. Desde 0.13.2 Vacho lo lee con tu login de `vacho google-auth` (permiso de solo lectura de Sheets): ese usuario de Google tiene que poder **ver** el Sheet. Los logins anteriores a 0.13.2 no incluyen Sheets: vuelve a correr `vacho google-auth`. Para usar una cuenta de servicio, pon su JSON en `CRM_SHEET_CREDENTIALS_FILE`.
+- Si los encabezados del Sheet son distintos, ajusta `CRM_SHEET_COL_*` (ver la plantilla). Vacho busca la fila de encabezados en las primeras 15 filas e ignora tildes, mayúsculas y saltos de línea.
+
+**Uso:**
+
+```bash
+vacho sync --client clinica_demo --platform meta --platform crm
+```
+
+Luego, desde Claude: *"¿qué anuncios traen pacientes que asisten?"* → `get_crm_funnel(level="ad")`. Devuelve por origen: inversión, leads, citas, asistieron, costo por lead, por cita y por paciente que asistió, más la calidad de los datos: % de leads sin origen, % de citas que no aparecen en Respond.io, % de "acudió" sin llenar, y nombres con gasto que no cruzan con el CRM (anuncios renombrados).
+
+**Decisiones:**
+- El Sheet se relee completo en cada sync: el "acudió" se llena días después. Respond.io es incremental de lunes a sábado (lee hasta 30 días antes del último sync bueno, si la API lista lo más nuevo primero) y completo los domingos.
+- Respond.io y el Sheet se sincronizan siempre juntos, para que ambos usen la misma llave del código.
+- El cruce con la inversión es por **nombre** (sin tildes ni mayúsculas), porque el CRM guarda nombres. Si renombras un anuncio en Meta, el cruce se rompe para ese anuncio; lo ideal es que el workflow guarde también el ID del anuncio.
+- Leads se cuentan por fecha de creación del contacto y citas por la fecha del Sheet: no es un cohorte.
+- Nada de esto se publica al portal todavía.
+
+### Tiempos de respuesta por agente (0.17)
+
+`vacho atencion --client <cliente> --from 2026-12-01 [--to 2026-12-10]` lee en Respond.io (solo lectura) las conversaciones de los contactos creados en el rango y mide:
+
+- **Derivación:** desde el mensaje de la IA que pasa el caso (`CRM_HANDOFF_TEXT`, por defecto "en breve le brindamos") hasta el primer mensaje de una persona.
+- **Respuesta:** cuando el paciente vuelve a escribir después de que una persona ya respondió, hasta la siguiente respuesta de una persona. Si antes contesta la IA o un flujo, no cuenta.
+
+Saca mediana, % en 15 minutos o menos y % sobre 1 h y 3 h por agente, por turno (madrugada 00–07, mañana 07–13, tarde 13–19, noche 19–24) y por día de la semana. También muestra quién atiende cada turno, las esperas sin respuesta (más de 24 h, por agente asignado hoy) y las 15 más largas con su ID de contacto, para abrirlas en Respond.io. El reporte queda en `reports/atencion/` y solo tiene tiempos, IDs y nombres de agentes. El texto de los mensajes se lee en memoria para encontrar la frase de derivación y nunca se guarda. Hace una llamada por conversación: unas 2 mil conversaciones tardan del orden de 10 a 20 minutos.
+
+**Datos sensibles (desde 0.17.2).** Las conversaciones de pacientes son datos sensibles. Vacho no lee ninguna sin una autorización **por escrito** de alguien con autoridad en el negocio del cliente (dueño o gerente), con alcance y fecha de fin. Con esa autorización firmada, agrégala al perfil del cliente:
+
+```
+SENSITIVE_DATA_AUTH=Nombre de quien autoriza|2027-01-31
+```
+
+Sin esa línea, mal escrita o vencida, `vacho atencion` se detiene antes de leer nada. Con ella, cada vez muestra un aviso con quién autorizó y hasta cuándo, y el mismo aviso queda al inicio del reporte. Desde 14 días antes del vencimiento, recuerda pedir la renovación. Cualquier herramienta futura que lea conversaciones (por ejemplo, la bandeja de una página de Facebook o Instagram) pasa por el mismo control.
+
+**Tablero semanal para el portal (0.33).** `vacho atencion --client <cliente> --semanal` calcula por semana (lunes a domingo, según la fecha de creación del contacto) cinco números del equipo: contactos, % que responde al primer mensaje automático, derivaciones (mediana y % sobre 1 h), silencios de 24 h con seguimiento (un mensaje nuestro 12 h o más después del silencio) y esperas sin respuesta. Solo guarda esos agregados: nada por agente, ni IDs de contacto, ni texto. Con `SENSITIVE_DATA_AUTH` vigente corre solo después de cada `vacho sync` y solo lee las semanas que faltan (la primera vez, 4; la semana más reciente se refresca cada 3 días y queda cerrada a los 8 días de su domingo). El publish lo manda al portal. Ojo: un silencio también puede ser una conversación que terminó bien (cita agendada), así que el % con seguimiento se lee como tendencia, no como nota.
+
+Desde 0.33.1, un «silencio» es un contacto (no una pausa) que dejó de contestar 24 h y **no agendó** según la hoja de agendados; «seguimiento» es el % de esos a los que el equipo volvió a escribir 12 h o más después. La primera corrida tras actualizar recalcula las semanas guardadas (tarda como la primera vez, pero lee de a 4 conversaciones a la vez).
+
+Desde 0.35, el tablero suma **recontactados** (contactos a los que les volvimos a escribir 2 h o más después de nuestro último mensaje, sin que el paciente escribiera entre medio: el «¿sigues ahí?» de una asesora o del bot) y **reactivados** (% de esos que volvió a contestar). Sirve para medir el recontacto del mismo día. Marca el inicio del test con `CRM_MARKERS=2026-12-14=Recontacto mismo día` en el perfil del cliente para verlo en el portal. La primera corrida tras actualizar recalcula las semanas guardadas una vez.
+
+## Portal de clientes (publicar)
+
+El almacén vive en tu PC. Para que tu cliente (o tu socio) vea un dashboard en la web sin tener Vacho, publicas un **resumen diario** al portal de crowbar.pe, que se abre con login de Google.
+
+**Qué sale de tu PC:** por cada cuenta de Meta y Google Ads, la inversión, impresiones, clics y resultados de cada día; por cada propiedad de GA4, los key events de cada día. Con el desglose (por defecto hasta anuncio) también salen esos cuatro números por campaña, conjunto/grupo y anuncio, con sus nombres e IDs, solo en los días con actividad, para que el cliente pueda entrar en el portal. Nunca salen tokens, IDs de cuenta, raw data ni datos del CRM. `--detail none` manda solo totales; `--detail campaign` o `adset` cortan antes. El dry-run muestra cuántas entidades y filas van y el tamaño (`payload_kb`).
+
+**Setup (una vez):**
+1. El admin del portal te da de alta y genera tu **llave de publicación** (empieza con `vch_`; se muestra una sola vez).
+2. Pégala en el `.env` de tu carpeta de Vacho: `VACHO_PUBLISH_KEY=vch_...`. Solo ahí: no en `clients/*.env`, ni en un chat, Drive o git.
+3. Opcional, en cada `clients/<cliente>.env`: `VACHO_CLIENT_NAME=Nombre que se ve en el portal`.
+
+**Publicar:**
+
+```bash
+vacho publish --client clinica_demo --dry-run
+```
+
+```bash
+vacho publish --client clinica_demo
+```
+
+- `--dry-run` muestra qué se mandaría (totales por cuenta) sin enviar nada.
+- Por defecto manda 180 días (`--days`, máximo 400), terminando en el último día guardado.
+- `VACHO_PUBLISH_START=AAAA-MM-DD` en `clients/<cliente>.env` corta el inicio en todo publish, a mano o programado. Úsalo cuando los datos viejos se midieron distinto (p. ej. otra conversión principal) y mostrarlos daría un CPL falso.
+- Cada cliente es un espacio en el portal (su id es el nombre del perfil). Republicar lo reemplaza y mantiene con quién está compartido.
+- Si una cuenta reporta en otra moneda, se deja fuera y aparece en `skipped`: el portal no mezcla monedas.
+- Desde Claude: `publish_report(client, days, dry_run, detail)`, que por defecto es dry-run y con desglose hasta anuncio.
+- Además (0.14) van tres bloques agregados, sin datos personales: key events de GA4 por evento (todo y pagado), las alertas de salud que le sirven al cliente (no las de sync) y el embudo del CRM (contactos por etapa y nuevos por día, con o sin origen de anuncio). Opcional en `clients/<cliente>.env`: `GA4_EVENT_LABELS=generate_lead=Formulario,click_whatsapp=WhatsApp` y `CRM_FUNNEL=Contactado,Calificado,Agendado` (etapas en orden; sin esto se ordenan por cantidad).
+- Tasa por etapa (0.16): con `CRM_FUNNEL`, el portal calcula qué % de los contactos pasa de cada etapa a la siguiente, marca el cuello de botella y dibuja su evolución por semana de creación. Para ver el antes y el después de un cambio de atención, anota el día en `CRM_MARKERS=2026-12-15=Capacitación asesoras,2027-01-05=Seguimiento 24/72 h` (fecha=etiqueta, máx. 10, solo las que caen en el rango publicado; una fecha mal escrita sale en `skipped`). Las semanas más recientes salen como "en maduración": a esos contactos les falta tiempo para avanzar, no compares con ellas.
+
+**Automático:** con la llave en `.env`, `vacho schedule install` deja la tarea diaria como `vacho sync --publish`: cada cliente se sincroniza y luego se publica. Si el publish falla, el sync queda guardado igual y el error sale en `data/logs/sync.log`. Si ya tenías el sync programado, vuelve a correr `install` después de poner la llave.
+
+**Errores comunes:** 401 = llave revocada o mal copiada (pide una nueva); 503 = el portal aún no tiene su almacenamiento listo.
+
+---
+
+## Fase 2: escrituras con guardrails (Meta)
+
+Vienen **apagadas**. Para activarlas:
+
+1. En `.env` (el global), pon `VACHO_ENABLE_WRITES=true`. Un perfil de cliente no puede activarlas.
+2. En el perfil del cliente, agrega `META_WRITE_ACCESS_TOKEN`: un token **distinto** del de lectura, de otro system user con `ads_management`.
+3. Reinicia Claude. Solo entonces aparecen estas tools:
+
+| Tool | Acciones |
+|---|---|
+| `meta_set_status(entity_type, entity_id, status, reason, client, dry_run, confirm)` | `ACTIVE` / `PAUSED` en una campaña, ad set o anuncio |
+| `meta_set_daily_budget(entity_type, entity_id, new_daily_budget, reason, client, dry_run, confirm)` | Presupuesto diario de una campaña (CBO) o un ad set (ABO) |
+
+**Guardrails:**
+
+| Regla | Cómo se aplica |
+|---|---|
+| Dry-run por defecto | `dry_run=True` muestra el antes y el después sin tocar nada |
+| Confirmación explícita | Para ejecutar se necesita `dry_run=False` **y** `confirm=True` **y** un `reason` |
+| ±20% por día | Se compara contra el presupuesto **al inicio del día**, sacado del changelog. Dos subidas de +20% el mismo día no pasan. Se configura con `VACHO_MAX_BUDGET_CHANGE_PCT`. |
+| Nada de borrar | El cliente de escritura solo acepta los campos `status` y `daily_budget`, y `status` solo puede ser `ACTIVE` o `PAUSED`. No existe un método DELETE. |
+| Cuenta correcta | Si la entidad no pertenece a la cuenta publicitaria del cliente, se bloquea |
+| Moneda | Se lee la moneda de la cuenta. COP, CLP, PYG y similares no usan centavos, y Vacho lo tiene en cuenta. |
+| Verificación | Después de escribir, se vuelve a leer la entidad y se reporta el valor real |
+| Changelog | `changelog/vacho_changes.csv`, con timestamp, client, entidad, before, after, reason, status y error. Incluye también los intentos fallidos. |
+
+Los errores de red durante una escritura **no se reintentan**, porque el cambio podría haberse aplicado. Solo se reintenta cuando hay throttling, ya que en ese caso Meta garantiza que no se aplicó.
+
+### Google Ads: solo keywords (0.9)
+
+Sirve para aplicar lo que encuentra `audit_google_ads`: agregar términos que convierten como keywords, sumar negativas y pausar keywords que gastan sin convertir.
+
+1. En el `.env` raíz: `VACHO_ENABLE_WRITES=true`.
+2. En `clients/<cliente>.env`: `GOOGLE_ADS_ENABLE_WRITES=true`. Esta línea se ignora en el `.env` raíz, así que cada cliente se activa por separado.
+3. Reinicia Claude Code.
+
+| Tool | Qué hace |
+|---|---|
+| `google_ads_add_keywords` | Agrega 1–20 keywords (o negativas) a un grupo de anuncios de Search |
+| `google_ads_add_campaign_negatives` | Agrega negativas a nivel de campaña (Search) |
+| `google_ads_set_keyword_status` | Pausa o reactiva una keyword (`ENABLED` / `PAUSED`) |
+
+| Guardrail | Cómo funciona |
+|---|---|
+| Alcance | Solo dos llamadas existen: `mutate_ad_group_criteria` y `mutate_campaign_criteria`. No hay código para presupuestos, pujas, anuncios, configuración de campaña ni para borrar. |
+| Dry-run real | Por defecto se manda con `validate_only`: Google revisa formato y políticas y no cambia nada. |
+| Confirmación | Ejecutar pide `dry_run=False`, `confirm=True` y un `reason`. |
+| Objetivo | Se lee antes: el grupo o la campaña deben ser de la cuenta del cliente, de Search y no estar eliminados. |
+| Duplicados | Lo que ya existe con el mismo texto y concordancia se salta. |
+| Límite | Máximo 20 por llamada y `GOOGLE_ADS_MAX_DAILY_WRITES` (50) por cliente al día, contados del changelog. |
+| Changelog | Cada cambio, hecho o fallido, va a `changelog/vacho_changes.csv`. Al pausar se vuelve a leer el estado. |
+
+### Free Roam ***** EXPERIMENTAL, puede cometer errores ***** (0.10)
+
+Una vez al día, después del sync programado, maneja solo los presupuestos y las keywords de Google Ads del cliente **dentro del plan de medios del mes**, y deja un reporte con cada cambio y su motivo.
+
+1. Activa las escrituras de Google Ads (arriba) y agrega `FREE_ROAM_ENABLED=true` en `clients/<cliente>.env`.
+2. Carga el plan del mes con `/vacho:free-roam`: por línea, plataforma, tipo de campaña, tope mensual y CPL objetivo (un número o `since_launch`, el promedio desde que se prendió). Se guarda en `plans/<cliente>.json`.
+3. Revisa la vista previa (`vacho freeroam --client <cliente>`): Google valida cada cambio y no cambia nada.
+4. `vacho schedule install` deja la tarea diaria con `--freeroam`.
+
+| Regla | Cómo funciona |
+|---|---|
+| Plan = techo | Presupuesto diario ≤ (saldo del plan) / (días que quedan); la mitad en los dos últimos días, porque Google puede gastar hasta 2× el diario. Plan agotado → pausa la campaña; la reactiva solo si la pausó Free Roam y hay plan nuevo. |
+| Plan del portal (0.21) | El plan de medios del mes por plataforma se define en el portal (lo editan el administrador y los analistas; los lectores solo lo ven). Free Roam lo lee en cada corrida con tu `VACHO_PUBLISH_KEY` (solo lectura, solo tus espacios) y lo usa como segundo techo: manda la cifra más baja entre el portal y sus líneas; si el portal tiene menos, ajusta las líneas hacia abajo y lo dice; nunca sube por el portal. Sin portal a mano usa la última copia (`plans/<cliente>.portal.json`). `get_media_plan` muestra los dos. |
+| Modo | Cada línea del plan elige `deliver` (gastar el plan, por defecto) o `efficiency` (mejor CPL: sube solo con CPL ≤ objetivo y pérdida por presupuesto ≥ 10%, baja con CPL > 1,3 × objetivo; puede no gastar todo el plan y lo avisa, apuntando a la auditoría). |
+| Gastar el plan (`deliver`) | Las dos reglas del analista: nunca pasarse y gastar lo aprobado (la eficiencia se discute en planning). El presupuesto sube hacia el ritmo del plan, hasta +20% al día contra el presupuesto al inicio del día. El CPL no recorta gasto: solo frena una subida si algo parece roto (CPL > 2 × objetivo con 5+ conversiones, o 7 días sin conversiones). |
+| Proyección | El reporte proyecta el mes al ritmo de los últimos 7 días. Si queda bajo el plan y el presupuesto no es el límite, dice qué explorar (ranking, cobertura, líneas nuevas). |
+| Keywords (Search, 30 días) | Negativa exacta si el término gastó ≥ 1,5 × CPL sin convertir; keyword exacta si un término tuvo 2+ conversiones; pausa keywords con gasto ≥ 2 × CPL y 0 conversiones, sin dejar un grupo con menos de 2. Pocas por día. |
+| Frenos | 7 días sin conversiones con gasto: no sube nada (posible tracking roto). Presupuestos compartidos, otra moneda o campañas en dos líneas: pregunta, no actúa. |
+| Contexto | El plan lleva `context`: `about` (qué vende), `protect` (términos que nunca niega ni pausa) `block` (términos que nunca agrega) y `negative_words` (palabras que niega por intención como negativa de frase en la campaña, aunque hayan gastado poco; solo si una búsqueda con esa palabra apareció en 30 días y nunca si esas búsquedas convirtieron o trajeron contactos en GA4). Sin tildes ni mayúsculas que importen. |
+| Negativas sugeridas | El reporte lista hasta 8 palabras repetidas en búsquedas con gasto y sin resultados ("Palabras negativas sugeridas"). Nunca se aplican solas: si no son tu público, súmalas a `negative_words`. |
+| Contactos de GA4 (0.13) | `context.contact_events`, ej. `{"tmwhatsapp_click": 0.3}`: eventos clave de GA4 que Google Ads no cuenta, con su peso. Free Roam los lee de GA4 por campaña, keyword y término (necesita GA4 vinculado con Ads). Solo **protegen**: un término o keyword con contactos no se niega ni se pausa (sale como `kept_by_ga4`). El reporte muestra costo por conversión, por contacto ponderado y el piso (todo clic = contacto). Nunca suben presupuestos ni agregan keywords: un clic no es un paciente. No pongas el evento que Ads ya importa. |
+| Alertas de salud (0.13) | Una alerta alta de Google Ads o GA4 (ver abajo) frena las subidas de presupuesto del día. |
+| Nunca | Borrar, pujas, estrategias de puja, anuncios, campañas fuera del plan. |
+| Reporte | `reports/freeroam/<cliente>/<fecha>_<modo>.md` y `.json`, más el changelog. Tool `free_roam_report`. |
+
+Meta: el plan ya acepta líneas de Meta, pero todavía no corren.
+
+Los ids salen de la auditoría: los términos traen `campaign_id` y `ad_group_id`, y las keywords, `criterion_id`.
+
+---
+
+## Lanzar el mes en Meta desde el tracker (0.22)
+
+El equipo y el cliente ya trabajan en un Google Sheet de piezas (el "tracker"): una fila por pieza con la campaña del mes ("AON DICIEMBRE"), el nombre del asset tal como se verá en Meta, el link de Drive, hasta 5 textos principales, la fecha de fin, el status y el preview. Vacho lo lee y lanza el mes.
+
+| Paso | Qué hace |
+|---|---|
+| Revisar | `read_tracker` / skill `lanzar-mes`: copy vacío o repetido, link de Drive que falta, copy sensible en salud (preguntas por la condición de la persona, antes/después, promesas), fecha de fin fuera del mes y anuncios que ya existen en Meta. Claude propone correcciones; con tu sí las escribe en la columna "Notas Vacho". Nunca cambia las columnas del equipo. |
+| Pestaña de revisión (0.23) | `tracker_review_month`: Claude corrige los textos a partir de los del equipo (erratas, repetidos, salud en tercera persona) y propone títulos. Vacho copia las filas del mes a una pestaña nueva, "Diciembre 2026 · Vacho", con todo en "Inactivo", el texto original del equipo y el porqué de cada cambio. La pestaña del equipo solo se lee. Se lanza desde ahí con `tab` ("lanza diciembre desde la pestaña de Vacho"). |
+| Brief (0.24) | `launch_brief`: antes de lanzar, Vacho arma el brief prellenado (conjunto a copiar con ABO/CBO, objetivo y presupuesto; plan de Meta del portal vs gastado y cuánto cabe por día; identidades; número de conversión; fechas) y pregunta solo lo que cambia. `launch_brief_save` lo guarda en `launch/<cliente>/<mes>.brief.json` y lo contrasta con el plan: si el mes pasa el plan de Meta en más de 5% pide una razón. El lanzamiento lo sigue: conjunto, nombre, presupuesto diario de la copia, fecha de fin e identidad por fila. Campaña nueva desde cero: fase 2 (roadmap). |
+| Conjunto | Copia el conjunto del mes pasado (misma segmentación, optimización y destino WhatsApp), en pausa, con el mes cambiado en el nombre ("AON \| Noviembre" → "AON \| Diciembre") y fechas del mes. Si ya existe uno con el mes, lo usa. Nunca inventa segmentación. |
+| Piezas | Por nombre: el archivo se llama igual que "Nombre de Asset" (no importan "?", tildes ni la extensión). Desde 0.26.1 busca primero en la biblioteca de medios de la cuenta publicitaria (si el equipo sube ahí el video con ese nombre, no se descarga ni se sube nada); después en la carpeta local del mes (`creativos/<cliente>/<AAAA-MM>/` o `META_LAUNCH_LOCAL_DIR`), luego en la carpeta de Drive "Videos {Mes}" del usuario de `google-auth` (`META_LAUNCH_DRIVE_FOLDER`) y al final en el link del tracker. Avisa de archivos que no tienen fila y de filas sin archivo. |
+| Anuncios | Baja cada pieza de Drive si hace falta, la sube, arma el creativo (página, Instagram, los textos como "opciones de texto", botón de WhatsApp, mejoras de Advantage+ creative apagadas) y crea el anuncio **en pausa** con el nombre del asset. |
+| Tracker | Llena solo sus columnas: Status "Pausado (Vacho, revisar)", Preview Link, "Nombre en plataforma (Vacho)" y "Notas Vacho" (crea estas dos al final si no existen). |
+
+Guardrails: dry run por defecto (no escribe nada); ejecutar pide `confirm` y razón; `META_LAUNCH_ENABLED=true` solo en el perfil del cliente; el cliente de Meta del lanzamiento solo puede crear conjuntos copiados en pausa, creativos y anuncios en pausa (no activa, no borra); el conjunto origen tiene que ser de la cuenta del cliente; máximo `META_LAUNCH_MAX_ADS` (20) por corrida; todo va al changelog; si se corta (o Meta todavía procesa un video), la siguiente corrida sigue donde quedó, sin duplicar (`launch/<cliente>/<mes>.json`).
+
+Para activarlo en un cliente: `vacho google-auth` otra vez (0.22 pide editar Sheets y leer Drive; como la app de Google es tuya, acepta el aviso de "app no verificada"), y en `clients/<cliente>.env`: `TRACKER_SHEET_ID`, `TRACKER_TAB`, `TRACKER_WRITE=true`, `META_LAUNCH_ENABLED=true`, `META_PAGE_ID`, `META_IG_USER_ID` y el `META_WRITE_ACCESS_TOKEN` del usuario de sistema de escritura (`ads_management`, "Crear anuncios" en la página y el Instagram). Terminal: `vacho lanzar --client X --mes 2026-12` (revisión) y `--execute --reason "Implementación diciembre"`.
+
+## Nombres y cambios en lote (0.26)
+
+| Qué | Cómo |
+|---|---|
+| Convención de nombres | `naming_suggest` la deduce de los nombres recientes; con tu sí, `naming_save` la guarda en `naming/<cliente>.json`. La usan el lanzamiento (nombre de la copia del mes), la revisión previa y la auditoría. |
+| Auditoría | `audit_names` / skill `nombres`: repetidos, dos meses distintos en un nombre, "- Copia", espacios dobles, fuera de convención, con propuesta. |
+| Renombrar en lote | `rename_meta_objects`: hasta 200 por vez, dry run con antes → después, al changelog. Solo cambia el nombre. |
+| Cambiar títulos o textos | `meta_update_ad_texts` / skill `editar-anuncios`: versión nueva en pausa (recomendado) o cambio de creativo en el mismo anuncio (vuelve a revisión). |
+| Errores | Cada falla queda en `logs/errors.jsonl` (sin secretos). `/vacho:errores` los resume y avisa si ya están arreglados en una versión más nueva. |
+
+## Alertas de salud (0.13)
+
+Después de cada `vacho sync` (también el programado), Vacho revisa el almacén local, sin llamar a ninguna API, y deja `reports/health/<cliente>/<fecha>.md` y `.json`. Tool `health_check`, comando `vacho health [--client]`.
+
+| Alerta | Cuándo |
+|---|---|
+| `tracking` (alta) | 20+ clics en 2 días y 0 conversiones, cuando los 14 días previos tuvieron 5+. |
+| `evento_caido` (alta) | Un evento de `GA4_KEY_EVENTS` no llega en 2 días (5+ en los 14 previos) aunque hay sesiones. |
+| `sync_fallo` / `datos_viejos` (alta) | El último sync de una plataforma falló, o el último bueno quedó 2+ días atrás. |
+| `gasto_cero` (alta) | Ayer 0 de gasto con un promedio de 5+ al día. |
+| `gasto_bajo` / `gasto_alto` (media) | Ayer bajo 30% o sobre 1,8 × el promedio de 14 días. |
+| `cpc_alto` (media) | CPC de ayer sobre 1,8 × el de los 14 días previos. |
+| `conciliacion` (media) | 7 días: conversiones de Google Ads vs `GA4_ADS_CONVERSION_EVENT` (por defecto el primero de `GA4_KEY_EVENTS`) desde google / cpc, más de 30% de diferencia. |
+| `sesiones_bajas` (media) | 2 días con menos de la mitad de las sesiones normales. |
+
+Los umbrales son holgados a propósito: una alerta significa "mira hoy", no ruido.
+
+---
+
+## Rate limits y errores
+
+- **Meta:** reintentos con backoff exponencial ante los códigos 4, 17, 32, 613 y 80000–80014, y ante HTTP 429/5xx. Respeta `Retry-After`. Los errores de token (190, etc.) no se reintentan y traen una pista de qué revisar.
+- **GA4 / Google Ads:** reintentos ante `RESOURCE_EXHAUSTED`, `UNAVAILABLE` y `DEADLINE_EXCEEDED`. Los errores de permiso indican exactamente qué acceso falta.
+- **Paginación:** Meta sigue `paging.next`, GA4 usa `offset`/`limit` hasta `row_count`, y Google Ads usa `search_stream`, que trae todo en un solo stream.
+- **Tamaño de respuesta:** las tools devuelven como máximo `max_rows` filas (200 por defecto), ordenadas por gasto. Los totales se calculan sobre **todas** las filas.
+
+---
+
+## GA4 con tu login de Google (0.12.1)
+
+`vacho google-auth` pide Google Ads y GA4 (solo lectura) en el mismo login. Para GA4 basta con que ese usuario de Google sea **Lector** en la propiedad y que `GA4_CREDENTIALS_FILE` quede vacío en el perfil del cliente. Si `GA4_CREDENTIALS_FILE` apunta a un JSON que existe, se usa la cuenta de servicio. Sirve cuando GA4 rechaza la cuenta de servicio con "no coincide con ninguna cuenta de Google". Los logins anteriores a 0.12.1 solo cubrían Google Ads: vuelve a correr `vacho google-auth`.
+
+## Tests
+
+```bash
+pytest -q
+```
+
+Son 58 tests con respuestas mockeadas: `responses` intercepta HTTP y hay clientes falsos para GA4 y Google Ads. No hacen ninguna llamada real.
+
+## Limitaciones conocidas
+
+- Para cuentas de Meta muy grandes a nivel de anuncio con rangos largos, conviene usar insights asíncronos (aún no implementado). Mientras tanto, acorta el rango o sube de nivel.
+- En Google Ads solo se escriben keywords (agregar, negativas, pausar/activar). Presupuestos, pujas y anuncios se cambian a mano.
+- El blended asume que todas las cuentas usan la misma moneda. Si no es así, lo avisa, pero no convierte.
+
+## Licencia
+
+Apache-2.0. Ver [LICENSE](../LICENSE) y [NOTICE](../NOTICE). Meta, Google Ads y GA4 son marcas de sus respectivos dueños; Vacho es un proyecto independiente que usa sus APIs públicas oficiales.
+
+### Tipo de campaña en el portal (0.18)
+
+El portal deja filtrar el reporte por tipo de campaña: en Meta, lo que optimiza cada campaña (conversaciones, ThruPlay, formularios…); en Google Ads, el tipo (Search, Performance Max…). Así se ve aparte, por ejemplo, el costo por conversación de WhatsApp sin el gasto de un boost de video.
+
+- Google Ads ya trae el tipo desde antes: con publicar alcanza.
+- Meta lo guarda desde 0.18. Para que el historial lo tenga, vuelve a sincronizar el rango una vez (`vacho sync --client <cliente> --platform meta --from 2025-12-01`) y publica.
+- El filtro usa el desglose por campaña, así que hace falta `VACHO_PUBLISH_DETAIL` en `campaign`, `adset` o `ad` (por defecto `ad`).
+
+### Notas del equipo en el portal (0.19)
+
+Para explicar en el reporte un cambio que los números solos no cuentan (se cambió la conversión, empezó una promo, se capacitó al equipo), escribe notas en `notes/<cliente>.txt`, dentro de la carpeta de Vacho (la misma de `clients/`). Cada publish las manda y el portal las muestra como "Notas del equipo" cuando tocan el rango elegido.
+
+Una nota por línea, con `|` entre la fecha y el texto:
+
+```
+# las líneas con # no se publican
+2026-10-09.. | Google Ads: desde el 9/10 solo cuentan formularios como conversión.
+..2026-10-08 | Google Ads: hasta el 8/10 Performance Max contaba clics a WhatsApp como conversión.
+2026-11-25 | Capacitación de asesoras en seguimiento 24/72 h.
+2026-12-01..2026-12-15 | Promo de fin de año.
+* | Nota que se ve en cualquier rango.
+```
+
+- Máximo 10 notas de 600 caracteres; solo se publican las que tocan los días publicados. Una línea mal escrita se salta y sale en el resumen del publish.
+- El texto lo ve el cliente: nada de nombres ni teléfonos de pacientes.
+- El respaldo semanal guarda `notes/`.
+
+#### Que Vacho proponga las notas (0.20)
+
+No hace falta escribirlas a mano. En el chat con Claude (Vacho app o Claude Code) di **"revisa si hay notas nuevas de clinica_demo"**:
+
+1. Vacho busca en los datos guardados los días en que algo se rompió: el costo por resultado se duplicó o cayó a la mitad, la inversión diaria saltó o se cortó, o arrancó o se detuvo una campaña con el 15% o más de la inversión.
+2. Para cada día busca la causa en el historial de cambios de las cuentas, solo lectura: en Google Ads, presupuestos, ofertas, campañas y anuncios (Google guarda solo los últimos 30 días) y las acciones de conversión que dejaron de contar o empezaron a contar (Vacho las compara en cada sync); en Meta, el registro de actividad de la cuenta.
+3. Claude te muestra cada caso con su causa probable y la nota propuesta, y te pregunta cuáles guardar. Dices "sí", "solo la 2" o la corriges. Él las guarda en `notes/<cliente>.txt` y te ofrece publicar.
+
+Nunca guarda ni publica una nota sin tu sí. Si en las cuentas no se ve la causa (una promo, un cambio en el equipo), te hace una sola pregunta para completarla.
+
+Desde la terminal: `vacho notes suggest --client clinica_demo` (propuestas, no escribe nada), `vacho notes list --client clinica_demo` y `vacho notes add --client clinica_demo --line "2026-11-25.. | texto"`.
+
+Para leer el registro de actividad de Meta basta el token de lectura (`ads_read`). Si Meta lo rechaza, las propuestas salen igual, sin la causa de Meta.

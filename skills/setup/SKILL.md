@@ -1,0 +1,82 @@
+---
+name: setup
+description: Instala y configura Vacho paso a paso (uv, carpeta de Vacho, perfiles de clientes, credenciales de solo lectura de Meta, GA4 y Google Ads, primer sync y sync diario automático). Úsala cuando el usuario corra /vacho:setup o pida instalar, configurar o conectar Vacho o un cliente nuevo.
+disable-model-invocation: true
+---
+
+# Configurar Vacho
+
+Vacho guarda credenciales y data **solo en la PC del usuario**. Tu trabajo es guiarlo, no recibir secretos.
+
+**Regla de oro:** nunca pidas ni aceptes tokens, contraseñas ni archivos de credenciales en el chat. El usuario los pega él mismo en sus archivos `.env`. Si alguien pega un token en el chat, dile que lo revoque y genere otro. Tampoco muestres tú los secretos: nunca hagas `cat`/`type`/`Get-Content` de un `.env` ni imprimas valores de credenciales para "verificar". Para revisar la configuración, di solo si cada variable está puesta o vacía (por ejemplo con `findstr /b /c:"META_" archivo.env` contando líneas, o leyendo los nombres sin los valores). Si un valor aparece en pantalla por error, trátalo como expuesto y pide rotarlo.
+
+Carpeta de Vacho elegida al instalar el plugin: `${user_config.vacho_home}`
+Copia del plugin (plantillas y guía): `${CLAUDE_PLUGIN_ROOT}`
+
+Avanza un paso a la vez, confirma cada uno y salta lo que ya esté hecho.
+
+## 1. uv (ejecuta Vacho sin crear entornos a mano)
+
+Comprueba con `uv --version`. Si falta, pide permiso antes de instalarlo:
+- Windows (PowerShell): `powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"`
+- Mac/Linux: `curl -LsSf https://astral.sh/uv/install.sh | sh`
+
+Después hay que reiniciar Claude Code para que el servidor MCP de Vacho arranque.
+
+## 2. Carpeta de Vacho
+
+En `${user_config.vacho_home}` deben existir:
+- `.env`: cópialo de `${CLAUDE_PLUGIN_ROOT}/.env.example` si no existe. Los valores por defecto sirven (zona horaria America/Lima, 180 días de historia, escrituras apagadas).
+- `clients/`: un archivo por cliente.
+
+Si esa carpeta es un repo de git, comprueba que `.env`, `clients/` y `data/` estén en `.gitignore`.
+
+## 3. Un perfil por cliente
+
+Pregunta el nombre corto del cliente (minúsculas, números, `_` o `-`; por ejemplo `clinica_sur`). Copia `${CLAUDE_PLUGIN_ROOT}/clients/_template.env.example` a `${user_config.vacho_home}/clients/<cliente>.env` y pide al usuario que **lo abra y lo complete él mismo**. Explica qué va en cada bloque:
+
+| Plataforma | Qué crear | Permiso mínimo |
+|---|---|---|
+| Meta | System User en Business Manager con la cuenta publicitaria asignada; token de larga duración | Solo `ads_read` (nunca `ads_management` para leer). Los tokens de System User no vencen. |
+| GA4 | Service account en Google Cloud; descargar su JSON a una carpeta fuera de git | Su correo como **Lector** en la propiedad de GA4 |
+| Google Ads | Developer token del MCC, cliente OAuth y refresh token | Usuario con acceso de **solo lectura** a la cuenta. Publica la app OAuth (modo Testing hace vencer el refresh token a los 7 días). |
+
+La guía detallada está en `${CLAUDE_PLUGIN_ROOT}/docs/GUIA.md` (sección Setup). Si solo tiene una plataforma, basta: las demás se saltan solas.
+
+## 4. Verificar
+
+Usa la tool `list_clients` (debe aparecer el cliente) y luego `get_blended_summary` con `date_range=yesterday`. Si una plataforma falla, el mensaje dice qué variable falta o qué permiso revisar.
+
+## 5. Primer sync (historia de 180 días)
+
+Es largo: hazlo por terminal, no con la tool. Con permiso del usuario:
+
+```bash
+cd "${user_config.vacho_home}" && vacho sync --client <cliente>
+```
+
+Luego `data_status` para mostrar la cobertura por plataforma y nivel (campaña, ad set, anuncio).
+
+## 6. Sync diario automático
+
+Ofrece programarlo (por defecto a las 07:00, hora local). Con permiso:
+
+```bash
+cd "${user_config.vacho_home}" && vacho schedule install --at 07:00
+```
+
+En Windows crea la tarea "Vacho sync" en el Programador de tareas, que corre al encender la PC si se perdió la hora. En Mac/Linux, una línea de cron. El log queda en `data/logs/sync.log`. Avisa que, después de actualizar el plugin, hay que volver a correr este comando.
+
+## 7. Portal de clientes (opcional)
+
+Pregunta si quiere publicar un resumen diario al portal web. Si sí: el admin del portal le da una llave `vch_...` (se muestra una vez). Pídele que la pegue **él mismo** en el `.env` de la carpeta de Vacho como `VACHO_PUBLISH_KEY=...`: nunca la pidas ni la aceptes en el chat. Luego, con permiso:
+
+```bash
+cd "${user_config.vacho_home}" && vacho publish --client <cliente> --dry-run
+```
+
+Muéstrale el resumen y, con su OK, corre lo mismo sin `--dry-run`. Si ya programó el sync, vuelve a correr `vacho schedule install` para que también publique cada día.
+
+## 8. Cierre
+
+Resume qué quedó configurado, qué plataformas funcionan por cliente y qué falta. Sugiere probar `/vacho:reporte-semanal`.

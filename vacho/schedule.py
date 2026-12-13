@@ -1,0 +1,127 @@
+"""Daily automatic sync on the user's own machine (local-first: nothing runs in the cloud).
+
+    vacho schedule install [--at 07:00]   create/replace the daily task
+    vacho schedule remove                 delete it
+    vacho schedule show                   print what would be installed
+
+Windows: a Task Scheduler task created with PowerShell, with StartWhenAvailable (runs as
+soon as the PC is on if 07:00 was missed). Mac/Linux: one crontab line tagged
+`# vacho-sync`. The task runs `python -m vacho sync --log data/logs/sync.log` from the
+Vacho folder, so it syncs every client and leaves a log line per run. If VACHO_PUBLISH_KEY
+is set in .env, the task adds `--publish`: after each client syncs, its daily totals go to
+the client portal. A second task, "Vacho backup", runs `vacho backup` on Sundays at 23:00.
+
+The task points at the Python that runs this command. After updating Vacho (or the
+plugin), run `vacho schedule install` again so it points at the new copy.
+"""
+
+from __future__ import annotations
+
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+from .errors import InputError
+
+TASK = "Vacho sync"
+BACKUP_TASK = "Vacho backup"
+TAG = "# vacho-sync"          # also matches "# vacho-sync-backup", so install/remove handle both lines
+BACKUP_AT = ("Sunday", 23, 0)  # weekly backup: Sunday 23:00 local time
+TIME_RE = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)$")
+
+
+def parse_time(at: str) -> tuple[int, int]:
+    m = TIME_RE.match((at or "").strip())
+    if not m:
+        raise InputError(f"Invalid time '{at}'. Use HH:MM, e.g. 07:00.")
+    return int(m.group(1)), int(m.group(2))
+
+
+def _ps_quote(s: str) -> str:
+    return "'" + str(s).replace("'", "''") + "'"
+
+
+def _args(publish: bool) -> str:
+    # --freeroam only acts for clients with FREE_ROAM_ENABLED=true in their own profile.
+    return "-m vacho sync --log data/logs/sync.log" + (" --publish" if publish else "") + " --freeroam"
+
+
+def windows_script(home: Path, python: str, at: str, publish: bool = False) -> str:
+    h, m = parse_time(at)
+    args = _args(publish)
+    return "; ".join([
+        f"$a = New-ScheduledTaskAction -Execute {_ps_quote(python)} -Argument {_ps_quote(args)} "
+        f"-WorkingDirectory {_ps_quote(home)}",
+        f"$t = New-ScheduledTaskTrigger -Daily -At {_ps_quote(f'{h:02d}:{m:02d}')}",
+        "$s = New-ScheduledTaskSettingsSet -StartWhenAvailable -DontStopIfGoingOnBatteries "
+        "-AllowStartIfOnBatteries -ExecutionTimeLimit (New-TimeSpan -Hours 2)",
+        f"Register-ScheduledTask -TaskName {_ps_quote(TASK)} -Action $a -Trigger $t -Settings $s "
+        f"-Description 'Vacho: daily sync of ad data into the local store' -Force | Out-Null",
+        f"$b = New-ScheduledTaskAction -Execute {_ps_quote(python)} -Argument '-m vacho backup' "
+        f"-WorkingDirectory {_ps_quote(home)}",
+        f"$bt = New-ScheduledTaskTrigger -Weekly -DaysOfWeek {BACKUP_AT[0]} -At "
+        f"'{BACKUP_AT[1]:02d}:{BACKUP_AT[2]:02d}'",
+        f"Register-ScheduledTask -TaskName {_ps_quote(BACKUP_TASK)} -Action $b -Trigger $bt -Settings $s "
+        f"-Description 'Vacho: weekly backup of plans, changelog and reports' -Force | Out-Null",
+    ])
+
+
+def cron_line(home: Path, python: str, at: str, publish: bool = False) -> str:
+    h, m = parse_time(at)
+    q = lambda s: "'" + str(s).replace("'", "'\\''") + "'"  # noqa: E731
+    return (f"{m} {h} * * * cd {q(home)} && {q(python)} {_args(publish)} "
+            f">/dev/null 2>&1 {TAG}\n"
+            f"{BACKUP_AT[2]} {BACKUP_AT[1]} * * 0 cd {q(home)} && {q(python)} -m vacho backup "
+            f">/dev/null 2>&1 {TAG}-backup")
+
+
+def merge_crontab(current: str, line: str | None) -> str:
+    """Drop any previous Vacho line; add the new one (None = remove only)."""
+    kept = [ln for ln in current.splitlines() if TAG not in ln and ln.strip()]
+    if line:
+        kept.append(line)
+    return "\n".join(kept) + ("\n" if kept else "")
+
+
+def _run(cmd: list[str], stdin: str | None = None) -> subprocess.CompletedProcess:
+    return subprocess.run(cmd, input=stdin, text=True, capture_output=True)
+
+
+def install(home: Path, at: str = "07:00", python: str | None = None,
+            publish: bool = False) -> dict:
+    python = python or sys.executable
+    (home / "data" / "logs").mkdir(parents=True, exist_ok=True)
+    if sys.platform == "win32":
+        r = _run(["powershell", "-NoProfile", "-Command", windows_script(home, python, at, publish)])
+        ok = r.returncode == 0
+        return {"ok": ok, "system": "Windows Task Scheduler", "task": TASK, "at": at, "publish": publish,
+                "error": None if ok else (r.stderr or r.stdout).strip()[:500]}
+    current = _run(["crontab", "-l"])
+    base = current.stdout if current.returncode == 0 else ""
+    r = _run(["crontab", "-"], stdin=merge_crontab(base, cron_line(home, python, at, publish)))
+    ok = r.returncode == 0
+    return {"ok": ok, "system": "cron", "at": at, "publish": publish,
+            "error": None if ok else (r.stderr or r.stdout).strip()[:500]}
+
+
+def remove() -> dict:
+    if sys.platform == "win32":
+        r = _run(["powershell", "-NoProfile", "-Command",
+                  f"Unregister-ScheduledTask -TaskName {_ps_quote(TASK)} -Confirm:$false; "
+                  f"Unregister-ScheduledTask -TaskName {_ps_quote(BACKUP_TASK)} -Confirm:$false "
+                  "-ErrorAction SilentlyContinue"])
+        return {"ok": r.returncode == 0, "system": "Windows Task Scheduler"}
+    current = _run(["crontab", "-l"])
+    base = current.stdout if current.returncode == 0 else ""
+    r = _run(["crontab", "-"], stdin=merge_crontab(base, None))
+    return {"ok": r.returncode == 0, "system": "cron"}
+
+
+def show(home: Path, at: str = "07:00", python: str | None = None,
+         publish: bool = False) -> dict:
+    python = python or sys.executable
+    if sys.platform == "win32":
+        return {"system": "Windows Task Scheduler", "publish": publish,
+                "powershell": windows_script(home, python, at, publish)}
+    return {"system": "cron", "publish": publish, "line": cron_line(home, python, at, publish)}

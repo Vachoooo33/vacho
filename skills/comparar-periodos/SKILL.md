@@ -1,0 +1,39 @@
+---
+name: comparar-periodos
+description: Compara dos periodos de un cliente en la base local de Vacho (por ejemplo noviembre contra octubre, o una campaña antes y después de un cambio) al nivel que pidan (campaña, ad set o anuncio), con variaciones y la explicación del cambio. Úsala cuando pidan comparar meses, semanas, antes y después, o mes contra mes.
+argument-hint: "[cliente] [periodo A] [periodo B] [nivel]"
+---
+
+# Comparar periodos
+
+Argumentos: `$ARGUMENTS`. Si falta algo, pregunta: cliente, periodo A, periodo B (por defecto, el periodo anterior del mismo largo) y nivel (`campaign` por defecto).
+
+1. `data_status`: confirma que ambos periodos están en la base. Si no, `sync_data` con el rango que falte.
+2. Consulta (reemplaza CLIENTE, NIVEL y las fechas):
+
+```sql
+WITH a AS (
+  SELECT platform, entity_id, arg_max(entity_name, date) AS name, sum(spend) AS spend,
+         sum(impressions) AS impr, sum(clicks) AS clicks, sum(results) AS results
+  FROM fact_daily WHERE client = 'CLIENTE' AND level = 'NIVEL' AND date BETWEEN 'A_INI' AND 'A_FIN'
+  GROUP BY ALL),
+b AS (
+  SELECT platform, entity_id, arg_max(entity_name, date) AS name, sum(spend) AS spend,
+         sum(impressions) AS impr, sum(clicks) AS clicks, sum(results) AS results
+  FROM fact_daily WHERE client = 'CLIENTE' AND level = 'NIVEL' AND date BETWEEN 'B_INI' AND 'B_FIN'
+  GROUP BY ALL)
+SELECT coalesce(a.platform, b.platform) AS platform, coalesce(a.name, b.name) AS name,
+       round(a.spend, 2) AS spend_a, round(b.spend, 2) AS spend_b,
+       a.results AS results_a, b.results AS results_b,
+       round(a.spend / nullif(a.results, 0), 2) AS cpr_a, round(b.spend / nullif(b.results, 0), 2) AS cpr_b,
+       round(100.0 * a.clicks / nullif(a.impr, 0), 2) AS ctr_a, round(100.0 * b.clicks / nullif(b.impr, 0), 2) AS ctr_b,
+       round(1000.0 * a.spend / nullif(a.impr, 0), 2) AS cpm_a, round(1000.0 * b.spend / nullif(b.impr, 0), 2) AS cpm_b
+FROM a FULL JOIN b USING (platform, entity_id)
+ORDER BY coalesce(a.spend, 0) + coalesce(b.spend, 0) DESC
+```
+
+3. Explica el cambio en orden: totales → qué plataformas y entidades explican la mayor parte de la diferencia → diagnóstico (CPM = subasta, CTR = creativo/audiencia, clic → resultado = landing u oferta).
+4. Señala entidades nuevas (solo en A) y apagadas (solo en B).
+5. Si los periodos tienen distinto número de días, compara también promedios diarios.
+
+No sumes resultados de plataformas distintas como si fueran lo mismo, y no sumes el reach.

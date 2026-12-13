@@ -1,0 +1,14 @@
+{
+  "name": "vacho",
+  "description": "Vacho: local-first ads data connector for Claude (Meta Ads, Google Ads, GA4).",
+  "owner": { "name": "CROWBAR", "url": "https://crowbar.pe" },
+  "plugins": [
+    {
+      "name": "vacho",
+      "source": ".",
+      "description": "Sync Meta Ads, Google Ads and GA4 daily raw data into a local DuckDB and analyse it with Claude: weekly reports, UTM audit, creative fatigue, period comparisons.",
+      "category": "marketing",
+      "tags": ["ads", "analytics", "local-first"]
+    }
+  ]
+}

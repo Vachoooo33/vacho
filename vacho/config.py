@@ -1,0 +1,370 @@
+"""Configuration: one base .env + one profile per client.
+
+Layout:
+    .env                     global settings (timezone, write flag, changelog...)
+    clients/<client>.env     credentials and account IDs for that client
+
+Decisions:
+- Multi-client: each tool takes `client`. Client files are read with
+  dotenv_values() into an isolated dict and NEVER loaded into os.environ,
+  so one client's token can't leak into another client's call.
+- Client names are validated (a-z, 0-9, _ and -) to block path traversal.
+- Validation is lazy *per source*: missing GA4 credentials must not stop you
+  from querying Meta. Each `require_*` raises a ConfigError naming the
+  exact missing variables.
+- Read and write credentials are separate variables. The write token is only
+  read when VACHO_ENABLE_WRITES=true (Phase 2, see vacho/writes).
+"""
+
+from __future__ import annotations
+
+import os
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from dotenv import dotenv_values
+
+from .errors import ConfigError
+
+DEFAULT_META_RESULT_ACTIONS = "onsite_conversion.messaging_conversation_started_7d,lead"
+
+
+def _bool(v: str | None) -> bool:
+    return (v or "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _csv(v: str | None) -> list[str]:
+    return [x.strip() for x in (v or "").split(",") if x.strip()]
+
+
+CLIENT_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+GLOBAL_KEYS = {"VACHO_TIMEZONE", "VACHO_ENABLE_WRITES", "VACHO_MAX_BUDGET_CHANGE_PCT",
+               "VACHO_CHANGELOG_PATH", "VACHO_CLIENTS_DIR", "VACHO_DEFAULT_CLIENT",
+               "VACHO_DATA_DIR", "VACHO_BACKFILL_DAYS", "VACHO_SYNC_LOOKBACK_DAYS",
+               "VACHO_PUBLISH_URL"}
+# Read only from the root .env (never clients/*.env, never the process environment).
+ROOT_ONLY_KEYS = {"VACHO_PUBLISH_KEY"}
+# Read only from clients/<name>.env: switching on writes is a decision per client account.
+CLIENT_ONLY_KEYS = {"GOOGLE_ADS_ENABLE_WRITES", "GOOGLE_ADS_MAX_DAILY_WRITES", "FREE_ROAM_ENABLED",
+                    "META_LAUNCH_ENABLED", "TRACKER_WRITE"}
+
+
+def _crm_defaults():
+    from .sources.crm import DEFAULT_ORIGIN_FIELDS, DEFAULT_SHEET_COLS
+    return DEFAULT_ORIGIN_FIELDS, DEFAULT_SHEET_COLS
+
+
+@dataclass
+class Settings:
+    client: str = "default"
+    timezone: str = "America/Lima"
+    client_name: str | None = None  # VACHO_CLIENT_NAME: display name in the client portal
+    # Meta (read)
+    meta_access_token: str | None = None
+    meta_app_secret: str | None = None
+    meta_ad_account_id: str | None = None
+    meta_api_version: str = "v24.0"
+    meta_result_actions: list[str] = field(default_factory=lambda: _csv(DEFAULT_META_RESULT_ACTIONS))
+    # GA4
+    ga4_property_id: str | None = None
+    ga4_credentials_file: str | None = None
+    ga4_key_events: list[str] = field(default_factory=list)
+    ga4_ads_conversion_event: str | None = None  # GA4 event Google Ads imports (health reconciliation)
+    ga4_event_labels: dict = field(default_factory=dict)  # event -> name the client sees in the portal
+    crm_funnel: list[str] = field(default_factory=list)  # CRM lifecycle stages in funnel order
+    crm_markers: dict = field(default_factory=dict)  # YYYY-MM-DD -> change shown on the portal's rate chart
+    crm_handoff_text: str = "en breve le brindamos"  # AI hand-off phrase for `vacho atencion`
+    sensitive_data_auth: str | None = None  # SENSITIVE_DATA_AUTH="Who authorised|YYYY-MM-DD" (conversations)
+    publish_start: str | None = None  # YYYY-MM-DD: the portal never shows data before this day
+    publish_days: int = 180  # VACHO_PUBLISH_DAYS: days sent by publish and the scheduled publish (max 400)
+    publish_detail: str = "ad"  # VACHO_PUBLISH_DETAIL: ad | adset | campaign | none
+    # Google Ads
+    gads_developer_token: str | None = None
+    gads_client_id: str | None = None
+    gads_client_secret: str | None = None
+    gads_refresh_token: str | None = None
+    gads_customer_id: str | None = None
+    gads_login_customer_id: str | None = None
+    # CRM (Phase 2E): Respond.io contacts + Google Sheet of appointments
+    respondio_api_token: str | None = None
+    respondio_api_url: str = "https://api.respond.io/v2"
+    respondio_origin_fields: dict = field(default_factory=dict)
+    crm_sheet_id: str | None = None
+    crm_sheet_range: str = "A1:Z"
+    crm_sheet_date_order: str | None = None   # dmy | mdy; empty = detect from the column
+    crm_sheet_credentials_file: str | None = None
+    crm_sheet_cols: dict = field(default_factory=dict)
+    # Phase 2: writes
+    enable_writes: bool = False
+    meta_write_access_token: str | None = None
+    gads_enable_writes: bool = False   # per client: GOOGLE_ADS_ENABLE_WRITES=true in clients/<name>.env
+    gads_max_daily_writes: int = 50
+    free_roam: bool = False            # per client: FREE_ROAM_ENABLED=true (EXPERIMENTAL)
+    max_budget_change_pct: float = 20.0
+    # 0.22: monthly Meta launch from the client's trafficker sheet (tracker)
+    tracker_sheet_id: str | None = None
+    tracker_tab: str = "Meta Ads"
+    tracker_write: bool = False        # per client: TRACKER_WRITE=true lets Vacho fill its own columns
+    meta_launch: bool = False          # per client: META_LAUNCH_ENABLED=true
+    meta_page_id: str | None = None
+    meta_ig_user_id: str | None = None
+    meta_launch_campaign_id: str | None = None  # where the monthly ad sets live (optional)
+    meta_launch_cta: str = "WHATSAPP_MESSAGE"
+    meta_launch_max_ads: int = 20
+    meta_launch_drive_folder: str = "Videos {Mes}"  # Drive folder with the pieces, named like the assets
+    meta_launch_local_dir: str | None = None        # local folder with the pieces ({mes}, {Mes}, {AAAA}, {MM})
+    changelog_path: str = "changelog/vacho_changes.csv"
+
+    SECRET_FIELDS = ("meta_access_token", "meta_app_secret", "meta_write_access_token", "gads_developer_token",
+                     "gads_client_secret", "gads_refresh_token", "respondio_api_token")
+
+    def __repr__(self) -> str:
+        """Never print a credential: printing or logging settings shows only whether each one is set."""
+        from dataclasses import fields
+        parts = []
+        for f in fields(self):
+            v = getattr(self, f.name)
+            if f.name in self.SECRET_FIELDS:
+                v = "<set>" if v else None
+            parts.append(f"{f.name}={v!r}")
+        return f"Settings({', '.join(parts)})"
+
+    __str__ = __repr__
+
+    @classmethod
+    def from_values(cls, v: dict[str, str | None], client: str = "default") -> "Settings":
+        g = lambda k, d=None: v.get(k) or d  # noqa: E731
+        return cls(
+            client=client,
+            timezone=g("VACHO_TIMEZONE", "America/Lima"),
+            client_name=(g("VACHO_CLIENT_NAME") or "").strip() or None,
+            publish_start=(g("VACHO_PUBLISH_START") or "").strip() or None,
+            publish_days=int(pd) if (pd := (g("VACHO_PUBLISH_DAYS") or "").strip()).isdigit() else 180,
+            publish_detail=(g("VACHO_PUBLISH_DETAIL") or "ad").strip().lower() or "ad",
+            meta_access_token=g("META_ACCESS_TOKEN"),
+            meta_app_secret=g("META_APP_SECRET"),
+            meta_ad_account_id=g("META_AD_ACCOUNT_ID"),
+            meta_api_version=g("META_API_VERSION", "v24.0"),
+            meta_result_actions=_csv(g("META_RESULT_ACTIONS", DEFAULT_META_RESULT_ACTIONS)),
+            ga4_property_id=g("GA4_PROPERTY_ID"),
+            ga4_credentials_file=g("GA4_CREDENTIALS_FILE"),
+            ga4_key_events=_csv(g("GA4_KEY_EVENTS")),
+            ga4_ads_conversion_event=g("GA4_ADS_CONVERSION_EVENT"),
+            ga4_event_labels=_pairs(g("GA4_EVENT_LABELS")),
+            gads_developer_token=g("GOOGLE_ADS_DEVELOPER_TOKEN"),
+            gads_client_id=g("GOOGLE_ADS_CLIENT_ID"),
+            gads_client_secret=g("GOOGLE_ADS_CLIENT_SECRET"),
+            gads_refresh_token=g("GOOGLE_ADS_REFRESH_TOKEN"),
+            gads_customer_id=g("GOOGLE_ADS_CUSTOMER_ID"),
+            gads_login_customer_id=g("GOOGLE_ADS_LOGIN_CUSTOMER_ID"),
+            respondio_api_token=g("RESPONDIO_API_TOKEN"),
+            respondio_api_url=g("RESPONDIO_API_URL", "https://api.respond.io/v2"),
+            respondio_origin_fields={k: g(f"RESPONDIO_FIELD_{k.upper()}", d)
+                                     for k, d in _crm_defaults()[0].items()},
+            crm_sheet_id=g("CRM_SHEET_ID"),
+            crm_funnel=_csv(g("CRM_FUNNEL")),
+            crm_markers=_pairs(g("CRM_MARKERS")),
+            crm_handoff_text=g("CRM_HANDOFF_TEXT", "en breve le brindamos"),
+            sensitive_data_auth=(g("SENSITIVE_DATA_AUTH") or "").strip() or None,
+            crm_sheet_range=g("CRM_SHEET_RANGE", "A1:Z"),
+            crm_sheet_date_order=(g("CRM_SHEET_DATE_ORDER") or "").strip().lower() or None,
+            crm_sheet_credentials_file=g("CRM_SHEET_CREDENTIALS_FILE"),
+            crm_sheet_cols={k: g(f"CRM_SHEET_COL_{k.upper()}", d)
+                            for k, d in _crm_defaults()[1].items()},
+            enable_writes=_bool(g("VACHO_ENABLE_WRITES")),
+            meta_write_access_token=g("META_WRITE_ACCESS_TOKEN"),
+            gads_enable_writes=_bool(g("GOOGLE_ADS_ENABLE_WRITES")),
+            gads_max_daily_writes=int(g("GOOGLE_ADS_MAX_DAILY_WRITES", "50")),
+            free_roam=_bool(g("FREE_ROAM_ENABLED")),
+            max_budget_change_pct=float(g("VACHO_MAX_BUDGET_CHANGE_PCT", "20")),
+            tracker_sheet_id=(g("TRACKER_SHEET_ID") or "").strip() or None,
+            tracker_tab=(g("TRACKER_TAB") or "Meta Ads").strip(),
+            tracker_write=_bool(g("TRACKER_WRITE")),
+            meta_launch=_bool(g("META_LAUNCH_ENABLED")),
+            meta_page_id=(g("META_PAGE_ID") or "").strip() or None,
+            meta_ig_user_id=(g("META_IG_USER_ID") or "").strip() or None,
+            meta_launch_campaign_id=(g("META_LAUNCH_CAMPAIGN_ID") or "").strip() or None,
+            meta_launch_cta=(g("META_LAUNCH_CTA") or "WHATSAPP_MESSAGE").strip().upper(),
+            meta_launch_max_ads=int(m) if (m := (g("META_LAUNCH_MAX_ADS") or "").strip()).isdigit() else 20,
+            meta_launch_drive_folder=(g("META_LAUNCH_DRIVE_FOLDER") or "Videos {Mes}").strip(),
+            meta_launch_local_dir=(g("META_LAUNCH_LOCAL_DIR") or "").strip() or None,
+            changelog_path=g("VACHO_CHANGELOG_PATH", "changelog/vacho_changes.csv"),
+        )
+
+    # --- per-source validation -------------------------------------------
+    def _require(self, platform: str, names: dict[str, str | None]) -> None:
+        missing = [k for k, v in names.items() if not v]
+        if missing:
+            raise ConfigError(f"Missing {', '.join(missing)} in .env.", platform=platform,
+                              hint="See .env.example and the README setup section.")
+
+    @property
+    def meta_account(self) -> str:
+        acc = (self.meta_ad_account_id or "").strip()
+        return acc if acc.startswith("act_") else f"act_{acc}"
+
+    def require_meta(self) -> None:
+        self._require("Meta", {"META_ACCESS_TOKEN": self.meta_access_token,
+                               "META_AD_ACCOUNT_ID": self.meta_ad_account_id})
+
+    def require_ga4(self) -> None:
+        self._require("GA4", {"GA4_PROPERTY_ID": self.ga4_property_id})
+
+    def require_google_ads(self) -> None:
+        self._require("Google Ads", {
+            "GOOGLE_ADS_CLIENT_ID": self.gads_client_id,
+            "GOOGLE_ADS_CLIENT_SECRET": self.gads_client_secret,
+            "GOOGLE_ADS_REFRESH_TOKEN": self.gads_refresh_token,
+            "GOOGLE_ADS_CUSTOMER_ID": self.gads_customer_id,
+        })
+
+    def require_sensitive_data(self, today=None) -> dict:
+        """Reading conversations (patients, health) needs a written authorisation from the client:
+        SENSITIVE_DATA_AUTH="Who authorised|YYYY-MM-DD" in the client profile. Returns who and until
+        when, plus the reminder every caller must show; raises if it is missing, malformed or expired."""
+        from datetime import date
+        hint = ("Las conversaciones son datos sensibles (pacientes, salud). Antes de leerlas hace falta una "
+                "autorización por escrito de alguien con autoridad en el negocio del cliente (dueño o gerente), "
+                "con alcance y fecha de fin. Con ella firmada, agrega al perfil del cliente: "
+                "SENSITIVE_DATA_AUTH=Nombre de quien autoriza|AAAA-MM-DD")
+        raw = self.sensitive_data_auth or ""
+        who, _, until = raw.partition("|")
+        who, until = who.strip(), until.strip()
+        if not raw:
+            raise ConfigError("Sin autorización para leer conversaciones (falta SENSITIVE_DATA_AUTH).",
+                              platform="Datos sensibles", hint=hint)
+        try:
+            end = date.fromisoformat(until)
+        except ValueError:
+            end = None
+        if not who or end is None:
+            raise ConfigError("SENSITIVE_DATA_AUTH mal escrito: usa Nombre|AAAA-MM-DD.",
+                              platform="Datos sensibles", hint=hint)
+        today = today or date.today()
+        if today > end:
+            raise ConfigError(f"La autorización de {who} para leer conversaciones venció el {end}.",
+                              platform="Datos sensibles",
+                              hint="Pide una renovación por escrito y actualiza la fecha en SENSITIVE_DATA_AUTH.")
+        days = (end - today).days
+        reminder = (f"⚠ DATOS SENSIBLES: lectura de conversaciones autorizada por {who} hasta el {end}. "
+                    "El texto se lee en memoria y no se guarda; los reportes llevan solo agregados e IDs "
+                    "de contacto, nunca nombres, teléfonos ni datos de salud. Úsalo solo para lo autorizado.")
+        if days <= 14:
+            reminder += f" La autorización vence en {days} días: pide la renovación."
+        return {"by": who, "until": str(end), "days_left": days, "reminder": reminder}
+
+    def require_respondio(self) -> None:
+        self._require("Respond.io", {"RESPONDIO_API_TOKEN": self.respondio_api_token})
+
+    def require_crm_sheet(self) -> None:
+        self._require("Sheets", {"CRM_SHEET_ID": self.crm_sheet_id})
+
+    def require_google_ads_writes(self) -> None:
+        _gads_writes_check(self)
+
+    def require_tracker(self) -> None:
+        self._require("Tracker", {"TRACKER_SHEET_ID": self.tracker_sheet_id})
+
+    def require_meta_launch(self) -> None:
+        self.require_meta_writes()
+        if not self.meta_launch:
+            raise ConfigError(f"Meta launch is off for '{self.client}'.", platform="Meta",
+                              hint=f"Add META_LAUNCH_ENABLED=true to clients/{self.client}.env.")
+        self._require("Meta", {"META_PAGE_ID": self.meta_page_id})
+
+    def require_meta_writes(self) -> None:
+        if not self.enable_writes:
+            raise ConfigError("Write tools are disabled.", platform="Meta",
+                              hint="Set VACHO_ENABLE_WRITES=true in .env and restart the server.")
+        self._require("Meta", {"META_WRITE_ACCESS_TOKEN": self.meta_write_access_token,
+                               "META_AD_ACCOUNT_ID": self.meta_ad_account_id})
+        if self.meta_write_access_token == self.meta_access_token:
+            raise ConfigError("META_WRITE_ACCESS_TOKEN must be different from META_ACCESS_TOKEN.",
+                              platform="Meta",
+                              hint="Use a read-only token (ads_read) for reads and a separate "
+                                   "ads_management token for writes.")
+
+
+def _gads_writes_check(s: "Settings") -> None:
+    if not s.enable_writes:
+        raise ConfigError("Write tools are disabled.", platform="Google Ads",
+                          hint="Set VACHO_ENABLE_WRITES=true in .env and restart the server.")
+    if not s.gads_enable_writes:
+        raise ConfigError(f"Google Ads writes are off for client '{s.client}'.", platform="Google Ads",
+                          hint=f"Add GOOGLE_ADS_ENABLE_WRITES=true to clients/{s.client}.env "
+                               "(per client, on purpose) and restart.")
+    s.require_google_ads()
+
+
+class ClientConfigs:
+    """Resolves `client` -> Settings. Base .env is shared; clients/<name>.env wins.
+
+    Platform credentials are taken from files only (never os.environ), so a
+    token exported in your shell can't silently apply to every client. Only
+    VACHO_* globals may come from the process environment.
+    """
+
+    def __init__(self, root: str | os.PathLike | None = None):
+        self.root = Path(root or os.getenv("VACHO_HOME") or Path.cwd())
+        self.base = {k: v for k, v in dotenv_values(self.root / ".env").items() if v is not None}
+        for k in GLOBAL_KEYS:
+            if os.getenv(k) is not None:
+                self.base.setdefault(k, os.getenv(k))
+        self.clients_dir = self.root / self.base.get("VACHO_CLIENTS_DIR", "clients")
+
+    @property
+    def data_dir(self) -> Path:
+        """Local store (DuckDB + exports). Client data never leaves this folder."""
+        return self.root / self.base.get("VACHO_DATA_DIR", "data")
+
+    def int_setting(self, key: str, default: int) -> int:
+        try:
+            return max(1, int(self.base.get(key, default)))
+        except (TypeError, ValueError):
+            return default
+
+    @property
+    def enable_writes(self) -> bool:
+        return _bool(self.base.get("VACHO_ENABLE_WRITES"))
+
+    def list_clients(self) -> list[str]:
+        if not self.clients_dir.is_dir():
+            return []
+        return sorted(p.stem for p in self.clients_dir.glob("*.env") if CLIENT_RE.match(p.stem))
+
+    def resolve_name(self, client: str | None) -> str:
+        client = (client or "").strip().lower() or self.base.get("VACHO_DEFAULT_CLIENT", "")
+        available = self.list_clients()
+        if not client:
+            if len(available) == 1:
+                return available[0]
+            if not available:
+                return "default"  # single-client mode: everything in .env
+            raise ConfigError(f"Several clients configured; pass `client`. Available: {available}.")
+        if not CLIENT_RE.match(client):
+            raise ConfigError(f"Invalid client name '{client}' (use a-z, 0-9, _ and -).")
+        if client != "default" and client not in available:
+            raise ConfigError(f"Unknown client '{client}'. Available: {available or 'none'}.",
+                              hint=f"Create {self.clients_dir}/{client}.env from .env.example.")
+        return client
+
+    def settings(self, client: str | None = None) -> Settings:
+        name = self.resolve_name(client)
+        values = {k: v for k, v in self.base.items() if k not in CLIENT_ONLY_KEYS}
+        if name != "default":
+            # Empty values in a client profile mean "not set here": the root .env value (e.g.
+            # agency-wide Google OAuth credentials) still applies.
+            values.update({k: v for k, v in dotenv_values(self.clients_dir / f"{name}.env").items()
+                           if v and k not in GLOBAL_KEYS | ROOT_ONLY_KEYS})
+        return Settings.from_values(values, client=name)
+
+
+def _pairs(v: str | None) -> dict[str, str]:
+    """"generate_lead=Formulario,click_whatsapp=WhatsApp" -> {event: label}."""
+    out = {}
+    for part in (v or "").split(","):
+        k, sep, label = part.partition("=")
+        if sep and k.strip() and label.strip():
+            out[k.strip()] = label.strip()[:40]
+    return out

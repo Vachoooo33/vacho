@@ -210,12 +210,19 @@ def quick_view(reg: Registry, client=None, level="campaign", platform=None, max_
     for key, (dr, res) in data.items():
         for t in res["totals_by_platform"]:
             totals.setdefault(t["platform"], {})[key] = {
-                "spend": t["spend"], "results": t["results"], "cost_per_result": t["cost_per_result"]}
+                "spend": t["spend"], "results": t["results"], "cost_per_result": t["cost_per_result"],
+                **({"by_goal": t["by_goal"]} if t.get("by_goal") else {})}
         for r in res["rows"]:
             k = (r["platform"], r["entity_id"])
+            g = r.get("goal")
             row = out_rows.setdefault(k, {"platform": r["platform"], "name": r["name"],
                                           "result_type": r.get("result_type")})
-            row[key] = {"spend": r["spend"], "results": r["results"], "cost_per_result": r["cost_per_result"]}
+            if g:  # measured in its campaign's goal (ThruPlays, impressions…), not conversations
+                row["result_type"] = g["unit"]
+                row[key] = {"spend": r["spend"], "results": g["count"], "cost_per_result": g["cost_per"],
+                            **({"per": 1000} if g.get("per") else {})}
+            else:
+                row[key] = {"spend": r["spend"], "results": r["results"], "cost_per_result": r["cost_per_result"]}
     rows = []
     for row in out_rows.values():
         c7, c30 = (row.get("7d") or {}).get("cost_per_result"), (row.get("30d") or {}).get("cost_per_result")
@@ -225,6 +232,10 @@ def quick_view(reg: Registry, client=None, level="campaign", platform=None, max_
             row["trend"] = "empeora" if ch >= 20 else "mejora" if ch <= -20 else "estable"
         elif (row.get("30d") or {}).get("spend") and not (row.get("7d") or {}).get("spend"):
             row["trend"] = "sin gasto en 7 días"
+        elif (row.get("7d") or {}).get("spend") and (row.get("7d") or {}).get("results") is None \
+                and row.get("result_type") in ("thruplays", "video_views", "landing_page_views", "engagement",
+                                               "link_clicks"):
+            row["trend"] = "sin datos de su objetivo: re-sincroniza Meta"
         elif (row.get("7d") or {}).get("spend") and not (row.get("7d") or {}).get("results"):
             row["trend"] = "gasta sin resultados en 7 días"
         rows.append(row)
@@ -237,7 +248,10 @@ def quick_view(reg: Registry, client=None, level="campaign", platform=None, max_
             "data_until": str(last) if last else None,
             "source": "local store (run sync_data to refresh)",
             "notes": ["trend: cost per result of the last 7 days vs the last 30 (±20%).",
-                      "results follow each platform's definition; for patients use get_crm_funnel."]}
+                      "results follow each platform's definition; for patients use get_crm_funnel.",
+                      "Meta campaigns that optimise for ThruPlays, views, reach/impressions, clicks or engagement "
+                      "show that unit in result_type and its cost (impressions: CPM, per 1,000); the platform "
+                      "totals' cost_per_result leaves their spend out and by_goal has them apart. Never add units."]}
 
 
 def crm_funnel(reg: Registry, client=None, date_range="last_30d", level="campaign") -> dict:

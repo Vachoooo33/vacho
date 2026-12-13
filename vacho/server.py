@@ -272,7 +272,9 @@ def _register_store(mcp: FastMCP, reg: Registry) -> None:
                                platform: Literal["meta", "google_ads"] | None = None,
                                client: Client = None, max_rows: MaxRows = 200) -> dict:
         """Totals per campaign, ad set or ad from the local store (no API call): spend,
-        impressions, clicks, results, cost per result, CTR, CPM, CPC."""
+        impressions, clicks, results, cost per result, CTR, CPM, CPC. Meta campaigns that optimise for
+        ThruPlays, video views, reach/impressions, link clicks or engagement carry `goal` (unit, count,
+        cost_per; impressions as CPM) and stay out of the platform's cost_per_result (`by_goal` apart)."""
         return tools.stored_performance(reg, client, date_range, level, platform, max_rows)
 
     @mcp.tool(annotations=STORE)
@@ -282,7 +284,8 @@ def _register_store(mcp: FastMCP, reg: Registry) -> None:
                              platform: Literal["meta", "google_ads"] | None = None) -> dict:
         """Quick view of how the campaigns are doing: last 7, 15 and 30 days side by side (spend, results,
         cost per result) per campaign, ad set or ad, totals per platform, and the trend of the cost per
-        result (7 days vs 30). From the local store, no API call; data_until says how fresh it is."""
+        result (7 days vs 30). Each Meta campaign is measured by its goal (result_type thruplays, impressions…,
+        never added across units). From the local store, no API call; data_until says how fresh it is."""
         return tools.quick_view(reg, client, level, platform)
 
     @mcp.tool(annotations=STORE)

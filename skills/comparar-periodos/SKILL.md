@@ -6,6 +6,8 @@ argument-hint: "[cliente] [periodo A] [periodo B] [nivel]"
 
 Responde en el idioma del usuario (español o inglés). Reply in the user's language (Spanish or English).
 
+**Objetivo de cada campaña (0.40):** en Meta, una campaña que optimiza para ThruPlay, vistas, alcance/impresiones, clics o interacción se mide en esa unidad, no en conversaciones. `get_stored_performance` y `campaigns_quick_view` la traen en `goal` / `result_type` con su costo (impresiones = CPM) y la dejan fuera del costo por resultado de la plataforma (`by_goal` la muestra aparte). Si el SQL de abajo da 0 resultados a una de esas campañas, usa su `goal`, no digas "gasta sin resultados". Nunca sumes unidades distintas. Si sale `resync_hint`, ofrece re-sincronizar Meta para esas fechas.
+
 # Comparar periodos
 
 Argumentos: `$ARGUMENTS`. Si falta algo, pregunta: cliente, periodo A, periodo B (por defecto, el periodo anterior del mismo largo) y nivel (`campaign` por defecto).

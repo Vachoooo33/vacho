@@ -29,7 +29,7 @@ El portal arma la presentación solo y pone una «Lectura automática» por diap
 5. Con el OK explícito del usuario: `publish_deck_notes` con `dry_run=False` y `confirm=True`. Dile que en el portal, con el rango «Mes pasado» (o ese mes con fechas personalizadas), «Presentación» ya muestra «Análisis del equipo».
 
 Reglas:
-- Solo agregados. Nunca nombres, teléfonos ni correos de pacientes o clientes finales, ni nombres de personas del equipo.
+- Solo agregados. Nunca nombres, teléfonos ni correos de clientes finales, ni nombres de personas del equipo.
 - Uno por mes: volver a publicar el mismo mes lo reemplaza. Avísalo antes. `notes` vacío borra el análisis de ese mes.
 - El espacio del cliente tiene que estar publicado (`publish_report`) antes.
 - CLI equivalente: guarda las frases en `presentacion/<cliente>_<AAAA-MM>.json` y corre `vacho presentacion --client <cliente> --month AAAA-MM --file presentacion/<archivo>.json` (revisa) y luego lo mismo con `--yes` (envía).

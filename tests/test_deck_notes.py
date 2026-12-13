@@ -35,17 +35,17 @@ def test_check_cleans_and_blocks():
 @responses.activate
 def test_dry_run_then_send(home):
     reg = reg_with(home)
-    out = deck_notes.publish_deck_notes(reg, "clinica_demo", "2026-11", NOTES)
+    out = deck_notes.publish_deck_notes(reg, "cliente_demo", "2026-11", NOTES)
     assert out["dry_run"] and out["ok"] and [s["key"] for s in out["slides"]] == ["numbers", "crm"]
-    assert deck_notes.publish_deck_notes(reg, "clinica_demo", "2026-11", NOTES, dry_run=False)["dry_run"]
+    assert deck_notes.publish_deck_notes(reg, "cliente_demo", "2026-11", NOTES, dry_run=False)["dry_run"]
     assert len(responses.calls) == 0
-    responses.add(responses.POST, URL, json={"ok": True, "id": "abc-clinica_demo", "month": "2026-11",
+    responses.add(responses.POST, URL, json={"ok": True, "id": "abc-cliente_demo", "month": "2026-11",
                                              "replaced": False, "slides": ["numbers", "crm"]})
-    sent = deck_notes.publish_deck_notes(reg, "clinica_demo", "2026-11", NOTES, dry_run=False, confirm=True)
+    sent = deck_notes.publish_deck_notes(reg, "cliente_demo", "2026-11", NOTES, dry_run=False, confirm=True)
     assert sent["sent"] and not sent["replaced"]
     req = responses.calls[0].request
     assert req.headers["Authorization"] == f"Bearer {KEY}"
-    assert json.loads(req.body) == {"slug": "clinica_demo", "month": "2026-11",
+    assert json.loads(req.body) == {"slug": "cliente_demo", "month": "2026-11",
                                     "notes": {"numbers": "Más leads con la misma inversión.",
                                               "crm": "El cuello está en agendar."}}
 
@@ -53,16 +53,16 @@ def test_dry_run_then_send(home):
 @responses.activate
 def test_refuses_and_errors(home):
     reg = reg_with(home)
-    out = deck_notes.publish_deck_notes(reg, "clinica_demo", "2026-11", {"crm": "x@y.pe"}, dry_run=False, confirm=True)
+    out = deck_notes.publish_deck_notes(reg, "cliente_demo", "2026-11", {"crm": "x@y.pe"}, dry_run=False, confirm=True)
     assert out["ok"] is False and out["sent"] is False and len(responses.calls) == 0
     with pytest.raises(InputError):
-        deck_notes.publish_deck_notes(reg, "clinica_demo", "2026-13", NOTES)
+        deck_notes.publish_deck_notes(reg, "cliente_demo", "2026-13", NOTES)
     with pytest.raises(InputError):
-        deck_notes.publish_deck_notes(reg, "clinica_demo", "2026-11", None, "no.json")
-    assert deck_notes.publish_deck_notes(reg, "clinica_demo", "2026-11", {})["deletes_month"]
+        deck_notes.publish_deck_notes(reg, "cliente_demo", "2026-11", None, "no.json")
+    assert deck_notes.publish_deck_notes(reg, "cliente_demo", "2026-11", {})["deletes_month"]
     responses.add(responses.POST, URL, status=404, json={"error": "not_found"})
     with pytest.raises(ConfigError):
-        deck_notes.publish_deck_notes(reg, "clinica_demo", "2026-11", NOTES, dry_run=False, confirm=True)
+        deck_notes.publish_deck_notes(reg, "cliente_demo", "2026-11", NOTES, dry_run=False, confirm=True)
 
 
 @responses.activate
@@ -70,6 +70,6 @@ def test_cli_checks_by_default(home, capsys, monkeypatch):
     reg_with(home)
     (home / "n.json").write_text(json.dumps(NOTES), encoding="utf-8")
     monkeypatch.chdir(home)
-    code = run(["presentacion", "--client", "clinica_demo", "--month", "2026-11", "--file", str(home / "n.json")])
+    code = run(["presentacion", "--client", "cliente_demo", "--month", "2026-11", "--file", str(home / "n.json")])
     assert code == 0 and len(responses.calls) == 0
     assert '"dry_run": true' in capsys.readouterr().out

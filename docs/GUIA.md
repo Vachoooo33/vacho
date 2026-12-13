@@ -238,12 +238,12 @@ Cada nivel se guarda como lo reporta la plataforma, sin sumarlo desde el nivel d
 **Sincronizar:**
 
 ```bash
-vacho sync --client clinica_demo
+vacho sync --client cliente_demo
 ```
 
 - La primera vez trae los últimos 180 días (`VACHO_BACKFILL_DAYS`).
 - Después es incremental: vuelve a bajar los últimos 7 días guardados (`VACHO_SYNC_LOOKBACK_DAYS`), porque Meta sigue atribuyendo conversiones hasta 7 días después del clic, y sigue hasta ayer.
-- Un rango propio reescribe ese rango: `vacho sync --client clinica_demo --range 2026-11-01..2026-11-30`.
+- Un rango propio reescribe ese rango: `vacho sync --client cliente_demo --range 2026-11-01..2026-11-30`.
 - Sin `--client` sincroniza todos los clientes. Las plataformas sin credenciales se saltan.
 - `vacho status` muestra qué fechas tienes por cliente, plataforma y nivel.
 
@@ -259,7 +259,7 @@ Para backfills grandes usa la terminal: desde Claude, un sync de 180 días a niv
 | `query_data(sql)` | SQL de solo lectura sobre la base (tendencias, fatiga creativa, día de la semana…) |
 | `export_data(table, date_range, client, format)` | CSV para Excel o Parquet para Power BI en `data/exports/` |
 | `publish_report(client, days, dry_run, detail)` | Publica los totales diarios y el desglose al portal de clientes (ver abajo) |
-| `get_crm_funnel(date_range, level, client)` | Inversión de Meta + leads, citas y pacientes que asistieron, por campaña, conjunto o anuncio (ver CRM) |
+| `get_crm_funnel(date_range, level, client)` | Inversión de Meta + leads, paso intermedio (`booked`) y resultado final (`won`), por campaña, conjunto o anuncio (ver CRM) |
 | `get_real_cost(month, client, level, horizon_days)` | Costo real por conjunto para los leads de un mes (cohorte: lo que esas personas hicieron hasta 60 días después: paso intermedio y resultado final del negocio), con el mes anterior y una lectura por conjunto contra el promedio de la cuenta; ingreso y ROAS si la hoja trae MONTO. Sirve para cualquier negocio. Skill: `/vacho:costo-real` |
 
 `query_data` abre la base en modo solo lectura y sin acceso externo: no puede escribir, leer otros archivos ni salir a internet.
@@ -276,13 +276,13 @@ Ojo con Google: mientras la app OAuth esté en modo *Testing*, el refresh token 
 
 **Power BI:** exporta a Parquet con `vacho export --table ad --format parquet` y abre el archivo con *Obtener datos → Parquet*.
 
-## CRM: del anuncio al paciente (Respond.io + Google Sheet)
+## CRM: del anuncio al resultado real (Respond.io + Google Sheet)
 
-Las plataformas cuentan conversaciones; al negocio le importan las citas y los pacientes que llegan. Vacho cruza tres fuentes en tu PC:
+Las plataformas cuentan conversaciones; al negocio le importa lo que pasa después: una cita que se cumple, una venta, una matrícula. Vacho cruza tres fuentes en tu PC:
 
 1. **Meta:** inversión por campaña, conjunto y anuncio.
 2. **Respond.io:** cada contacto con su origen (campos *Campaña origen*, *Conjunto origen*, *Anuncio origen*, que llena un workflow) y su lifecycle.
-3. **Google Sheet de agendados:** fecha, si programó cita y si **acudió**.
+3. **Google Sheet de resultados:** fecha, teléfono, el paso intermedio (agendó, cotizó, reservó) y el resultado final (asistió, compró, se matriculó). Desde 0.41 Vacho reconoce encabezados de distintos negocios (Programó/Agendó/Cotizó, Acudió/Asistió/Compró, Sede/Sucursal/Tienda, Monto/Importe).
 
 El cruce entre Respond.io y el Sheet se hace por teléfono, pero **el teléfono nunca se guarda**: Vacho lo normaliza (agrega 51 a celulares peruanos de 9 dígitos) y guarda solo un código (HMAC-SHA256 con una llave que se crea en `data/.crm_key` y no sale de tu PC). Tampoco se guardan nombres, emails ni la columna de observaciones.
 
@@ -294,18 +294,18 @@ El cruce entre Respond.io y el Sheet se hace por teléfono, pero **el teléfono 
 **Uso:**
 
 ```bash
-vacho sync --client clinica_demo --platform meta --platform crm
+vacho sync --client cliente_demo --platform meta --platform crm
 ```
 
-Luego, desde Claude: *"¿qué anuncios traen pacientes que asisten?"* → `get_crm_funnel(level="ad")`. Devuelve por origen: inversión, leads, citas, asistieron, costo por lead, por cita y por paciente que asistió, más la calidad de los datos: % de leads sin origen, % de citas que no aparecen en Respond.io, % de "acudió" sin llenar, y nombres con gasto que no cruzan con el CRM (anuncios renombrados).
+Luego, desde Claude: *"¿qué anuncios traen resultados reales?"* → `get_crm_funnel(level="ad")`. Devuelve por origen: inversión, leads, filas de la hoja (`entries`), `booked`, `won`, costo por lead, por paso intermedio y por resultado final, más la calidad de los datos: % de leads sin origen, % de filas que no aparecen en Respond.io, % de resultado final sin llenar, y nombres con gasto que no cruzan con el CRM (anuncios renombrados).
 
 **Costo real por conjunto, cada mes (0.41).** `get_real_cost(month="2026-11")` (skill `/vacho:costo-real`) toma los leads que escribieron ese mes y cuenta lo que **esas mismas personas** hicieron hasta 60 días después, una vez por persona: el paso intermedio (`booked`: agendó, visitó, cotizó) y el resultado final que cuenta el negocio (`won`: asistió, compró, se matriculó). Lo compara con la inversión del mes de cada conjunto, así un mes se compara con otro sin mezclar resultados de leads viejos. Vale para cualquier negocio: ponle sus palabras con `CRM_STAGE_NAMES=Agendó|Asistió` (o `Visitó|Compró`, `Se inscribió|Se matriculó`) en el perfil del cliente; sin eso dice "Agendó" y "Concretó". Cada conjunto sale con una lectura contra el promedio de la cuenta: `better` (20% o más barato), `in_line`, `costlier` (25% o más caro), `no_wins` (gastó lo de 2 resultados promedio sin traer ninguno) y `small_sample` (menos de 3). Es una lectura, no una orden: Vacho propone y tú decides. Mientras no pasen los 60 días, sale `maturing`. Si la hoja tiene las columnas **TIPO** y **MONTO**, suma el ingreso de las filas que no son "no asistió/no compró" y da ROAS por conjunto.
 
 **Decisiones:**
-- El Sheet se relee completo en cada sync: el "acudió" se llena días después. Respond.io es incremental de lunes a sábado (lee hasta 30 días antes del último sync bueno, si la API lista lo más nuevo primero) y completo los domingos.
+- El Sheet se relee completo en cada sync: el resultado final se llena días después. Respond.io es incremental de lunes a sábado (lee hasta 30 días antes del último sync bueno, si la API lista lo más nuevo primero) y completo los domingos.
 - Respond.io y el Sheet se sincronizan siempre juntos, para que ambos usen la misma llave del código.
 - El cruce con la inversión es por **nombre** (sin tildes ni mayúsculas), porque el CRM guarda nombres. Si renombras un anuncio en Meta, el cruce se rompe para ese anuncio; lo ideal es que el workflow guarde también el ID del anuncio.
-- Leads se cuentan por fecha de creación del contacto y citas por la fecha del Sheet: no es un cohorte.
+- En `get_crm_funnel`, leads se cuentan por fecha de creación del contacto y filas por la fecha del Sheet: no es un cohorte (`get_real_cost` sí lo es).
 - Nada de esto se publica al portal todavía.
 
 ### Tiempos de respuesta por agente (0.17)
@@ -313,11 +313,11 @@ Luego, desde Claude: *"¿qué anuncios traen pacientes que asisten?"* → `get_c
 `vacho atencion --client <cliente> --from 2026-12-01 [--to 2026-12-10]` lee en Respond.io (solo lectura) las conversaciones de los contactos creados en el rango y mide:
 
 - **Derivación:** desde el mensaje de la IA que pasa el caso (`CRM_HANDOFF_TEXT`, por defecto "en breve le brindamos") hasta el primer mensaje de una persona.
-- **Respuesta:** cuando el paciente vuelve a escribir después de que una persona ya respondió, hasta la siguiente respuesta de una persona. Si antes contesta la IA o un flujo, no cuenta.
+- **Respuesta:** cuando el contacto vuelve a escribir después de que una persona ya respondió, hasta la siguiente respuesta de una persona. Si antes contesta la IA o un flujo, no cuenta.
 
 Saca mediana, % en 15 minutos o menos y % sobre 1 h y 3 h por agente, por turno (madrugada 00–07, mañana 07–13, tarde 13–19, noche 19–24) y por día de la semana. También muestra quién atiende cada turno, las esperas sin respuesta (más de 24 h, por agente asignado hoy) y las 15 más largas con su ID de contacto, para abrirlas en Respond.io. El reporte queda en `reports/atencion/` y solo tiene tiempos, IDs y nombres de agentes. El texto de los mensajes se lee en memoria para encontrar la frase de derivación y nunca se guarda. Hace una llamada por conversación: unas 2 mil conversaciones tardan del orden de 10 a 20 minutos.
 
-**Datos sensibles (desde 0.17.2).** Las conversaciones de pacientes son datos sensibles. Vacho no lee ninguna sin una autorización **por escrito** de alguien con autoridad en el negocio del cliente (dueño o gerente), con alcance y fecha de fin. Con esa autorización firmada, agrégala al perfil del cliente:
+**Datos sensibles (desde 0.17.2).** Las conversaciones son datos personales y a veces sensibles (por ejemplo, de salud). Vacho no lee ninguna sin una autorización **por escrito** de alguien con autoridad en el negocio del cliente (dueño o gerente), con alcance y fecha de fin. Con esa autorización firmada, agrégala al perfil del cliente:
 
 ```
 SENSITIVE_DATA_AUTH=Nombre de quien autoriza|2027-01-31
@@ -329,7 +329,7 @@ Sin esa línea, mal escrita o vencida, `vacho atencion` se detiene antes de leer
 
 Desde 0.33.1, un «silencio» es un contacto (no una pausa) que dejó de contestar 24 h y **no agendó** según la hoja de agendados; «seguimiento» es el % de esos a los que el equipo volvió a escribir 12 h o más después. La primera corrida tras actualizar recalcula las semanas guardadas (tarda como la primera vez, pero lee de a 4 conversaciones a la vez).
 
-Desde 0.35, el tablero suma **recontactados** (contactos a los que les volvimos a escribir 2 h o más después de nuestro último mensaje, sin que el paciente escribiera entre medio: el «¿sigues ahí?» de una asesora o del bot) y **reactivados** (% de esos que volvió a contestar). Sirve para medir el recontacto del mismo día. Marca el inicio del test con `CRM_MARKERS=2026-12-14=Recontacto mismo día` en el perfil del cliente para verlo en el portal. La primera corrida tras actualizar recalcula las semanas guardadas una vez.
+Desde 0.35, el tablero suma **recontactados** (contactos a los que les volvimos a escribir 2 h o más después de nuestro último mensaje, sin que el contacto escribiera entre medio: el «¿sigues ahí?» de una asesora o del bot) y **reactivados** (% de esos que volvió a contestar). Sirve para medir el recontacto del mismo día. Marca el inicio del test con `CRM_MARKERS=2026-12-14=Recontacto mismo día` en el perfil del cliente para verlo en el portal. La primera corrida tras actualizar recalcula las semanas guardadas una vez.
 
 ## Portal de clientes (publicar)
 
@@ -345,11 +345,11 @@ El almacén vive en tu PC. Para que tu cliente (o tu socio) vea un dashboard en 
 **Publicar:**
 
 ```bash
-vacho publish --client clinica_demo --dry-run
+vacho publish --client cliente_demo --dry-run
 ```
 
 ```bash
-vacho publish --client clinica_demo
+vacho publish --client cliente_demo
 ```
 
 - `--dry-run` muestra qué se mandaría (totales por cuenta) sin enviar nada.
@@ -552,12 +552,12 @@ Una nota por línea, con `|` entre la fecha y el texto:
 ```
 
 - Máximo 10 notas de 600 caracteres; solo se publican las que tocan los días publicados. Una línea mal escrita se salta y sale en el resumen del publish.
-- El texto lo ve el cliente: nada de nombres ni teléfonos de pacientes.
+- El texto lo ve el cliente: nada de nombres ni teléfonos de clientes finales.
 - El respaldo semanal guarda `notes/`.
 
 #### Que Vacho proponga las notas (0.20)
 
-No hace falta escribirlas a mano. En el chat con Claude (Vacho app o Claude Code) di **"revisa si hay notas nuevas de clinica_demo"**:
+No hace falta escribirlas a mano. En el chat con Claude (Vacho app o Claude Code) di **"revisa si hay notas nuevas de cliente_demo"**:
 
 1. Vacho busca en los datos guardados los días en que algo se rompió: el costo por resultado se duplicó o cayó a la mitad, la inversión diaria saltó o se cortó, o arrancó o se detuvo una campaña con el 15% o más de la inversión.
 2. Para cada día busca la causa en el historial de cambios de las cuentas, solo lectura: en Google Ads, presupuestos, ofertas, campañas y anuncios (Google guarda solo los últimos 30 días) y las acciones de conversión que dejaron de contar o empezaron a contar (Vacho las compara en cada sync); en Meta, el registro de actividad de la cuenta.
@@ -565,6 +565,6 @@ No hace falta escribirlas a mano. En el chat con Claude (Vacho app o Claude Code
 
 Nunca guarda ni publica una nota sin tu sí. Si en las cuentas no se ve la causa (una promo, un cambio en el equipo), te hace una sola pregunta para completarla.
 
-Desde la terminal: `vacho notes suggest --client clinica_demo` (propuestas, no escribe nada), `vacho notes list --client clinica_demo` y `vacho notes add --client clinica_demo --line "2026-11-25.. | texto"`.
+Desde la terminal: `vacho notes suggest --client cliente_demo` (propuestas, no escribe nada), `vacho notes list --client cliente_demo` y `vacho notes add --client cliente_demo --line "2026-11-25.. | texto"`.
 
 Para leer el registro de actividad de Meta basta el token de lectura (`ads_read`). Si Meta lo rechaza, las propuestas salen igual, sin la causa de Meta.

@@ -68,7 +68,7 @@ class FakeRegistry(Registry):
 def home(tmp_path):
     (tmp_path / "clients").mkdir()
     (tmp_path / ".env").write_text("VACHO_BACKFILL_DAYS=10\n")
-    (tmp_path / "clients/clinica_demo.env").write_text("META_ACCESS_TOKEN=t\nMETA_AD_ACCOUNT_ID=222\n")
+    (tmp_path / "clients/cliente_demo.env").write_text("META_ACCESS_TOKEN=t\nMETA_AD_ACCOUNT_ID=222\n")
     return tmp_path
 
 
@@ -84,7 +84,7 @@ def test_windows_split_and_cover_range():
 
 def test_backfill_stores_three_levels_raw_and_normalised(home):
     reg = FakeRegistry(home)
-    out = syncer(reg).sync("clinica_demo")
+    out = syncer(reg).sync("cliente_demo")
     meta = out["platforms"]["meta"]
     assert meta["status"] == "ok"
     assert meta["range"] == {"start": "2026-11-28", "end": "2026-12-07", "label": "backfill", "days": 10}
@@ -94,7 +94,7 @@ def test_backfill_stores_three_levels_raw_and_normalised(home):
     assert out["platforms"]["ga4"]["status"] == "skipped"
 
     q = reg.store.query("SELECT level, count(*) AS n, sum(spend) AS spend, sum(results) AS r "
-                        "FROM fact_daily WHERE client='clinica_demo' GROUP BY level ORDER BY level")
+                        "FROM fact_daily WHERE client='cliente_demo' GROUP BY level ORDER BY level")
     by = {r["level"]: r for r in q["rows"]}
     assert by["ad"]["spend"] == by["campaign"]["spend"] == 1000
     assert by["campaign"]["r"] == 100  # 8 messages + 2 leads per day
@@ -109,9 +109,9 @@ def test_backfill_stores_three_levels_raw_and_normalised(home):
 
 def test_resync_is_idempotent_and_overwrites(home):
     reg = FakeRegistry(home)
-    syncer(reg).sync("clinica_demo", "2026-12-01..2026-12-07")
+    syncer(reg).sync("cliente_demo", "2026-12-01..2026-12-07")
     reg.fake_meta.spend = 300.0
-    syncer(reg).sync("clinica_demo", "2026-12-06..2026-12-07")
+    syncer(reg).sync("cliente_demo", "2026-12-06..2026-12-07")
     rows = reg.store.query("SELECT date, spend FROM v_campaign_daily ORDER BY date")["rows"]
     assert len(rows) == 7
     assert [r["spend"] for r in rows] == [100] * 5 + [300] * 2
@@ -119,16 +119,16 @@ def test_resync_is_idempotent_and_overwrites(home):
 
 def test_incremental_resyncs_lookback_window(home):
     reg = FakeRegistry(home)
-    syncer(reg).sync("clinica_demo")
+    syncer(reg).sync("cliente_demo")
     reg.fake_meta.calls.clear()
-    out = syncer(reg).sync("clinica_demo")
+    out = syncer(reg).sync("cliente_demo")
     # last stored day 12-07, lookback 7 → 12-01..12-07
     assert out["platforms"]["meta"]["range"]["start"] == "2026-12-01"
     assert out["platforms"]["meta"]["range"]["label"] == "incremental"
 
 
 def test_google_ads_levels_map_to_adset_and_keep_raw_fields(home):
-    (home / "clients/clinica_demo.env").write_text(
+    (home / "clients/cliente_demo.env").write_text(
         "GOOGLE_ADS_DEVELOPER_TOKEN=d\nGOOGLE_ADS_CLIENT_ID=i\nGOOGLE_ADS_CLIENT_SECRET=s\n"
         "GOOGLE_ADS_REFRESH_TOKEN=r\nGOOGLE_ADS_CUSTOMER_ID=123-456-7890\n")
     from types import SimpleNamespace as NS
@@ -143,7 +143,7 @@ def test_google_ads_levels_map_to_adset_and_keep_raw_fields(home):
     service = FakeGAdsService([[[camp]], [[adg]], [[pmax]], [[ad]]])
     gads = GoogleAdsSource(FakeGAdsClient(service), "123-456-7890", sleep=NOSLEEP)
     reg = FakeRegistry(home, gads)
-    out = syncer(reg).sync("clinica_demo", "yesterday", ["google_ads"])
+    out = syncer(reg).sync("cliente_demo", "yesterday", ["google_ads"])
     assert out["platforms"]["google_ads"]["rows"] == {"campaign": 1, "ad_group": 1,
                                                       "asset_group": 1, "ad": 1}
     rows = reg.store.query("SELECT entity_kind, level, adset_id, adset_name, ad_id, spend "
@@ -159,7 +159,7 @@ def test_google_ads_levels_map_to_adset_and_keep_raw_fields(home):
 
 def test_query_is_read_only_and_sandboxed(home):
     reg = FakeRegistry(home)
-    syncer(reg).sync("clinica_demo", "yesterday")
+    syncer(reg).sync("cliente_demo", "yesterday")
     for bad in ("DELETE FROM fact_daily", "SELECT 1; DROP TABLE fact_daily",
                 "ATTACH 'x.duckdb'", "COPY fact_daily TO 'x.csv'"):
         with pytest.raises(InputError, match="Only one read statement"):
@@ -173,13 +173,13 @@ def test_query_is_read_only_and_sandboxed(home):
 
 def test_stored_performance_and_export(home, monkeypatch):
     reg = FakeRegistry(home)
-    syncer(reg).sync("clinica_demo")
+    syncer(reg).sync("cliente_demo")
     monkeypatch.setattr("vacho.tools._dr", lambda reg, s, v: parse_date_range(v, today=TODAY))
-    perf = tools.stored_performance(reg, "clinica_demo", "last_7d", "ad")
+    perf = tools.stored_performance(reg, "cliente_demo", "last_7d", "ad")
     assert perf["row_count"] == 2
     assert perf["rows"][0]["spend"] == 350 and perf["rows"][0]["cost_per_result"] == 5  # 10 results per ad-day
     assert perf["totals_by_platform"][0]["spend"] == 700
-    out = tools.export_data(reg, "clinica_demo", "ad", "last_7d", "csv")
+    out = tools.export_data(reg, "cliente_demo", "ad", "last_7d", "csv")
     assert out["rows"] == 14
     text = open(out["path"]).read()
     assert text.splitlines()[0].startswith("client,platform,account_id,level")
@@ -189,8 +189,8 @@ def test_stored_performance_and_export(home, monkeypatch):
 def test_status_reports_coverage_and_runs(home):
     reg = FakeRegistry(home)
     assert Store(home / "data").status()["exists"] is False
-    syncer(reg).sync("clinica_demo")
-    st = tools.data_status(reg, "clinica_demo")
+    syncer(reg).sync("cliente_demo")
+    st = tools.data_status(reg, "cliente_demo")
     kinds = {(c["platform"], c["entity_kind"]): c for c in st["coverage"]}
     assert kinds[("meta", "ad")]["rows"] == 20 and kinds[("meta", "ad")]["last_date"] == "2026-12-07"
     assert {r["platform"] for r in st["last_runs"]} == {"meta"}
@@ -198,9 +198,9 @@ def test_status_reports_coverage_and_runs(home):
 
 def test_truncated_read_does_not_block_next_query(home):
     reg = FakeRegistry(home)
-    syncer(reg).sync("clinica_demo")
+    syncer(reg).sync("cliente_demo")
     # ad level has 2 rows; max_rows=1 truncates the first query of performance()
-    perf = reg.store.performance("clinica_demo", date(2026, 11, 28), date(2026, 12, 7), "ad",
+    perf = reg.store.performance("cliente_demo", date(2026, 11, 28), date(2026, 12, 7), "ad",
                                  max_rows=1)
     assert perf["truncated"] is True and perf["totals_by_platform"][0]["spend"] == 1000
 
@@ -221,9 +221,9 @@ def test_server_lists_store_tools(home, monkeypatch):
 
 def test_quick_view_7_15_30(home, monkeypatch):
     reg = FakeRegistry(home)
-    syncer(reg).sync("clinica_demo")
+    syncer(reg).sync("cliente_demo")
     monkeypatch.setattr("vacho.tools._dr", lambda reg, s, v: parse_date_range(v, today=TODAY))
-    q = tools.quick_view(reg, "clinica_demo")
+    q = tools.quick_view(reg, "cliente_demo")
     row = q["rows"][0]
     assert row["name"] == "Navidad_WA" and row["7d"]["spend"] == 700 and row["trend"] == "estable"
     assert set(q["windows"]) == {"7d", "15d", "30d"} and q["data_until"] == "2026-12-07"

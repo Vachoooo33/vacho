@@ -430,9 +430,9 @@ BOOKING_PARENTS = 200
 
 
 def build_bookings(store, s, ref: date) -> dict | None:
-    """Cost per appointment per Meta ad set (or campaign, when the CRM origin only has campaigns), by week (Monday to Sunday), the last BOOKING_WEEKS weeks
+    """Cost per booking (the middle step) per Meta ad set (or campaign, when the CRM origin only has campaigns), by week (Monday to Sunday), the last BOOKING_WEEKS weeks
     that end on or before `ref` (the last complete day). One row per ad set with spend or bookings:
-    [name, spend, leads, booked, attended]. Leads by contact creation date and bookings by the sheet
+    [name, spend, leads, booked, won] (the portal reads it by position). Leads by contact creation date and bookings by the sheet
     date, as in get_crm_funnel; names are matched to the CRM origin (case and accents ignored).
     Bookings without an ad origin, or not found in Respond.io, go apart as `other`."""
     from .errors import VachoError
@@ -455,7 +455,7 @@ def build_bookings(store, s, ref: date) -> dict | None:
                 other += r["booked"]
                 continue
             if r["spend"] or r["booked"]:
-                rows.append([r["origin"][:120], round(r["spend"], 2), r["leads"], r["booked"], r["attended"]])
+                rows.append([r["origin"][:120], round(r["spend"], 2), r["leads"], r["booked"], r["won"]])
                 if r.get("parent") and r["spend"]:  # only ad sets Meta knows: their campaign is Meta's
                     parents[r["origin"][:120]] = r["parent"][:120]
         rows.sort(key=lambda x: (-x[1], -x[3]))

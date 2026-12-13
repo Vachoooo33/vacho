@@ -9,7 +9,7 @@ Vacho es un servidor [MCP](https://modelcontextprotocol.io) que conecta Claude c
 - una auditoría de UTMs que te dice qué parte del gasto no llega a GA4
 - un **almacén local** con tu raw data diaria (campaña, ad set y anuncio) que Claude consulta sin volver a la API, y que puedes exportar a Excel o Power BI
 - **auditar Google Ads**: te pregunta el alcance y devuelve hallazgos con evidencia y una lista de cambios priorizada; si lo activas por cliente, aplica los de keywords (agregar, negativas, pausar) con dry-run y confirmación, nunca presupuestos ni pujas
-- **cruzar con tu CRM** (Respond.io + un Google Sheet de agendados) para ver costo por cita y por paciente que asistió, no solo por conversación
+- **cruzar con tu CRM** (Respond.io + un Google Sheet de resultados) para ver el costo real por conjunto: por cita, venta o matrícula, lo que cuente tu negocio, no solo por conversación
 - **publicar** un resumen diario por cuenta, con desglose por campaña, conjunto y anuncio, a un portal web para tus clientes (`vacho publish`), sin tokens ni raw data
 
 Corre **en tu PC**: tus tokens y datos no pasan por ningún servidor intermedio. Por defecto es **solo lectura**. Si las activas, hay acciones opcionales para pausar o activar y ajustar el presupuesto diario en Meta, con dry-run, confirmación explícita, un límite de ±20% por día y un changelog.

@@ -1,5 +1,6 @@
 """Real cost per final result per ad set for a month's leads (cohort), with a verdict per ad set."""
 
+import re
 from datetime import date, timedelta
 
 import pytest
@@ -12,20 +13,20 @@ from .test_store import FakeRegistry, home, syncer  # noqa: F401  (fixture)
 
 
 def seed(home, amounts=True):
-    """Nov 2026 leads: Wave1 S/600, 6 patients (one came twice); Wave2 S/900, 3 patients; Wave3 S/450, none.
+    """Nov 2026 leads: Wave1 S/600, 6 people (one came twice); Wave2 S/900, 3 people; Wave3 S/450, none.
     Noise that must not count: an October lead who came in November, a November lead who came 70 days
-    later, a November lead who booked but did not come. October: Wave1 S/500, 1 patient."""
+    later, a November lead who booked but did not come. October: Wave1 S/500, 1 person."""
     reg = FakeRegistry(home)
-    syncer(reg).sync("clinica_demo")
+    syncer(reg).sync("cliente_demo")
     n = [0]
 
     def lead(adset, created, visits=(), booked_only=False):
         n[0] += 1
         key = f"k{n[0]:04d}"
-        con.execute("INSERT INTO crm_contacts VALUES ('clinica_demo', ?, ?, ?, 'Agendado', 'AON', ?, NULL, now())",
+        con.execute("INSERT INTO crm_contacts VALUES ('cliente_demo', ?, ?, ?, 'Agendado', 'AON', ?, NULL, now())",
                     [str(n[0]), key, created, adset])
         for i, d in enumerate(visits):
-            con.execute("INSERT INTO crm_appointments VALUES ('clinica_demo', ?, ?, ?, NULL, NULL, NULL, NULL, "
+            con.execute("INSERT INTO crm_outcomes VALUES ('cliente_demo', ?, ?, ?, NULL, NULL, NULL, NULL, "
                         "TRUE, ?, NULL, now(), 'consulta', ?)",
                         [n[0] * 10 + i, d, key, not booked_only, 100.0 if amounts else None])
 
@@ -54,7 +55,7 @@ def seed(home, amounts=True):
 
 
 def test_real_cost_by_ad_set_with_verdicts(home):
-    out = tools.real_cost(seed(home), "clinica_demo", "2026-11")
+    out = tools.real_cost(seed(home), "cliente_demo", "2026-11")
     rows = {r["origin"]: r for r in out["rows"]}
     w1, w2, w3 = rows["Wave1"], rows["Wave2"], rows["Wave3"]
     assert (w1["leads"], w1["won"], w1["cost_per_won"]) == (10, 6, 100.0)  # the repeat visit counts once
@@ -62,7 +63,7 @@ def test_real_cost_by_ad_set_with_verdicts(home):
     assert (w3["leads"], w3["won"]) == (9, 0)
     assert out["average_cost_per_won"] == round(1950 / 9, 2)
     assert (w1["verdict"], w2["verdict"], w3["verdict"]) == ("better", "costlier", "no_wins")
-    assert not any("attended" in k for r in out["rows"] for k in r)  # generic words outside the store
+    assert not re.search(r"attended|appointment|patient|paciente", repr(out))  # no clinic words: any business
     assert out["stage_names"] == {"booked": "Agendó", "won": "Concretó"}
     assert w1["revenue"] == 700.0 and w1["roas"] == round(700 / 600, 2)
     assert out["totals"]["revenue"] == 1000.0  # Wave1 7 visits + Wave2 3; the no-show's MONTO doesn't count
@@ -72,7 +73,7 @@ def test_real_cost_by_ad_set_with_verdicts(home):
 
 
 def test_small_sample_and_no_revenue_column(home):
-    out = tools.real_cost(seed(home, amounts=False), "clinica_demo", "2026-11", horizon=4)
+    out = tools.real_cost(seed(home, amounts=False), "cliente_demo", "2026-11", horizon=4)
     rows = {r["origin"]: r for r in out["rows"]}
     assert rows["Wave1"]["won"] == 6 and rows["Wave2"]["won"] == 0  # Wave2 came on day 5
     assert rows["Wave2"]["verdict"] == "no_wins" and "revenue" not in rows["Wave1"] and "roas" not in out["totals"]
@@ -81,7 +82,7 @@ def test_small_sample_and_no_revenue_column(home):
 def test_month_must_be_well_formed(home):
     from vacho.errors import InputError
     with pytest.raises(InputError):
-        tools.real_cost(seed(home), "clinica_demo", "noviembre")
+        tools.real_cost(seed(home), "cliente_demo", "noviembre")
 
 
 def test_sheet_reads_tipo_and_monto():
@@ -89,7 +90,7 @@ def test_sheet_reads_tipo_and_monto():
               ["04/12/2026", "900100100", "SI", "SI", "Tratamiento", "S/ 1,250.00"],
               ["05/12/2026", "900200200", "SI", "NO", "Consulta", ""]]
     rows, info = sheet_rows("c", values, {"date": "=fecha", "phone": "numero", "booked": "programo",
-                                          "attended": "acudio", "kind": "=tipo", "amount": "monto"}, SECRET, None)
+                                          "won": "acudio", "kind": "=tipo", "amount": "monto"}, SECRET, None)
     assert [(r["kind"], r["amount"]) for r in rows] == [("tratamiento", 1250.0), ("consulta", None)]
 
 
@@ -101,7 +102,54 @@ def test_parse_amount(raw, value):
 
 
 def test_stage_names_use_the_business_words(home):
-    with (home / "clients/clinica_demo.env").open("a") as f:
+    with (home / "clients/cliente_demo.env").open("a") as f:
         f.write("CRM_STAGE_NAMES=Visitó|Compró\n")
-    out = tools.real_cost(seed(home), "clinica_demo", "2026-11")
+    out = tools.real_cost(seed(home), "cliente_demo", "2026-11")
     assert out["stage_names"] == {"booked": "Visitó", "won": "Compró"}
+
+
+def test_old_crm_table_is_renamed_in_place_with_its_rows(tmp_path):
+    """A store from 0.40 or earlier (crm_appointments, attended, branch, first_visit) opens as
+    crm_outcomes (won, location, first_date) and keeps its rows."""
+    import duckdb
+    from vacho.store.db import Store
+    store = Store(tmp_path / "data")
+    store.dir.mkdir(parents=True)
+    con = duckdb.connect(str(store.path))
+    con.execute("""CREATE TABLE crm_appointments (client VARCHAR NOT NULL, row_num INTEGER NOT NULL,
+        date DATE NOT NULL, contact_key VARCHAR, branch VARCHAR, reason VARCHAR, origin_note VARCHAR,
+        confirm_status VARCHAR, booked BOOLEAN, attended BOOLEAN, first_visit DATE,
+        synced_at TIMESTAMP NOT NULL, PRIMARY KEY (client, row_num))""")
+    con.execute("INSERT INTO crm_appointments VALUES ('c', 1, DATE '2026-11-02', 'k', 'Norte', NULL, NULL, "
+                "NULL, TRUE, TRUE, NULL, now())")
+    con.close()
+    for _ in range(2):  # the second open finds nothing to rename
+        with store.connect() as con:
+            assert con.execute("SELECT location, won FROM crm_outcomes").fetchall() == [("Norte", True)]
+            assert not con.execute("SELECT * FROM information_schema.tables "
+                                   "WHERE table_name = 'crm_appointments'").fetchall()
+
+
+def test_sheet_headers_of_other_businesses_are_found():
+    values = [["Fecha", "Teléfono", "¿Cotizó?", "¿Compró?", "Tienda", "Importe"],
+              ["04/12/2026", "900100100", "SI", "SI", "Miraflores", "S/ 300"]]
+    from vacho.sources.crm import DEFAULT_SHEET_COLS
+    rows, info = sheet_rows("c", values, DEFAULT_SHEET_COLS, SECRET, None)
+    r = rows[0]
+    assert (r["booked"], r["won"], r["location"], r["amount"]) == (True, True, "Miraflores", 300.0)
+
+
+def test_first_word_wins_over_later_alternatives():
+    """'consulto' is tried across the whole row before 'servicio': old sheets keep their column."""
+    values = [["FECHA", "NÚMERO", "SERVICIO", "¿SOBRE QUÉ CONSULTÓ?"], ["04/12/2026", "900100100", "a", "b"]]
+    from vacho.sources.crm import DEFAULT_SHEET_COLS
+    rows, _ = sheet_rows("c", values, DEFAULT_SHEET_COLS, SECRET, None)
+    assert rows[0]["reason"] == "b"
+
+
+def test_profile_keys_from_before_0_41_still_work(home):
+    from vacho.config import ClientConfigs
+    with (home / "clients/cliente_demo.env").open("a") as f:
+        f.write("CRM_SHEET_COL_ATTENDED=¿VINO?\nCRM_SHEET_COL_BRANCH=LOCAL\n")
+    cols = ClientConfigs(home).settings("cliente_demo").crm_sheet_cols
+    assert (cols["won"], cols["location"]) == ("¿VINO?", "LOCAL")

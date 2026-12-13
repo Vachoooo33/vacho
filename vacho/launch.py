@@ -67,7 +67,7 @@ STATUS_REVIEW = "Inactivo"
 MAX_VIDEO_MB = 4000  # Meta's limit for ad videos (chunked upload)
 MAX_IMAGE_MB = 30
 # Advantage+ creative enhancements Meta may switch on by default. Health ads should show exactly
-# what the clinic approved, so Vacho opts out. Meta renames these often: the list is overridable.
+# what the client approved, so Vacho opts out. Meta renames these often: the list is overridable.
 # "standard_enhancements" (the old bundle) is deprecated: Meta refuses any creative that carries it.
 DEPRECATED_FEATURES = ("standard_enhancements", "STANDARD_ENHANCEMENTS")
 OPT_OUT_FEATURES = ("image_touchups", "image_templates", "text_optimizations",

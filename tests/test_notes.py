@@ -47,12 +47,12 @@ def reg(home):
     (home / ".env").write_text("VACHO_BACKFILL_DAYS=40\n")
     r = FakeRegistry(home)
     r.fake_meta = StepMeta()
-    syncer(r).sync("clinica_demo", platforms=["meta"])
+    syncer(r).sync("cliente_demo", platforms=["meta"])
     return r
 
 
 def test_suggest_finds_breaks_with_their_cause(reg):
-    out = notes.suggest(reg, "clinica_demo", 40, today=TODAY)
+    out = notes.suggest(reg, "cliente_demo", 40, today=TODAY)
     by = {(s["kind"], s["date"]): s for s in out["suggestions"]}
     cost = by[("cost", "2026-11-25")]
     assert cost["numbers"]["before"] == 10 and cost["numbers"]["after"] == 20
@@ -72,25 +72,25 @@ def test_suggest_finds_breaks_with_their_cause(reg):
 
 
 def test_approved_lines_are_saved_and_not_suggested_again(reg, home):
-    line = notes.suggest(reg, "clinica_demo", 40, today=TODAY)["suggestions"][-1]["line"]
+    line = notes.suggest(reg, "cliente_demo", 40, today=TODAY)["suggestions"][-1]["line"]
     with pytest.raises(InputError):
-        notes.add_notes(reg, "clinica_demo", [line, "sin fecha"])
-    assert not (home / "notes/clinica_demo.txt").exists()  # one bad line: nothing written
-    out = notes.add_notes(reg, "clinica_demo", [line, line.replace("..", "")[:10] + " | otra"])
+        notes.add_notes(reg, "cliente_demo", [line, "sin fecha"])
+    assert not (home / "notes/cliente_demo.txt").exists()  # one bad line: nothing written
+    out = notes.add_notes(reg, "cliente_demo", [line, line.replace("..", "")[:10] + " | otra"])
     assert len(out["added"]) == 2
-    assert notes.add_notes(reg, "clinica_demo", [line])["already_there"] == 1
-    again = notes.suggest(reg, "clinica_demo", 40, today=TODAY)["suggestions"]
+    assert notes.add_notes(reg, "cliente_demo", [line])["already_there"] == 1
+    again = notes.suggest(reg, "cliente_demo", 40, today=TODAY)["suggestions"]
     assert line not in [s["line"] for s in again]
-    assert len(notes.list_notes(reg, "clinica_demo")["notes"]) == 2
+    assert len(notes.list_notes(reg, "cliente_demo")["notes"]) == 2
 
 
 def test_cli_notes(home, monkeypatch, capsys):
     monkeypatch.chdir(home)
     monkeypatch.delenv("VACHO_HOME", raising=False)
-    assert run(["notes", "add", "--client", "clinica_demo", "--line", "* | siempre"]) == 0
-    assert run(["notes", "list", "--client", "clinica_demo"]) == 0
+    assert run(["notes", "add", "--client", "cliente_demo", "--line", "* | siempre"]) == 0
+    assert run(["notes", "list", "--client", "cliente_demo"]) == 0
     assert '"siempre"' in capsys.readouterr().out
-    assert run(["notes", "add", "--client", "clinica_demo", "--line", "mala"]) == 2
+    assert run(["notes", "add", "--client", "cliente_demo", "--line", "mala"]) == 2
 
 
 class Gads:
@@ -107,10 +107,10 @@ def conv(cid, name, primary, status="ENABLED"):
 
 
 def test_conversion_snapshot_records_when_an_action_stops_counting(home):
-    (home / "clients/clinica_demo.env").write_text(
+    (home / "clients/cliente_demo.env").write_text(
         "GOOGLE_ADS_CUSTOMER_ID=123\nGOOGLE_ADS_CLIENT_ID=x\nGOOGLE_ADS_CLIENT_SECRET=y\nGOOGLE_ADS_REFRESH_TOKEN=z\n")
     r = FakeRegistry(home, gads=Gads([conv(1, "Clic WhatsApp", True), conv(2, "Formulario", True)]))
-    s = r.settings("clinica_demo")
+    s = r.settings("cliente_demo")
     assert notes.snapshot_conversions(r, s, date(2026, 10, 8))["first_snapshot"]
     r.fake_gads.rows = [conv(1, "Clic WhatsApp", False), conv(2, "Formulario", True)]
     assert notes.snapshot_conversions(r, s, date(2026, 10, 9))["changes"] == 1

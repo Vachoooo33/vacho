@@ -15,7 +15,7 @@ Vacho conecta tus cuentas de anuncios con Claude: baja cada día los datos de **
 
 - **Preguntar cómo van tus campañas:** "¿cómo vamos esta semana?" → `/vacho:como-van`, `/vacho:reporte-semanal`, `/vacho:comparar-periodos`.
 - **Encontrar problemas:** UTMs rotas (`/vacho:auditoria-utm`), anuncios cansados (`/vacho:fatiga-creativa`), auditoría de Google Ads (`/vacho:auditoria-google-ads`), alertas diarias de tracking y gasto.
-- **Negocio, no solo plataforma:** si conectas el CRM, costo por lead, por cita y por paciente/cliente que llegó.
+- **Negocio, no solo plataforma:** si conectas el CRM, costo por lead y por resultado real (cita, venta, matrícula: lo que cuente el negocio).
 - **Ordenar y cambiar con cuidado:** nombres en lote (`/vacho:nombres`), textos de anuncios (`/vacho:editar-anuncios`), lanzar el mes desde tu tracker (`/vacho:lanzar-mes`). Todo en pausa y con ensayo primero.
 - **Para el cliente:** informe del mes y presentación (`/vacho:informe-comercial`, `/vacho:presentacion`), y notas del equipo (`/vacho:notas`) en el portal, si trabajas con CROWBAR.
 - **Exportar** a Excel o Power BI, y consultas libres sobre tus datos.

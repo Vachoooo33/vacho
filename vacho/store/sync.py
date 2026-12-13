@@ -226,7 +226,7 @@ class Syncer:
         return (last.date() - timedelta(days=30)) if last else None
 
     def _crm(self, con, s) -> dict:
-        """Respond.io contacts + the appointments sheet, always together so both sides are
+        """Respond.io contacts + the outcomes sheet, always together so both sides are
         hashed with the same local key. Either one may be missing (it is then skipped)."""
         from ..sources.crm import multi_sheet_rows, respondio_row, sheet_ranges
 
@@ -257,7 +257,7 @@ class Syncer:
                     rows, info = multi_sheet_rows(s.client, read, ranges, s.crm_sheet_cols, secret,
                                                   synced, getattr(s, "crm_sheet_date_order", None))
                     info.pop("rows", None)  # set below from what is stored
-                    table = "crm_appointments"
+                    table = "crm_outcomes"
                 con.execute("BEGIN")
                 try:
                     if part == "respondio" and partial:

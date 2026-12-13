@@ -1,10 +1,12 @@
-"""CRM sources: Respond.io contacts and a Google Sheet of booked appointments.
+"""CRM sources: Respond.io contacts and a Google Sheet of what each lead did afterwards.
 
-Goal: join "which ad the patient came from" (Respond.io custom fields filled by a workflow)
-with "did the patient book / attend" (the clinic's own sheet), so Vacho can report cost per
-appointment and cost per attended patient, not just cost per conversation.
+Goal: join "which ad the person came from" (Respond.io custom fields filled by a workflow)
+with "did they take the middle step and the final one" (the business's own sheet: booked a
+visit and came, asked for a quote and bought, signed up and enrolled…), so Vacho can report the
+cost per real result, not just cost per conversation. Any business: the steps are named by
+CRM_STAGE_NAMES.
 
-Decisions (privacy first: this is health data):
+Decisions (privacy first: it can be personal or sensitive data, for example health):
 - Names, phone numbers, emails and free-text notes are NEVER stored. The phone number is
   only used to compute `contact_key` = HMAC-SHA256(local secret, normalised digits); the
   secret lives in the data folder on this PC, so the key cannot be reversed elsewhere.
@@ -12,8 +14,8 @@ Decisions (privacy first: this is health data):
   `spreadsheets.readonly` scope (the Google user of `vacho google-auth`, or a service account,
   needs Viewer access to the sheet).
 - Sheet headers are matched loosely (accents, case, punctuation and line breaks ignored)
-  because clinic sheets are edited by hand; each column can be overridden in the profile.
-- The sheet is a full refresh every sync (rows get edited days later: attended yes/no).
+  because these sheets are edited by hand; each column can be overridden in the profile.
+- The sheet is a full refresh every sync (rows get edited days later: final step yes/no).
   Respond.io is incremental on weekdays when the API lists newest first: it reads back to 30 days
   before the last good sync and upserts those contacts (new leads + recent lifecycle changes);
   on Sundays, or with no previous sync, it reads everything again.
@@ -42,13 +44,20 @@ PAGE = 100
 
 DEFAULT_ORIGIN_FIELDS = {"campaign": "Campaña origen", "adset": "Conjunto origen",
                          "ad": "Anuncio origen"}
-# Column → default header text to look for (matched after normalising; "=" means exact).
-DEFAULT_SHEET_COLS = {"date": "=fecha", "phone": "numero", "booked": "programo",
-                      "attended": "acudio", "branch": "sede", "reason": "consulto",
-                      "origin_note": "video", "confirm_status": "confirma",
-                      "first_visit": "primera revision", "kind": "=tipo", "amount": "monto"}
+# Column → header text to look for (matched after normalising; "=" means exact). "a|b": try a
+# first across the whole header row, then b… so a sheet that has the first word keeps its column.
+# won = the final step the business counts (came, bought, enrolled…); booked = the middle one.
+DEFAULT_SHEET_COLS = {"date": "=fecha", "phone": "numero|telefono|celular|whatsapp",
+                      "booked": "programo|agendo|reservo|cotizo",
+                      "won": "acudio|asistio|compro|vendio|concreto|se inscribio|matriculo",
+                      "location": "sede|sucursal|tienda", "reason": "consulto|motivo|servicio|producto",
+                      "origin_note": "video|anuncio", "confirm_status": "confirma",
+                      "first_date": "primera revision|primera visita|primera compra",
+                      "kind": "=tipo", "amount": "monto|importe|valor"}
+# Profile keys from before 0.41 still work: CRM_SHEET_COL_ATTENDED, _BRANCH, _FIRST_VISIT.
+OLD_SHEET_COL_KEYS = {"won": "attended", "location": "branch", "first_date": "first_visit"}
 REQUIRED_SHEET_COLS = ("date", "phone")
-YES = {"si", "s", "yes", "y", "x", "1", "true", "asistio", "acudio"}
+YES = {"si", "s", "yes", "y", "x", "1", "true", "asistio", "acudio", "compro", "concreto"}
 NO = {"no", "n", "0", "false"}
 
 
@@ -398,10 +407,11 @@ def build_sheets_session(credentials_file: str | None, s=None):
 
 
 def _match(header: str, want: str) -> bool:
+    """One alternative: "=x" exact, else contained. "a|b" is split by resolve_columns."""
     h = norm_text(header)
     if want.startswith("="):
         return h == norm_text(want[1:])
-    return norm_text(want) in h
+    return bool(norm_text(want)) and norm_text(want) in h
 
 
 def resolve_columns(values: list[list[str]], wanted: dict[str, str]) -> tuple[int, dict[str, int]]:
@@ -409,8 +419,10 @@ def resolve_columns(values: list[list[str]], wanted: dict[str, str]) -> tuple[in
     for i, row in enumerate(values[:15]):
         cols: dict[str, int] = {}
         for key, want in wanted.items():
-            for j, cell in enumerate(row):
-                if j not in cols.values() and _match(cell, want):
+            for alt in (want or "").split("|"):
+                j = next((j for j, cell in enumerate(row)
+                          if j not in cols.values() and _match(cell, alt.strip())), None)
+                if j is not None:
                     cols[key] = j
                     break
         if all(k in cols for k in REQUIRED_SHEET_COLS):
@@ -431,7 +443,7 @@ TAB_STRIDE = 1_000_000  # row_num = tab index * stride + sheet row: unique acros
 def multi_sheet_rows(client: str, read, ranges: list[str], wanted: dict[str, str], secret: bytes,
                      synced, order: str | None = None) -> tuple[list[dict], dict]:
     """Reads each tab with its own header and date order, then drops a row already seen in an
-    earlier tab (same phone and same date): one appointment counted once."""
+    earlier tab (same phone and same date): one entry counted once."""
     out, seen, tabs, dup = [], set(), [], 0
     for i, rng in enumerate(ranges):
         rows, info = sheet_rows(client, read(rng), wanted, secret, synced, order)
@@ -467,12 +479,12 @@ def sheet_rows(client: str, values: list[list[str]], wanted: dict[str, str], sec
             skipped += 1
             continue
         out.append({"client": client, "row_num": n, "date": day, "contact_key": key,
-                    "branch": cell("branch").strip() or None,
+                    "location": cell("location").strip() or None,
                     "reason": cell("reason").strip() or None,
                     "origin_note": cell("origin_note").strip() or None,
                     "confirm_status": cell("confirm_status").strip() or None,
-                    "booked": yes_no(cell("booked")), "attended": yes_no(cell("attended")),
-                    "first_visit": parse_day(cell("first_visit"), order), "synced_at": synced,
+                    "booked": yes_no(cell("booked")), "won": yes_no(cell("won")),
+                    "first_date": parse_day(cell("first_date"), order), "synced_at": synced,
                     "kind": (norm_text(cell("kind"))[:40] or None), "amount": parse_amount(cell("amount"))})
     return out, {"header_row": head + 1, "columns_found": sorted(cols),
                  "columns_missing": sorted(set(wanted) - set(cols)), "rows_without_date": skipped,

@@ -18,13 +18,13 @@ def seeded(home, key=True, name=None):
     env = "VACHO_BACKFILL_DAYS=10\n" + (f"VACHO_PUBLISH_KEY={KEY}\n" if key else "")
     (home / ".env").write_text(env)
     if name:
-        with (home / "clients/clinica_demo.env").open("a") as f:
+        with (home / "clients/cliente_demo.env").open("a") as f:
             f.write(f"VACHO_CLIENT_NAME={name}\n")
     reg = FakeRegistry(home)
-    syncer(reg).sync("clinica_demo")
+    syncer(reg).sync("cliente_demo")
     with reg.store.connect() as con:  # two GA4 rows on one day, one on the last stored day
         con.executemany(
-            "INSERT INTO ga4_daily VALUES ('clinica_demo','p1',?,?,'cpc','x','1',5,4,?,NULL,now())",
+            "INSERT INTO ga4_daily VALUES ('cliente_demo','p1',?,?,'cpc','x','1',5,4,?,NULL,now())",
             [(date(2026, 12, 6), "google", 2.0), (date(2026, 12, 6), "meta", 1.0),
              (date(2026, 12, 7), "google", 3.0)])
     return reg
@@ -32,8 +32,8 @@ def seeded(home, key=True, name=None):
 
 def test_build_workspace_matches_portal_contract(home):
     reg = seeded(home, name="Clínica Demo <b>")
-    ws = publish.build_workspace(reg, "clinica_demo", days=14)["workspace"]
-    assert ws["id"] == "clinica_demo" and ws["currency"] == "PEN"
+    ws = publish.build_workspace(reg, "cliente_demo", days=14)["workspace"]
+    assert ws["id"] == "cliente_demo" and ws["currency"] == "PEN"
     assert ws["updated"] == "2026-12-07" and ws["start"] == "2026-11-24" and ws["days"] == 14
     assert ws["utm_gaps"] is None and ws["name"] == "Clínica Demo <b>"  # the portal escapes
     meta, ga4 = ws["accounts"]
@@ -59,18 +59,18 @@ def test_result_kind_mapping():
 def test_build_errors(home):
     reg = FakeRegistry(home)
     with pytest.raises(InputError):
-        publish.build_workspace(reg, "clinica_demo")  # empty store
+        publish.build_workspace(reg, "cliente_demo")  # empty store
     reg = seeded(home)
     with pytest.raises(InputError):
-        publish.build_workspace(reg, "clinica_demo", days=401)
+        publish.build_workspace(reg, "cliente_demo", days=401)
 
 
 @responses.activate
 def test_publish_sends_bearer_and_body(home):
     reg = seeded(home)
-    responses.post(URL, json={"ok": True, "id": "abc-clinica_demo", "published_at": "t"})
-    out = publish.publish(reg, "clinica_demo", days=10)
-    assert out["published"] and out["portal_id"] == "abc-clinica_demo"
+    responses.post(URL, json={"ok": True, "id": "abc-cliente_demo", "published_at": "t"})
+    out = publish.publish(reg, "cliente_demo", days=10)
+    assert out["published"] and out["portal_id"] == "abc-cliente_demo"
     call = responses.calls[0].request
     assert call.headers["Authorization"] == f"Bearer {KEY}"
     body = json.loads(call.body)
@@ -81,16 +81,16 @@ def test_publish_sends_bearer_and_body(home):
 @responses.activate
 def test_dry_run_sends_nothing_and_errors_are_clear(home):
     reg = seeded(home)
-    out = publish.publish(reg, "clinica_demo", dry_run=True)
+    out = publish.publish(reg, "cliente_demo", dry_run=True)
     assert out["dry_run"] and out["accounts"][0]["spend"] == 1000 and not responses.calls
     responses.post(URL, status=401, json={"error": "unauthorized"})
     with pytest.raises(ConfigError, match="rejected"):
-        publish.publish(reg, "clinica_demo")
+        publish.publish(reg, "cliente_demo")
 
 
 def test_key_only_from_root_env(home, monkeypatch):
     monkeypatch.setenv("VACHO_PUBLISH_KEY", KEY)
-    with (home / "clients/clinica_demo.env").open("a") as f:
+    with (home / "clients/cliente_demo.env").open("a") as f:
         f.write(f"VACHO_PUBLISH_KEY={KEY}\n")
     reg = FakeRegistry(home)
     assert not publish.publish_configured(reg)
@@ -104,11 +104,11 @@ def test_cli_sync_publish_logs_status(home, monkeypatch, tmp_path):
     seeded(home)
     monkeypatch.setenv("VACHO_HOME", str(home))
     monkeypatch.setattr("vacho.cli.Registry", lambda: FakeRegistry(home))
-    responses.post(URL, json={"ok": True, "id": "abc-clinica_demo"})
+    responses.post(URL, json={"ok": True, "id": "abc-cliente_demo"})
     log = tmp_path / "sync.log"
-    run(["sync", "--client", "clinica_demo", "--publish", "--log", str(log)])
+    run(["sync", "--client", "cliente_demo", "--publish", "--log", str(log)])
     line = json.loads(log.read_text().splitlines()[-1])
-    assert line["publish"] == {"status": "ok", "portal_id": "abc-clinica_demo"}
+    assert line["publish"] == {"status": "ok", "portal_id": "abc-cliente_demo"}
     assert KEY not in log.read_text()
 
 
@@ -121,7 +121,7 @@ def test_schedule_adds_publish_flag():
 
 def test_detail_breakdown_is_sparse_linked_and_separate(home):
     reg = seeded(home)
-    built = publish.build_workspace(reg, "clinica_demo", days=14)
+    built = publish.build_workspace(reg, "cliente_demo", days=14)
     assert "Navidad_WA" not in json.dumps(built["workspace"])  # names only in detail
     det = built["detail"]
     assert det["level"] == "ad" and det["omitted"] == {}
@@ -146,44 +146,44 @@ def test_detail_breakdown_is_sparse_linked_and_separate(home):
 
 def test_detail_levels_caps_and_summary(home, monkeypatch):
     reg = seeded(home)
-    assert "detail" not in publish.build_workspace(reg, "clinica_demo", detail="none")
-    camp_only = publish.build_workspace(reg, "clinica_demo", detail="campaign")["detail"]
+    assert "detail" not in publish.build_workspace(reg, "cliente_demo", detail="none")
+    camp_only = publish.build_workspace(reg, "cliente_demo", detail="campaign")["detail"]
     assert {e[0] for e in camp_only["accounts"][0]["entities"]} == {"c"}
     with pytest.raises(InputError):
-        publish.build_workspace(reg, "clinica_demo", detail="keyword")
+        publish.build_workspace(reg, "cliente_demo", detail="keyword")
     monkeypatch.setitem(publish.MAX_ENTITIES, "adset", 0)  # cutting a set drops its ads too
-    cut = publish.build_workspace(reg, "clinica_demo")["detail"]
+    cut = publish.build_workspace(reg, "cliente_demo")["detail"]
     assert {e[0] for e in cut["accounts"][0]["entities"]} == {"c"}
     assert cut["omitted"]["adset"] >= 1
-    out = publish.publish(reg, "clinica_demo", days=14, dry_run=True)
+    out = publish.publish(reg, "cliente_demo", days=14, dry_run=True)
     assert out["detail"]["entities"]["campaign"] == 1 and out["detail"]["rows"] > 0
     assert 0 < out["payload_kb"] < 50
     monkeypatch.setattr(publish, "MAX_ROWS", 1)
     with pytest.raises(InputError, match="rows"):
-        publish.build_workspace(reg, "clinica_demo")
+        publish.build_workspace(reg, "cliente_demo")
 
 
 def test_phase_b_blocks_are_aggregates_only(home):
     reg = seeded(home)
-    with (home / "clients/clinica_demo.env").open("a") as f:
+    with (home / "clients/cliente_demo.env").open("a") as f:
         f.write("GA4_KEY_EVENTS=generate_lead,click_whatsapp\n"
                 "GA4_EVENT_LABELS=generate_lead=Formulario,click_whatsapp=WhatsApp\n"
                 "CRM_FUNNEL=Contactado,Calificado,Agendado\n")
     reg = FakeRegistry(home)
     with reg.store.connect() as con:
         con.executemany(
-            "INSERT INTO ga4_daily VALUES ('clinica_demo','p1',?,?,?,'y','2',5,4,?,?,now())",
+            "INSERT INTO ga4_daily VALUES ('cliente_demo','p1',?,?,?,'y','2',5,4,?,?,now())",
             [(date(2026, 12, 7), "google", "cpc", 3.0, '{"keyEvents:generate_lead": 2, "keyEvents:click_whatsapp": 1}'),
              (date(2026, 12, 7), "(direct)", "(none)", 4.0, '{"keyEvents:generate_lead": 1, "keyEvents:click_whatsapp": 3}')])
         con.executemany(
-            "INSERT INTO crm_contacts VALUES ('clinica_demo',?,?,?,?,?,NULL,NULL,now())",
+            "INSERT INTO crm_contacts VALUES ('cliente_demo',?,?,?,?,?,NULL,NULL,now())",
             [("c1", "51999000111", date(2026, 12, 6), "Agendado", "Navidad_WA"),
              ("c2", "51999000222", date(2026, 12, 7), "Contactado", None),
              ("c3", "51999000333", date(2026, 12, 7), "Contactado", "Navidad_WA"),
              ("c4", "51999000444", date(2026, 12, 7), "Spam", None),
              ("c5", "51999000555", date(2026, 12, 7), None, None),
              ("c6", "51999000666", date(2026, 10, 1), "Agendado", None)])  # outside the window
-    ws = publish.build_workspace(reg, "clinica_demo", days=14)["workspace"]
+    ws = publish.build_workspace(reg, "cliente_demo", days=14)["workspace"]
     lead, wa = ws["events"]
     assert (lead["name"], lead["label"], wa["label"]) == ("generate_lead", "Formulario", "WhatsApp")
     assert lead["total"][-1] == 3 and lead["paid"][-1] == 2 and wa["total"][-1] == 4 and wa["paid"][-1] == 1
@@ -197,21 +197,21 @@ def test_phase_b_blocks_are_aggregates_only(home):
     blob = json.dumps(ws)
     for pii in ("c1", "51999"):
         assert pii not in blob
-    # the CRM origin only names campaigns here, so cost per appointment goes by campaign (Meta's names)
+    # the CRM origin only names campaigns here, so cost per booking goes by campaign (Meta's names)
     assert ws["bookings"]["level"] == "campaign"
     assert "Navidad_WA" not in json.dumps({k: v for k, v in ws.items() if k != "bookings"})
 
 
 def test_crm_markers_go_with_the_funnel(home):
     reg = seeded(home)
-    with (home / "clients/clinica_demo.env").open("a") as f:
+    with (home / "clients/cliente_demo.env").open("a") as f:
         f.write("CRM_FUNNEL=Contactado,Agendado\n"
                 "CRM_MARKERS=2026-12-05=Capacitación asesoras,2026-01-01=Fuera,diciembre=Mal\n")
     reg = FakeRegistry(home)
     with reg.store.connect() as con:
-        con.execute("INSERT INTO crm_contacts VALUES ('clinica_demo','c1','51999000111',?,'Agendado',NULL,"
+        con.execute("INSERT INTO crm_contacts VALUES ('cliente_demo','c1','51999000111',?,'Agendado',NULL,"
                     "NULL,NULL,now())", [date(2026, 12, 6)])
-    built = publish.build_workspace(reg, "clinica_demo", days=14)
+    built = publish.build_workspace(reg, "cliente_demo", days=14)
     assert built["workspace"]["crm"]["markers"] == [{"date": "2026-12-05", "label": "Capacitación asesoras"}]
     assert [x["reason"] for x in built["skipped"]] == ["CRM_MARKERS: diciembre is not YYYY-MM-DD"]
 
@@ -224,27 +224,27 @@ def test_alerts_keep_client_checks_only(home, monkeypatch):
         {"severity": "alta", "check": "evento_caido", "platform": "ga4", "message": "x",
          "evidence": {"event": "generate_lead"}},
         {"severity": "media", "check": "gasto_bajo", "platform": "google_ads", "message": "x", "evidence": {}}]})
-    ws = publish.build_workspace(reg, "clinica_demo", days=14)["workspace"]
+    ws = publish.build_workspace(reg, "cliente_demo", days=14)["workspace"]
     assert ws["alerts"] == [{"level": "high", "check": "evento_caido", "platform": "ga4", "event": "generate_lead"},
                             {"level": "medium", "check": "gasto_bajo", "platform": "google_ads"}]
     monkeypatch.setattr(health, "check", lambda *a, **k: 1 / 0)
-    assert publish.build_workspace(reg, "clinica_demo", days=14)["workspace"]["alerts"] == []
+    assert publish.build_workspace(reg, "cliente_demo", days=14)["workspace"]["alerts"] == []
 
 
 def test_publish_start_cuts_every_publish(home):
     reg = seeded(home)
-    with (home / "clients/clinica_demo.env").open("a") as f:
+    with (home / "clients/cliente_demo.env").open("a") as f:
         f.write("VACHO_PUBLISH_START=2026-12-05\n")
     reg = FakeRegistry(home)
-    out = publish.build_workspace(reg, "clinica_demo", days=180)
+    out = publish.build_workspace(reg, "cliente_demo", days=180)
     ws = out["workspace"]
     assert ws["start"] == "2026-12-05" and ws["days"] == 3
     assert all(len(v) == 3 for a in ws["accounts"] for v in a["daily"].values())
     assert all(r[1] < 3 for a in out.get("detail", {"accounts": []})["accounts"] for r in a["rows"])
-    with (home / "clients/clinica_demo.env").open("a") as f:
+    with (home / "clients/cliente_demo.env").open("a") as f:
         f.write("VACHO_PUBLISH_START=2027-01-01\n")
     with pytest.raises(InputError):
-        publish.build_workspace(FakeRegistry(home), "clinica_demo")
+        publish.build_workspace(FakeRegistry(home), "cliente_demo")
 
 
 def test_publish_days_and_detail_come_from_the_client_profile():
@@ -259,11 +259,11 @@ def test_campaign_type_goes_with_each_campaign(home):
     reg = seeded(home)
     with reg.store.connect() as con:  # ad sets of c1 optimise for conversations; one ThruPlay set spent less
         con.execute("UPDATE fact_daily SET extra = json_object('optimization_goal', 'CONVERSATIONS', "
-                    "'objective', 'OUTCOME_ENGAGEMENT') WHERE client = 'clinica_demo' AND platform = 'meta'")
+                    "'objective', 'OUTCOME_ENGAGEMENT') WHERE client = 'cliente_demo' AND platform = 'meta'")
         con.execute("INSERT INTO fact_daily SELECT * REPLACE ('x9' AS entity_id, 0.01 AS spend, "
                     "json_object('optimization_goal', 'THRUPLAY') AS extra) FROM fact_daily "
-                    "WHERE client = 'clinica_demo' AND level = 'adset' LIMIT 1")
-    det = publish.build_workspace(reg, "clinica_demo", days=14)["detail"]
+                    "WHERE client = 'cliente_demo' AND level = 'adset' LIMIT 1")
+    det = publish.build_workspace(reg, "cliente_demo", days=14)["detail"]
     (acc,) = det["accounts"]
     camps = [e for e in acc["entities"] if e[0] == "c"]
     assert camps and all(e[4] == "CONVERSATIONS" for e in camps)
@@ -274,8 +274,8 @@ def test_each_campaign_is_measured_by_its_own_goal(home):
     reg = seeded(home)
     with reg.store.connect() as con:  # every Meta campaign optimises for ThruPlay: 7 per row, synced with 0.37
         con.execute("UPDATE fact_daily SET extra = json_object('optimization_goal', 'THRUPLAY', 'thruplays', 7, "
-                    "'actions', json_object('video_view', 30)) WHERE client = 'clinica_demo' AND platform = 'meta'")
-    det = publish.build_workspace(reg, "clinica_demo", days=14)["detail"]
+                    "'actions', json_object('video_view', 30)) WHERE client = 'cliente_demo' AND platform = 'meta'")
+    det = publish.build_workspace(reg, "cliente_demo", days=14)["detail"]
     (acc,) = det["accounts"]
     camps = {i for i, e in enumerate(acc["entities"]) if e[0] == "c"}
     assert camps and all(acc["entities"][i][4:] == ["THRUPLAY", "thruplays"] for i in camps)
@@ -285,16 +285,16 @@ def test_each_campaign_is_measured_by_its_own_goal(home):
 
     with reg.store.connect() as con:  # synced before 0.37: no ThruPlays stored → no unit, ask for a re-sync
         con.execute("UPDATE fact_daily SET extra = json_object('optimization_goal', 'THRUPLAY', 'actions', "
-                    "json_object()) WHERE client = 'clinica_demo' AND platform = 'meta'")
-    det = publish.build_workspace(reg, "clinica_demo", days=14)["detail"]
+                    "json_object()) WHERE client = 'cliente_demo' AND platform = 'meta'")
+    det = publish.build_workspace(reg, "cliente_demo", days=14)["detail"]
     (acc,) = det["accounts"]
     assert all(len(e) == 5 for e in acc["entities"] if e[0] == "c") and all(len(r) == 6 for r in acc["rows"])
     assert det["by_goal"]["campaigns"] == 0 and det["by_goal"]["needs_resync"]
 
     with reg.store.connect() as con:  # awareness: impressions, always in the store
         con.execute("UPDATE fact_daily SET extra = json_object('optimization_goal', 'REACH') "
-                    "WHERE client = 'clinica_demo' AND platform = 'meta'")
-    det = publish.build_workspace(reg, "clinica_demo", days=14)["detail"]
+                    "WHERE client = 'cliente_demo' AND platform = 'meta'")
+    det = publish.build_workspace(reg, "cliente_demo", days=14)["detail"]
     (acc,) = det["accounts"]
     assert all(r[6] == r[3] for r in acc["rows"])
 
@@ -354,20 +354,20 @@ def test_meta_sync_survives_an_api_without_type_fields():
 
 def test_complete_to_marks_today_as_partial(home, monkeypatch):
     reg = seeded(home)
-    built = publish.build_workspace(reg, "clinica_demo", days=14)
+    built = publish.build_workspace(reg, "cliente_demo", days=14)
     last = date.fromisoformat(built["workspace"]["updated"])
     monkeypatch.setattr(publish, "today_in", lambda tz: last)  # the last stored day is today: still running
-    ws = publish.build_workspace(reg, "clinica_demo", days=14)["workspace"]
+    ws = publish.build_workspace(reg, "cliente_demo", days=14)["workspace"]
     assert ws["complete_to"] == (last - __import__("datetime").timedelta(days=1)).isoformat()
     monkeypatch.setattr(publish, "today_in", lambda tz: last + __import__("datetime").timedelta(days=1))
-    assert "complete_to" not in publish.build_workspace(reg, "clinica_demo", days=14)["workspace"]
+    assert "complete_to" not in publish.build_workspace(reg, "cliente_demo", days=14)["workspace"]
 
 
 def test_team_notes_are_published_with_their_days(home):
     reg = seeded(home)
-    last = date.fromisoformat(publish.build_workspace(reg, "clinica_demo", days=14)["workspace"]["updated"])
+    last = date.fromisoformat(publish.build_workspace(reg, "cliente_demo", days=14)["workspace"]["updated"])
     (home / "notes").mkdir()
-    (home / "notes/clinica_demo.txt").write_text(
+    (home / "notes/cliente_demo.txt").write_text(
         "# comentario\n"
         "2020-01-01..2020-02-01 | fuera de lo publicado\n"
         f"..{last.isoformat()} | Google Ads:   hasta hoy   contaba clics\n"
@@ -376,7 +376,7 @@ def test_team_notes_are_published_with_their_days(home):
         "2026-13-01 | fecha mala\n"
         "sin separador\n"
         f"{last.isoformat()}..2020-01-01 | al revés\n", encoding="utf-8")
-    built = publish.build_workspace(reg, "clinica_demo", days=14)
+    built = publish.build_workspace(reg, "cliente_demo", days=14)
     notes = built["workspace"]["notes"]
     assert notes == [{"from": None, "to": last.isoformat(), "text": "Google Ads: hasta hoy contaba clics"},
                      {"from": last.isoformat(), "to": last.isoformat(), "text": "un día"},
@@ -385,16 +385,16 @@ def test_team_notes_are_published_with_their_days(home):
     assert len(reasons) == 3 and any("line 6" in r for r in reasons)
 
 
-def test_bookings_cost_per_appointment_by_adset_and_week(home):
+def test_bookings_cost_per_booking_by_adset_and_week(home):
     reg = seeded(home)
     with reg.store.connect() as con:
-        con.execute("INSERT INTO crm_contacts VALUES ('clinica_demo','c1','k1',?,'Agendado','Navidad_WA',"
+        con.execute("INSERT INTO crm_contacts VALUES ('cliente_demo','c1','k1',?,'Agendado','Navidad_WA',"
                     "'lima 25-44',NULL,now())", [date(2026, 12, 2)])
-        con.executemany("INSERT INTO crm_appointments VALUES ('clinica_demo',?,?,?,NULL,NULL,NULL,NULL,?,?,"
+        con.executemany("INSERT INTO crm_outcomes VALUES ('cliente_demo',?,?,?,NULL,NULL,NULL,NULL,?,?,"
                         "NULL,now(),NULL,NULL)",
                         [(1, date(2026, 12, 3), "k1", True, True),
                          (2, date(2026, 12, 4), "k9", True, None)])  # not in Respond.io
-    b = publish.build_workspace(reg, "clinica_demo", days=14)["workspace"]["bookings"]
+    b = publish.build_workspace(reg, "cliente_demo", days=14)["workspace"]["bookings"]
     assert b["level"] == "adset" and len(b["weeks"]) == publish.BOOKING_WEEKS
     w = b["weeks"][0]  # last stored day is Mon 12-07, so the last full week ends Sun 12-06
     assert w["end"] == "2026-12-06" and w["other"] == 1
@@ -408,40 +408,40 @@ def test_bookings_cost_per_appointment_by_adset_and_week(home):
 def test_bookings_fall_back_to_campaigns_when_the_crm_has_no_ad_set(home):
     reg = seeded(home)
     with reg.store.connect() as con:
-        con.execute("INSERT INTO crm_contacts VALUES ('clinica_demo','c1','k1',?,'Agendado','Navidad_WA',"
+        con.execute("INSERT INTO crm_contacts VALUES ('cliente_demo','c1','k1',?,'Agendado','Navidad_WA',"
                     "NULL,NULL,now())", [date(2026, 12, 2)])
-        con.execute("INSERT INTO crm_appointments VALUES ('clinica_demo',1,?,'k1',NULL,NULL,NULL,NULL,true,"
+        con.execute("INSERT INTO crm_outcomes VALUES ('cliente_demo',1,?,'k1',NULL,NULL,NULL,NULL,true,"
                     "true,NULL,now(),NULL,NULL)", [date(2026, 12, 3)])
-    b = publish.build_workspace(reg, "clinica_demo", days=14)["workspace"]["bookings"]
+    b = publish.build_workspace(reg, "cliente_demo", days=14)["workspace"]["bookings"]
     assert b["level"] == "campaign" and "parents" not in b
     assert any(r[3] == 1 for r in b["weeks"][0]["rows"])
 
 
 def test_no_bookings_without_crm(home):
     reg = seeded(home)
-    assert "bookings" not in publish.build_workspace(reg, "clinica_demo", days=14)["workspace"]
+    assert "bookings" not in publish.build_workspace(reg, "cliente_demo", days=14)["workspace"]
 
 
 def test_attention_board_published_newest_first_without_contacts(home):
     reg = seeded(home)
-    assert "attention" not in publish.build_workspace(reg, "clinica_demo", days=14)["workspace"]
+    assert "attention" not in publish.build_workspace(reg, "cliente_demo", days=14)["workspace"]
     rows = [{"week_end": date(2026, 11, 29), "final": True, "contacts": 120, "first_reply_pct": 61, "handoffs": 80,
              "handoff_median": 9.66, "handoff_over1h_pct": 22, "silences": 50, "followed_pct": 10, "unanswered": 3},
             {"week_end": date(2026, 12, 6), "final": False, "contacts": 0, "first_reply_pct": None, "handoffs": 0,
              "handoff_median": None, "handoff_over1h_pct": None, "silences": 0, "followed_pct": None, "unanswered": 0}]
     with reg.store.connect() as con:
-        reg.store.save_attention(con, "clinica_demo", rows)
-        reg.store.save_attention(con, "clinica_demo", rows[:1])  # upsert, no duplicate
-    a = publish.build_workspace(reg, "clinica_demo", days=14)["workspace"]["attention"]
+        reg.store.save_attention(con, "cliente_demo", rows)
+        reg.store.save_attention(con, "cliente_demo", rows[:1])  # upsert, no duplicate
+    a = publish.build_workspace(reg, "cliente_demo", days=14)["workspace"]["attention"]
     assert a["weeks"] == [["2026-12-06", False, 0, None, 0, None, None, 0, None, 0],
                           ["2026-11-29", True, 120, 61, 80, 9.7, 22, 50, 10, 3]]
     assert "recontact" not in a  # weeks computed before 0.35
     with reg.store.connect() as con:  # … are recomputed once
-        assert all(v["computed"] == date.min for v in reg.store.attention_stored(con, "clinica_demo").values())
+        assert all(v["computed"] == date.min for v in reg.store.attention_stored(con, "cliente_demo").values())
     rows[1].update(recontacted=40, reactivated_pct=35)
     with reg.store.connect() as con:
-        reg.store.save_attention(con, "clinica_demo", rows)
-    a = publish.build_workspace(reg, "clinica_demo", days=14)["workspace"]["attention"]
+        reg.store.save_attention(con, "cliente_demo", rows)
+    a = publish.build_workspace(reg, "cliente_demo", days=14)["workspace"]["attention"]
     assert a["recontact"] == [[40, 35], [None, None]] and len(a["weeks"][0]) == 10
     with reg.store.connect() as con:
-        assert reg.store.attention_stored(con, "clinica_demo")[date(2026, 12, 6)]["computed"] > date.min
+        assert reg.store.attention_stored(con, "cliente_demo")[date(2026, 12, 6)]["computed"] > date.min

@@ -24,14 +24,14 @@ def home(tmp_path, monkeypatch):
     write(tmp_path / ".env", "VACHO_TIMEZONE=America/Lima\n")
     write(tmp_path / "clients/tienda_demo.env", "META_ACCESS_TOKEN=tok_tienda\nMETA_AD_ACCOUNT_ID=111\n"
                                              "VACHO_ENABLE_WRITES=true\n")
-    write(tmp_path / "clients/clinica_demo.env", "META_ACCESS_TOKEN=tok_clinica\nMETA_AD_ACCOUNT_ID=222\n")
+    write(tmp_path / "clients/cliente_demo.env", "META_ACCESS_TOKEN=tok_clinica\nMETA_AD_ACCOUNT_ID=222\n")
     return tmp_path
 
 
 def test_clients_are_isolated(home):
     cfg = ClientConfigs(home)
-    assert cfg.list_clients() == ["clinica_demo", "tienda_demo"]
-    a, b = cfg.settings("tienda_demo"), cfg.settings("clinica_demo")
+    assert cfg.list_clients() == ["cliente_demo", "tienda_demo"]
+    a, b = cfg.settings("tienda_demo"), cfg.settings("cliente_demo")
     assert (a.meta_access_token, a.meta_account) == ("tok_tienda", "act_111")
     assert (b.meta_access_token, b.meta_account) == ("tok_clinica", "act_222")
 
@@ -52,17 +52,17 @@ def test_ambiguous_client_requires_name(home):
 
 
 def test_missing_creds_message(home):
-    s = ClientConfigs(home).settings("clinica_demo")
+    s = ClientConfigs(home).settings("cliente_demo")
     with pytest.raises(ConfigError, match="GA4_PROPERTY_ID"):
         s.require_ga4()
 
 
 def test_write_token_must_differ(home):
     write(home / ".env", "VACHO_ENABLE_WRITES=true\n")
-    write(home / "clients/clinica_demo.env", "META_ACCESS_TOKEN=same\nMETA_WRITE_ACCESS_TOKEN=same\n"
+    write(home / "clients/cliente_demo.env", "META_ACCESS_TOKEN=same\nMETA_WRITE_ACCESS_TOKEN=same\n"
                                        "META_AD_ACCOUNT_ID=2\n")
     with pytest.raises(ConfigError, match="must be different"):
-        ClientConfigs(home).settings("clinica_demo").require_meta_writes()
+        ClientConfigs(home).settings("cliente_demo").require_meta_writes()
 
 
 # ---- MCP server end-to-end (in-memory) ----------------------------------------
@@ -108,7 +108,7 @@ def test_tool_call_end_to_end(home):
 
 def test_blended_partial_failure_is_reported_not_raised(home):
     server = build_server(FakeRegistry(ClientConfigs(home)))
-    res = asyncio.run(_call(server, "get_blended_summary", {"client": "clinica_demo"}))
+    res = asyncio.run(_call(server, "get_blended_summary", {"client": "cliente_demo"}))
     data = res.structured_content or json.loads(res.content[0].text)
     status = {r["platform"]: r["status"] for r in data["table"]}
     assert status["meta"] == "ok" and status["google_ads"] == "error"
@@ -117,9 +117,9 @@ def test_blended_partial_failure_is_reported_not_raised(home):
 def test_clear_error_message_through_mcp(home):
     server = build_server(Registry(ClientConfigs(home)))
     with pytest.raises(ToolError, match=r"\[GA4\] Missing GA4_PROPERTY_ID"):
-        asyncio.run(_call(server, "get_ga4_performance", {"client": "clinica_demo"}))
+        asyncio.run(_call(server, "get_ga4_performance", {"client": "cliente_demo"}))
     with pytest.raises(ToolError, match="Unsupported date_range"):
-        asyncio.run(_call(server, "get_meta_performance", {"client": "clinica_demo", "date_range": "ayer"}))
+        asyncio.run(_call(server, "get_meta_performance", {"client": "cliente_demo", "date_range": "ayer"}))
 
 
 def test_every_cli_subcommand_is_dispatched():

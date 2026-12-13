@@ -8,7 +8,7 @@ month again replaces it.
 Decisions:
 - Dry run by default. Sending needs dry_run=False and confirm=True, after the user saw the summary.
 - Privacy guard: the file is refused if it holds anything that looks like a phone number or an
-  email address. Reports carry aggregates only, never patients' or customers' personal data.
+  email address. Reports carry aggregates only, never anyone's personal data.
 - Only complete documents (<!DOCTYPE html>) up to 3 MB. The portal serves them sandboxed: scripts
   run but cannot reach the session, the API or the network; only Google Fonts load. External
   images or scripts would be blocked, so they are flagged as warnings.

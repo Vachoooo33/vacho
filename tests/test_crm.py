@@ -53,10 +53,10 @@ def test_normalisers():
 def test_sheet_rows_find_messy_headers_and_drop_personal_data():
     rows, info = crm.sheet_rows("c", SHEET, crm.DEFAULT_SHEET_COLS, SECRET, None)
     assert info["header_row"] == 2 and info["rows_without_date"] == 1
-    assert {"date", "phone", "booked", "attended", "first_visit"} <= set(info["columns_found"])
-    assert [(r["row_num"], r["booked"], r["attended"]) for r in rows] == \
+    assert {"date", "phone", "booked", "won", "first_date"} <= set(info["columns_found"])
+    assert [(r["row_num"], r["booked"], r["won"]) for r in rows] == \
         [(3, True, True), (4, True, None), (5, False, None)]
-    assert rows[0]["first_visit"] == date(2026, 12, 10) and rows[0]["branch"] == "SEDE NORTE"
+    assert rows[0]["first_date"] == date(2026, 12, 10) and rows[0]["location"] == "SEDE NORTE"
     blob = repr(rows)
     assert "Paciente" not in blob and "967" not in blob and "llamar" not in blob
 
@@ -114,21 +114,21 @@ class CRMRegistry(FakeRegistry):
 
 
 def test_crm_skipped_without_config(home):
-    out = syncer(FakeRegistry(home)).sync("clinica_demo", platforms=["crm"])
+    out = syncer(FakeRegistry(home)).sync("cliente_demo", platforms=["crm"])
     assert out["platforms"]["crm"]["status"] == "skipped"
     with pytest.raises(ConfigError):
-        tools.crm_funnel(FakeRegistry(home), "clinica_demo", "2026-11-29..2026-12-07")
+        tools.crm_funnel(FakeRegistry(home), "cliente_demo", "2026-11-29..2026-12-07")
 
 
 def test_crm_sync_and_funnel(home):
-    with (home / "clients/clinica_demo.env").open("a") as f:
+    with (home / "clients/cliente_demo.env").open("a") as f:
         f.write("RESPONDIO_API_TOKEN=r\nCRM_SHEET_ID=s\n")
-    items = [contact(1, "900100100", ad="Video a1"),        # booked + attended
-             contact(2, "+51 900 200 200", ad="VIDEO A1 "),  # booked, attended unknown
+    items = [contact(1, "900100100", ad="Video a1"),        # booked + won
+             contact(2, "+51 900 200 200", ad="VIDEO A1 "),  # booked, won unknown
              contact(3, "999888777", ad="Video a2"),         # lead only
              contact(4, "988777666")]                        # no origin
     reg = CRMRegistry(home, items, SHEET)
-    out = syncer(reg).sync("clinica_demo")
+    out = syncer(reg).sync("cliente_demo")
     c = out["platforms"]["crm"]
     assert c["status"] == "ok" and c["respondio"]["rows"] == 4 and c["respondio"]["with_origin"] == 3
     assert c["sheet"]["rows"] == 3
@@ -139,23 +139,23 @@ def test_crm_sync_and_funnel(home):
     assert all(len(r["contact_key"]) == 32 for r in q["rows"])
     assert (home / "data/.crm_key").is_file()
 
-    f = tools.crm_funnel(reg, "clinica_demo", "2026-11-29..2026-12-07", "ad")
+    f = tools.crm_funnel(reg, "cliente_demo", "2026-11-29..2026-12-07", "ad")
     rows = {r["origin"]: r for r in f["rows"]}
     a1 = rows["Video a1"]  # matched despite case/space differences
-    assert (a1["leads"], a1["booked"], a1["attended"], a1["attended_unknown"]) == (2, 2, 1, 1)
-    assert a1["spend"] == 450 and a1["cost_per_attended"] == 450 and a1["cost_per_booked"] == 225
+    assert (a1["leads"], a1["booked"], a1["won"], a1["won_unknown"]) == (2, 2, 1, 1)
+    assert a1["spend"] == 450 and a1["cost_per_won"] == 450 and a1["cost_per_booked"] == 225
     assert rows["Video a2"]["leads"] == 1 and rows["Video a2"]["booked"] == 0
     assert rows["(sin origen de anuncio)"]["leads"] == 1
-    assert rows["(cita sin contacto en Respond.io)"]["appointments"] == 1  # the +34 patient
+    assert rows["(cita sin contacto en Respond.io)"]["entries"] == 1  # the +34 contact
     t = f["totals"]
-    assert (t["leads"], t["appointments"], t["booked"], t["attended"]) == (4, 3, 2, 1)
+    assert (t["leads"], t["entries"], t["booked"], t["won"]) == (4, 3, 2, 1)
     assert f["currency"] == "PEN" and f["data_quality"]["leads_without_origin_pct"] == 25.0
-    assert f["data_quality"]["appointments_not_found_in_respondio_pct"] == 33.33
+    assert f["data_quality"]["entries_not_found_in_crm_pct"] == 33.33
 
-    camp = tools.crm_funnel(reg, "clinica_demo", "2026-11-29..2026-12-07", "campaign")
+    camp = tools.crm_funnel(reg, "cliente_demo", "2026-11-29..2026-12-07", "campaign")
     assert {r["origin"] for r in camp["rows"]} >= {"Navidad_WA"}
-    status = reg.store.status("clinica_demo")
-    assert {r["level"] for r in status["coverage"] if r["platform"] == "crm"} == {"contact", "appointment"}
+    status = reg.store.status("cliente_demo")
+    assert {r["level"] for r in status["coverage"] if r["platform"] == "crm"} == {"contact", "outcome"}
 
 
 def test_sheets_uses_google_login_when_no_service_account(tmp_path):
@@ -202,9 +202,9 @@ def test_sheet_failure_does_not_hide_respondio(home):
         def crm_sheet(self, s):
             return BadSheet()
 
-    with (home / "clients/clinica_demo.env").open("a") as f:
+    with (home / "clients/cliente_demo.env").open("a") as f:
         f.write("RESPONDIO_API_TOKEN=r\nCRM_SHEET_ID=s\n")
-    out = syncer(Reg(home, [contact(1, "900100100")], SHEET)).sync("clinica_demo")["platforms"]["crm"]
+    out = syncer(Reg(home, [contact(1, "900100100")], SHEET)).sync("cliente_demo")["platforms"]["crm"]
     assert out["respondio"]["status"] == "ok" and out["sheet"]["status"] == "error"
     assert out["status"] == "partial"  # Respond.io worked: not the whole CRM is broken
 
@@ -264,7 +264,7 @@ def test_sheet_dates_in_us_order_are_detected():
     assert rows[0]["date"] == date(2026, 2, 11) and info["date_order_from"] == "CRM_SHEET_DATE_ORDER"
 
 
-def test_several_tabs_are_read_and_repeated_appointments_dropped():
+def test_several_tabs_are_read_and_repeated_entries_dropped():
     from vacho.sources import crm
     head = ["FECHA", "NÚMERO DEL PACIENTE"]
     tabs = {"'TURNO DÍA'!A1:Z": [head, ["11/2/2026", "900100100"], ["11/13/2026", "900200200"]],
@@ -316,17 +316,17 @@ def test_crm_incremental_upserts_and_keeps_older_contacts(home):
         def respondio(self, s):
             return IncRespondio(self.items)
 
-    with (home / "clients/clinica_demo.env").open("a") as f:
+    with (home / "clients/cliente_demo.env").open("a") as f:
         f.write("RESPONDIO_API_TOKEN=r\n")
     reg = Reg(home, [contact(1, "900100100", lifecycle="Nuevo"), contact(2, "999888777")], SHEET)
-    first = Syncer(reg, today=d(2026, 12, 9)).sync("clinica_demo", platforms=["crm"])["platforms"]["crm"]
+    first = Syncer(reg, today=d(2026, 12, 9)).sync("cliente_demo", platforms=["crm"])["platforms"]["crm"]
     assert first["respondio"]["mode"] == "completo"
     reg.items = [contact(1, "900100100", lifecycle="Agendado"), contact(2, "999888777")]
-    again = Syncer(reg, today=d(2026, 12, 10)).sync("clinica_demo", platforms=["crm"])["platforms"]["crm"]
+    again = Syncer(reg, today=d(2026, 12, 10)).sync("cliente_demo", platforms=["crm"])["platforms"]["crm"]
     assert again["respondio"]["mode"].startswith("incremental")
     rows = {r["contact_id"]: r for r in reg.store.query("SELECT * FROM crm_contacts")["rows"]}
     assert len(rows) == 2 and rows["1"]["lifecycle"] == "Agendado"
-    sunday = Syncer(reg, today=d(2026, 12, 13)).sync("clinica_demo", platforms=["crm"])["platforms"]["crm"]
+    sunday = Syncer(reg, today=d(2026, 12, 13)).sync("cliente_demo", platforms=["crm"])["platforms"]["crm"]
     assert sunday["respondio"]["mode"] == "completo"
 
 

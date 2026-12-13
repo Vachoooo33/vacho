@@ -51,7 +51,7 @@ APIs. Check data_status for coverage before answering from the store; sync if it
 get_crm_funnel joins ad spend with CRM leads, bookings and the final result the business counts
 (business outcomes): prefer it over platform results when CRM data exists. get_real_cost: real cost
 per final result per ad set for a month's leads, with a verdict; use it before each month's brief.
-Any kind of business: call the steps by stage_names, never assume a clinic.
+Any kind of business (clinic, shop, school…): call the steps by stage_names, never assume one.
 audit_google_ads is a read-only account audit: ask the user its scope first (whole account,
 campaign types or one campaign; campaign by campaign or not), the period and the goal.
 publish_report sends daily totals to the client portal; it defaults to dry_run=True.
@@ -240,7 +240,7 @@ def _register_store(mcp: FastMCP, reg: Registry) -> None:
                                   "days to yesterday; an empty store backfills 180 days).")] = None,
                   platforms: Annotated[list[Literal["meta", "google_ads", "ga4", "crm"]] | None, Field(
                       description="Default: every configured platform. 'crm' = Respond.io "
-                                  "contacts + the appointments sheet (full refresh).")] = None) -> dict:
+                                  "contacts + the outcomes sheet (full refresh).")] = None) -> dict:
         """Pull daily Meta, Google Ads and GA4 data (and CRM data, if configured) into the local store at campaign, ad set and
         ad level, keeping each API record raw plus a normalised copy. Reads from the platforms,
         writes only to the DuckDB file on this PC. Large backfills are faster from the terminal:
@@ -321,9 +321,9 @@ def _register_store(mcp: FastMCP, reg: Registry) -> None:
                        level: Annotated[Literal["campaign", "adset", "ad"], Field(
                            description="Origin level to group by.")] = "campaign") -> dict:
         """Business funnel per ad origin from the local store: Meta spend, leads (Respond.io
-        contacts), booked and attended (the sheet's last step: patients who came, buyers…), with cost per
+        contacts), booked and won (the sheet's middle and final step: a visit booked and kept, a quote and a sale…), with cost per
         lead, per booking and per final result, plus data-quality gaps (leads without
-        origin, bookings not found in Respond.io, attended not filled). Run sync_data with
+        origin, sheet entries not found in Respond.io, final step not filled). Run sync_data with
         platforms=['meta','crm'] first. Holds no names or phone numbers."""
         return tools.crm_funnel(reg, client, date_range, level)
 
@@ -424,7 +424,7 @@ def _register_notes(mcp: FastMCP, reg: Registry) -> None:
         activity). Read-only; writes nothing. Each suggestion has the numbers, the evidence and a
         draft note line. Skips days an existing note already covers. Use it when the user asks for
         new team notes. Then explain each one, rewrite the draft with the cause in plain words for
-        the client (never names of people or patient data), and ask which to save."""
+        the client (never names of people or personal data), and ask which to save."""
         return notes.suggest(reg, client, days)
 
     @mcp.tool(annotations=STORE)

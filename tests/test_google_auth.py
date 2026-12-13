@@ -70,10 +70,10 @@ def test_ga4_uses_google_login_when_no_service_account_file(tmp_path):
 def test_authorize_warns_when_a_client_profile_hides_the_new_login(tmp_path):
     (tmp_path / "clients").mkdir()
     (tmp_path / "c.json").write_text(json.dumps({"installed": {"client_id": "a", "client_secret": "b"}}))
-    (tmp_path / "clients/clinica_demo.env").write_text("GOOGLE_ADS_REFRESH_TOKEN=old-secret\n")
+    (tmp_path / "clients/cliente_demo.env").write_text("GOOGLE_ADS_REFRESH_TOKEN=old-secret\n")
     (tmp_path / "clients/otro.env").write_text("GOOGLE_ADS_REFRESH_TOKEN=\n")
     out = authorize(tmp_path, "c.json", flow_runner=lambda p: "new")
-    assert "clinica_demo" in out["warning"] and "otro" not in out["warning"]
+    assert "cliente_demo" in out["warning"] and "otro" not in out["warning"]
     assert "old-secret" not in json.dumps(out)
 
 

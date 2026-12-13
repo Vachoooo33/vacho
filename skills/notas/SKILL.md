@@ -18,7 +18,7 @@ El objetivo es que el usuario no escriba: tú encuentras el quiebre, buscas la c
 4. Muestra cada sugerencia, numerada y corta:
    - **Qué pasó**: el borrador con sus números.
    - **Causa probable**: tu lectura de `evidence` en palabras simples (un presupuesto que subió, una acción de conversión que dejó de contar, una campaña nueva…). Si `needs_reason` es true, di que en las cuentas no se ve la causa (`why_no_evidence`) y haz **una** pregunta concreta ("¿el 25/11 pasó algo fuera de las cuentas: promo, cambio en el equipo, en la web?").
-   - **Nota propuesta**: la línea final, en el formato `AAAA-MM-DD.. | texto`, con el qué y el porqué en una o dos frases que entienda el cliente. Sin nombres de personas, sin datos de pacientes, sin jerga de API (nada de `update_campaign_budget`).
+   - **Nota propuesta**: la línea final, en el formato `AAAA-MM-DD.. | texto`, con el qué y el porqué en una o dos frases que entienda el cliente. Sin nombres de personas, sin datos personales de clientes finales, sin jerga de API (nada de `update_campaign_budget`).
 5. Pregunta cuáles guardar: "¿Guardo la 1 y la 3?". Acepta "todas", "ninguna", números o correcciones.
 6. `add_notes` solo con las líneas aprobadas, palabra por palabra. Si el usuario corrigió una, usa su versión.
 7. Ofrece publicar: `publish_report` con `dry_run=True`, muestra que `notes` subió y, con su OK, `dry_run=False`.

@@ -15,7 +15,7 @@ PLATFORMS = {
     "google_ads": ("Google Ads", ("gads_client_id", "gads_client_secret", "gads_refresh_token",
                                   "gads_customer_id")),
     "ga4": ("GA4", ("ga4_property_id",)),
-    "crm": ("CRM (Respond.io o hoja de citas)", ()),
+    "crm": ("CRM (Respond.io o hoja de resultados)", ()),
 }
 
 

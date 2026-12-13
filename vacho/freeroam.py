@@ -35,7 +35,7 @@ Rules of the game:
   Google Ads does not count (WhatsApp clicks, calls) are read from GA4 per Google Ads campaign,
   keyword and search term (needs GA4 linked to Google Ads), weighted, and shown as cost per
   contact. They only PROTECT: a term or keyword with weighted contacts is never negated or paused.
-  They never raise budgets or add keywords (a click is not a patient; the CRM will say how many are).
+  They never raise budgets or add keywords (a click is not a customer; the CRM will say how many are).
 - Health alerts (vacho.health) of high severity on Google Ads stop raises, like broken tracking.
 - Brakes: 0 conversions in 7 days with spend → possible broken tracking, no raises.
   Shared budgets, currency mismatches, campaigns in two lines → questions, not actions.

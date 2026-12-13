@@ -78,7 +78,7 @@ def log(tmp_path):
 
 
 def W(log, gc=None, max_daily=50):
-    return GoogleAdsWriter(gc or FakeGC(), "123-456-7890", log, "clinica_demo", max_daily)
+    return GoogleAdsWriter(gc or FakeGC(), "123-456-7890", log, "cliente_demo", max_daily)
 
 
 def test_dry_run_is_validate_only_and_not_logged(log):

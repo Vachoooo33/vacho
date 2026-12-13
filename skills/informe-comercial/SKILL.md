@@ -18,7 +18,7 @@ Argumentos: `$ARGUMENTS`. Cliente (si hay varios, pregunta) y mes `AAAA-MM` (por
 6. Con el OK explícito del usuario: `publish_monthly_report` con `dry_run=False` y `confirm=True`. Dile que ya está en su espacio del portal, en la casilla "Informe comercial", como desplegable del mes.
 
 Reglas:
-- Solo agregados. Nunca nombres, teléfonos ni correos de pacientes o clientes finales, ni el texto de conversaciones.
+- Solo agregados. Nunca nombres, teléfonos ni correos de clientes finales, ni el texto de conversaciones.
 - Un informe por mes: volver a publicar el mismo mes reemplaza el anterior. Avísalo antes.
 - El espacio del cliente tiene que estar publicado (`publish_report`) antes de subir el informe.
 - CLI equivalente: `vacho informe --client <cliente> --month AAAA-MM --file informes/<archivo>.html` (revisa) y luego lo mismo con `--yes` (envía).

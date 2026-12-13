@@ -118,7 +118,7 @@ Si manejas tus cuentas desde un administrador (MCC), agrega su número: `--mcc 1
 
 **4.1** En Respond.io: *Settings* → *Integrations* → *Developer API* → crea un token. Pégalo como `RESPONDIO_API_TOKEN=`. Vacho solo lee contactos y etapas.
 
-**4.2** Prueba: «¿cómo va mi embudo del CRM este mes?». Para que cada contacto tenga su anuncio de origen y para la hoja de citas, mira la sección *CRM* de [docs/GUIA.md](GUIA.md).
+**4.2** Prueba: «¿cómo va mi embudo del CRM este mes?». Para que cada contacto tenga su anuncio de origen y para la hoja de resultados (agendó, compró, asistió…), mira la sección *CRM* de [docs/GUIA.md](GUIA.md).
 
 Leer conversaciones (tiempos de respuesta del equipo) son datos sensibles: Vacho no lo hace sin una autorización escrita del negocio (`SENSITIVE_DATA_AUTH`, ver la plantilla del cliente).
 

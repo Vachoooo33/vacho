@@ -49,7 +49,7 @@ Solo con un sí explícito: `free_roam_run` con `execute=true`. Desde ahí corre
 - En modo `deliver`, gastar el plan es parte del trabajo: Free Roam sube el presupuesto hacia el ritmo del plan aunque el CPL no sea el mejor. En modo `efficiency`, si la proyección queda bajo el plan, ofrece la auditoría para aprovechar el saldo. Si el reporte dice que el presupuesto no es el límite, propone qué explorar (ver `explore`) y ofrece correr la auditoría.
 
 - El plan es el techo: nunca propongas pasarlo. Si el usuario quiere más gasto, primero se cambia el plan.
-- Métrica de plataforma ≠ métrica de negocio. Si hay CRM (`get_crm_funnel`), compara el CPL de plataforma con el costo por cita antes de celebrar.
+- Métrica de plataforma ≠ métrica de negocio. Si hay CRM (`get_crm_funnel`), compara el CPL de plataforma con el costo por resultado real del negocio (`get_real_cost`) antes de celebrar.
 - Con menos de 5 conversiones en 14 días, Free Roam no sube presupuesto. No lo fuerces.
 - Meta todavía no corre: el plan se guarda, pero falta el token de escritura y su motor.
 - En salud, revisa que las keywords agregadas no rompan las políticas de Google. Si Google rechaza una, explícalo.

@@ -50,6 +50,11 @@ CLIENT_ONLY_KEYS = {"GOOGLE_ADS_ENABLE_WRITES", "GOOGLE_ADS_MAX_DAILY_WRITES", "
                     "META_LAUNCH_ENABLED", "TRACKER_WRITE"}
 
 
+def _old_col(k: str) -> str:
+    from .sources.crm import OLD_SHEET_COL_KEYS
+    return OLD_SHEET_COL_KEYS.get(k, k)
+
+
 def _crm_defaults():
     from .sources.crm import DEFAULT_ORIGIN_FIELDS, DEFAULT_SHEET_COLS
     return DEFAULT_ORIGIN_FIELDS, DEFAULT_SHEET_COLS
@@ -87,7 +92,7 @@ class Settings:
     gads_refresh_token: str | None = None
     gads_customer_id: str | None = None
     gads_login_customer_id: str | None = None
-    # CRM (Phase 2E): Respond.io contacts + Google Sheet of appointments
+    # CRM (Phase 2E): Respond.io contacts + Google Sheet of what each lead did (middle and final step)
     respondio_api_token: str | None = None
     respondio_api_url: str = "https://api.respond.io/v2"
     respondio_origin_fields: dict = field(default_factory=dict)
@@ -172,7 +177,8 @@ class Settings:
             crm_sheet_range=g("CRM_SHEET_RANGE", "A1:Z"),
             crm_sheet_date_order=(g("CRM_SHEET_DATE_ORDER") or "").strip().lower() or None,
             crm_sheet_credentials_file=g("CRM_SHEET_CREDENTIALS_FILE"),
-            crm_sheet_cols={k: g(f"CRM_SHEET_COL_{k.upper()}", d)
+            crm_sheet_cols={k: g(f"CRM_SHEET_COL_{k.upper()}",
+                                 g(f"CRM_SHEET_COL_{_old_col(k).upper()}", d))
                             for k, d in _crm_defaults()[1].items()},
             enable_writes=_bool(g("VACHO_ENABLE_WRITES")),
             meta_write_access_token=g("META_WRITE_ACCESS_TOKEN"),
@@ -222,11 +228,11 @@ class Settings:
         })
 
     def require_sensitive_data(self, today=None) -> dict:
-        """Reading conversations (patients, health) needs a written authorisation from the client:
+        """Reading conversations (personal and often sensitive data) needs a written authorisation from the client:
         SENSITIVE_DATA_AUTH="Who authorised|YYYY-MM-DD" in the client profile. Returns who and until
         when, plus the reminder every caller must show; raises if it is missing, malformed or expired."""
         from datetime import date
-        hint = ("Las conversaciones son datos sensibles (pacientes, salud). Antes de leerlas hace falta una "
+        hint = ("Las conversaciones son datos personales y a veces sensibles (por ejemplo, de salud). Antes de leerlas hace falta una "
                 "autorización por escrito de alguien con autoridad en el negocio del cliente (dueño o gerente), "
                 "con alcance y fecha de fin. Con ella firmada, agrega al perfil del cliente: "
                 "SENSITIVE_DATA_AUTH=Nombre de quien autoriza|AAAA-MM-DD")

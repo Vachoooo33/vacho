@@ -10,5 +10,5 @@ Responde en el idioma del usuario (español o inglés). Reply in the user's lang
 
 1. `campaigns_quick_view` (nivel `campaign` por defecto). Si `data_until` es anterior a ayer, avisa en una línea y ofrece `sync_data` antes de leer los números.
 2. Muestra una tabla corta por plataforma: nombre, inversión 7d / 15d / 30d, resultados 7d / 30d, costo por resultado 7d vs 30d y tendencia. Cada fila va en su unidad (`result_type`): una campaña de Meta que optimiza para ThruPlay sale en ThruPlays y costo por ThruPlay; una de alcance, en impresiones y CPM. Dilo en el encabezado de la fila y nunca sumes unidades distintas; el total de la plataforma compara solo conversaciones y leads, y `by_goal` va en una línea aparte. Máximo 10 filas, ordenadas por inversión; el resto en una línea.
-3. Debajo, solo lo que mueve la aguja (3 líneas como máximo): qué empeora (costo por resultado +20% o más), qué gasta sin resultados, qué mejora. Métrica de plataforma ≠ negocio: si hay CRM, ofrece `get_crm_funnel` para ver costo por paciente.
+3. Debajo, solo lo que mueve la aguja (3 líneas como máximo): qué empeora (costo por resultado +20% o más), qué gasta sin resultados, qué mejora. Métrica de plataforma ≠ negocio: si hay CRM, ofrece `get_real_cost` para ver el costo por resultado real del negocio.
 4. Nada de cambios desde aquí: si algo pide acción, propónla y espera el "sí".

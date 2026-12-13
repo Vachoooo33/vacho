@@ -23,7 +23,7 @@ Pregunta lo que falte, en un solo mensaje y con opciones cortas:
    - d) Una campaña. Si no sabe el ID, muéstrale las campañas con `get_google_ads_performance` y que elija.
 2. **Solo campañas activas hoy**, o también las que ya se pausaron dentro del periodo.
 3. **Periodo:** por defecto los últimos 30 días. Si hubo un cambio grande, como un cambio de estrategia o de campaña, sugiere empezar desde ese día.
-4. **Objetivo de negocio y qué cuenta como lead real:** por ejemplo, "citas de pacientes por WhatsApp o llamada". Sin esto no se puede juzgar si una conversión es buena.
+4. **Objetivo de negocio y qué cuenta como lead real:** por ejemplo, "citas agendadas por WhatsApp", "ventas en tienda" o "matrículas". Sin esto no se puede juzgar si una conversión es buena.
 
 Si la persona ya respondió algo de esto en su mensaje, no lo vuelvas a preguntar.
 
@@ -40,7 +40,7 @@ Escríbelo en este orden y sé breve:
 3. **Hallazgos por prioridad (alta → baja).** Por cada uno: qué pasa, la evidencia con números (gasto, conversiones, CPA, cuota de impresiones) y qué harías.
 4. **Lista de cambios** en una tabla: cambio · dónde (campaña o grupo) · por qué · impacto esperado · riesgo. Por ejemplo: negativas exactas, keywords nuevas en exacta, ajuste de presupuesto, titulares que faltan, horarios que excluir.
 5. **Explorar para crecer (siempre, aunque la cuenta esté sana):** 2 o 3 pruebas concretas para conseguir más citas. Usa los hallazgos `escala` y `alcance`, la cuota de impresiones y el plan del mes (`get_media_plan`): si el plan no se va a gastar y el presupuesto no es el límite, di qué demanda nueva abrir (keywords de servicios y sedes que faltan, concordancias, Demand Gen, Meta). Por cada prueba: hipótesis, cuánto del plan usarías y cómo sabrás si funcionó (citas que asisten, no clics).
-6. **Qué medir después:** el KPI de éxito, ligado al negocio (costo por cita o por paciente si hay CRM con `get_crm_funnel`), y en cuántos días revisar.
+6. **Qué medir después:** el KPI de éxito, ligado al negocio (costo por resultado real del negocio si hay CRM, con `get_real_cost`), y en cuántos días revisar.
 
 ## Reglas
 

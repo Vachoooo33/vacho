@@ -262,15 +262,6 @@ def crm_funnel(reg: Registry, client=None, date_range="last_30d", level="campaig
     return out
 
 
-REAL_KEYS = {"attended": "won", "attended_unknown": "won_unknown", "cost_per_attended": "cost_per_won",
-             "average_cost_per_attended": "average_cost_per_won"}
-
-
-def _generic(d: dict) -> dict:
-    """The store says `attended` (its first client was a clinic); outside it, the final step is `won`."""
-    return {REAL_KEYS.get(k, k): v for k, v in d.items()}
-
-
 def stage_names(s) -> dict:
     """The client's own words for the middle and final step (CRM_STAGE_NAMES="Agendó|Asistió",
     "Visitó|Compró", "Se inscribió|Se matriculó"…); generic ones by default."""
@@ -300,11 +291,7 @@ def real_cost(reg: Registry, client=None, month=None, level="adset", horizon=60)
         return d, d.replace(day=calendar.monthrange(d.year, d.month)[1])
 
     start, end = bounds(first)
-    out = _generic(reg.store.crm_funnel(s.client, start, end, level, cohort=True, horizon=horizon))
-    out["rows"] = [_generic(r) for r in out["rows"]]
-    out["totals"] = _generic(out["totals"])
-    out["data_quality"] = {("won_not_filled_pct" if k == "attended_not_filled_pct" else k): v
-                           for k, v in out["data_quality"].items()}
+    out = reg.store.crm_funnel(s.client, start, end, level, cohort=True, horizon=horizon)
     p_start, p_end = bounds((first - timedelta(days=1)).replace(day=1))
     try:
         prev = reg.store.crm_funnel(s.client, p_start, p_end, level, cohort=True, horizon=horizon)
@@ -314,10 +301,10 @@ def real_cost(reg: Registry, client=None, month=None, level="adset", horizon=60)
         by_origin = {r["origin"]: r for r in prev["rows"]}
         for r in out["rows"]:
             p = by_origin.get(r["origin"])
-            if p and p.get("cost_per_attended") is not None:
-                r["prev_cost_per_won"] = p["cost_per_attended"]
-        out["previous"] = {"month": p_start.strftime("%Y-%m"), "totals": _generic(prev["totals"]),
-                           "average_cost_per_won": prev.get("average_cost_per_attended")}
+            if p and p.get("cost_per_won") is not None:
+                r["prev_cost_per_won"] = p["cost_per_won"]
+        out["previous"] = {"month": p_start.strftime("%Y-%m"), "totals": prev["totals"],
+                           "average_cost_per_won": prev.get("average_cost_per_won")}
     out["stage_names"] = stage_names(s)
     out["month"] = start.strftime("%Y-%m")
     out["date_range"] = {"start": str(start), "end": str(end)}

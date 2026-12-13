@@ -9,7 +9,7 @@ import pytest
 from .test_store import FakeRegistry, syncer
 
 ROOT = Path(__file__).resolve().parents[1]
-SUBS = {"CLIENTE": "clinica_demo", "NIVEL": "ad", "DESDE": "2026-11-01",
+SUBS = {"CLIENTE": "cliente_demo", "NIVEL": "ad", "DESDE": "2026-11-01",
         "INI_ANT": "2026-11-21", "FIN_ANT": "2026-11-27", "INI": "2026-11-28", "FIN": "2026-12-07",
         "A_INI": "2026-12-01", "A_FIN": "2026-12-07", "B_INI": "2026-11-28", "B_FIN": "2026-11-30"}
 
@@ -50,9 +50,9 @@ def sql_blocks():
 def test_skill_sql_runs(sql, tmp_path):
     (tmp_path / "clients").mkdir()
     (tmp_path / ".env").write_text("VACHO_BACKFILL_DAYS=40\n")
-    (tmp_path / "clients/clinica_demo.env").write_text("META_ACCESS_TOKEN=t\nMETA_AD_ACCOUNT_ID=2\n")
+    (tmp_path / "clients/cliente_demo.env").write_text("META_ACCESS_TOKEN=t\nMETA_AD_ACCOUNT_ID=2\n")
     reg = FakeRegistry(tmp_path)
-    syncer(reg).sync("clinica_demo")
+    syncer(reg).sync("cliente_demo")
     for k in sorted(SUBS, key=len, reverse=True):
         sql = sql.replace(k, SUBS[k])
     out = reg.store.query(sql)

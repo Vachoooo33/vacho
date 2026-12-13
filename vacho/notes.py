@@ -502,5 +502,5 @@ def suggest(reg, client: str | None = None, days: int = 60, today: date | None =
     return {"client": s.client, "range": {"start": start.isoformat(), "end": last.isoformat()},
             "suggestions": out, "history": sources, "existing_notes": len(notes),
             "how": "Show each suggestion with its evidence, write the cause in plain words for the "
-                   "client (no names of people, no patient data), and save only the lines the user "
+                   "client (no names of people, no personal data), and save only the lines the user "
                    "approves with add_notes; then publish."}

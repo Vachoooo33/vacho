@@ -1,19 +1,19 @@
 """Response times per agent in Respond.io (read-only): `vacho atencion`.
 
-Question it answers: after the AI hands a patient to a person, and later each time the patient
+Question it answers: after the AI hands a contact to a person, and later each time the contact
 writes, how long until a person answers, and who answered? Per agent, per shift and per weekday,
 for the contacts created in a date range.
 
 Privacy (health data): message text is read in memory only to spot the AI's hand-off phrase and is
-never stored or printed. The report has contact ids (so the clinic can open them in Respond.io),
-times, and agent names from Respond.io; no patient names, phones or message text.
+never stored or printed. The report has contact ids (so the business can open them in Respond.io),
+times, and agent names from Respond.io; no contact names, phones or message text.
 
 Definitions
 - Hand-off wait: from the AI message that hands over (`CRM_HANDOFF_TEXT`, default "en breve le
   brindamos") to the first message sent by a person. Counted for the person who answered.
-- Reply wait: once a person has answered, each time the patient writes again (the first message of
+- Reply wait: once a person has answered, each time the contact writes again (the first message of
   a run), until the next message from a person. If the AI or a workflow answers first, that wait
-  is not counted (the patient was attended).
+  is not counted (the contact was answered).
 - Unanswered: a wait with no answer from a person, older than 24 h when the report runs. Counted
   for the agent the contact is assigned to now.
 - Messages sent from the WhatsApp app or Messenger itself (source "echo") count as a person
@@ -96,7 +96,7 @@ def waits(messages: list[dict], handoff: str = DEFAULT_HANDOFF) -> list[dict]:
                 if open_w is None or open_w["type"] != "handoff":
                     open_w = {"type": "handoff", "start": t, "end": None, "user": None}
             elif open_w and open_w["type"] == "reply":
-                open_w = None  # the AI answered the patient: not a person's wait
+                open_w = None  # the AI answered the contact: not a person's wait
         elif k == "contact":
             if human_seen and open_w is None:
                 open_w = {"type": "reply", "start": t, "end": None, "user": None}
@@ -200,7 +200,7 @@ def markdown(rep: dict, client: str) -> str:
          "## Por agente: derivación (la IA pasa el caso → primer mensaje de una persona)", h.format("Agente")]
     for a, v in rep["por_agente"].items():
         L.append("| " + " | ".join([a] + _fmt(v["derivacion"])) + " |")
-    L += ["", "## Por agente: respuesta (el paciente vuelve a escribir → una persona responde)", h.format("Agente")]
+    L += ["", "## Por agente: respuesta (el contacto vuelve a escribir → una persona responde)", h.format("Agente")]
     for a, v in rep["por_agente"].items():
         L.append("| " + " | ".join([a] + _fmt(v["respuesta"])) + " |")
     L += ["", "## Por turno (derivación + respuesta)", h.format("Turno")]
@@ -230,7 +230,7 @@ def markdown(rep: dict, client: str) -> str:
         L.append(f"| {r['contacto']} | {r['tipo']} | {r['inicio']} | {r['horas']} | {r['respondio']} |")
     L += ["", "## Cómo se mide",
           "- **Derivación:** desde el mensaje de la IA que pasa el caso (frase de `CRM_HANDOFF_TEXT`) hasta el primer mensaje de una persona.",
-          "- **Respuesta:** cuando el paciente vuelve a escribir después de que una persona ya respondió, hasta la siguiente respuesta de una persona. Si antes contesta la IA o un flujo, esa espera no se cuenta.",
+          "- **Respuesta:** cuando el contacto vuelve a escribir después de que una persona ya respondió, hasta la siguiente respuesta de una persona. Si antes contesta la IA o un flujo, esa espera no se cuenta.",
           "- Tiempo de reloj, sin descontar horas fuera de turno. Turnos: madrugada 00–07, mañana 07–13, tarde 13–19, noche 19–24.",
           "- Se cuenta para quien respondió. Las esperas sin respuesta van al agente asignado hoy.",
           "- Solo contactos creados en el rango. No incluye llamadas.", ""]
@@ -261,7 +261,7 @@ def run(reg, client: str | None, start: date, end: date, out_dir: Path | None = 
 # contact is stored or published: only counts, a median and percentages.
 WEEKLY_BACKFILL = 4      # weeks computed the first time
 WEEKLY_MAX = 8           # weeks the portal shows
-SILENCE_H = 24           # the patient did not answer an outgoing message for this long
+SILENCE_H = 24           # the contact did not answer an outgoing message for this long
 FOLLOW_H = 12            # an outgoing message this long after the silence started is a follow-up
 RECONTACT_H = 2          # we wrote again this long after our last message, with no reply between
 FINAL_DAYS = 8           # a week is final this many days after its Sunday (silences had time)
@@ -278,10 +278,10 @@ def week_metrics(convs: list[list[dict]], handoff: str = DEFAULT_HANDOFF, now: f
                  booked: list[bool] | None = None) -> dict:
     """Aggregates for one week's conversations. Text is only matched for the hand-off phrase.
     Silences count contacts, not pauses: a contact that went SILENCE_H hours without answering us
-    and never booked (`booked[i]`, from the appointments sheet). Followed = we wrote again FOLLOW_H
+    and never booked (`booked[i]`, from the outcomes sheet). Followed = we wrote again FOLLOW_H
     hours or more after one of its silences started.
-    Re-contacted = we wrote again RECONTACT_H hours or more after our last message, with no patient
-    message between (a "¿sigues ahí?", by a person or the bot); reactivated = the patient wrote back
+    Re-contacted = we wrote again RECONTACT_H hours or more after our last message, with no contact
+    message between (a "¿sigues ahí?", by a person or the bot); reactivated = the contact wrote back
     after one of those. Both count contacts once, booked or not."""
     now = now if now is not None else datetime.now(timezone.utc).timestamp()
     greeted = replied = silences = followed = unanswered = recontacted = reactivated = 0
@@ -297,13 +297,13 @@ def week_metrics(convs: list[list[dict]], handoff: str = DEFAULT_HANDOFF, now: f
                 unanswered += now - w["start"] > STALE_H * 3600
             elif w["type"] == "handoff":
                 handoffs.append((w["end"] - w["start"]) / 60)
-        # re-contact: an outgoing message RECONTACT_H+ hours after the previous one, nothing from the patient between
+        # re-contact: an outgoing message RECONTACT_H+ hours after the previous one, nothing from the contact between
         rc = [i for i in range(1, len(msgs)) if msgs[i][1] != "contact" and msgs[i - 1][1] != "contact"
               and msgs[i][0] - msgs[i - 1][0] >= RECONTACT_H * 3600]
         if rc:
             recontacted += 1
             reactivated += any(k == "contact" for _, k in msgs[rc[0] + 1:])
-        # silence: after an outgoing message, no patient message for SILENCE_H hours (once per contact)
+        # silence: after an outgoing message, no contact message for SILENCE_H hours (once per contact)
         if booked is not None and ci < len(booked) and booked[ci]:
             continue
         went_silent = was_followed = False

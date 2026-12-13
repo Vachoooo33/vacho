@@ -30,7 +30,7 @@ from .errors import InputError
 
 TOP = 25
 WEAK_QS = 4
-# Queries that usually mean research, jobs or freebies, not a patient or buyer. Hints only.
+# Queries that usually mean research, jobs or freebies, not a customer. Hints only.
 INFO_HINTS = ("gratis", "trabajo", "empleo", "sueldo", "salario", "curso", "pdf", "que es",
               "definicion", "wikipedia", "casero", "remedio", "sintomas", "como se cura",
               "como curar", "tesis", "practicas", "convocatoria")
@@ -267,7 +267,7 @@ def analyze(data: dict, min_spend: float | None = None, top: int = TOP) -> dict:
                 "Ya aparece en casi todas sus búsquedas y el presupuesto no la limita: más presupuesto "
                 "no trae más volumen. Para gastar el plan o crecer, explora demanda nueva: keywords de "
                 "servicios y sedes que no cubre, concordancia de frase o amplia con negativas, otra "
-                "línea (Demand Gen, Meta). Mide cada prueba en citas, no en clics.")
+                "línea (Demand Gen, Meta). Mide cada prueba en resultados del negocio (CRM), no en clics.")
 
     # Search terms: waste and opportunities
     terms = _ok(data, "search_terms")
@@ -292,7 +292,7 @@ def analyze(data: dict, min_spend: float | None = None, top: int = TOP) -> dict:
         add("terminos", "media", "Búsquedas que parecen informativas o de empleo",
             {"cost": round(sum(v["cost"] for _, v in info), 2),
              "terms": [{"term": k, **where.get(k, {}), **v} for k, v in info[:TOP]]},
-            "Candidatas a negativas. Confirma el contexto: en salud, 'síntomas' a veces sí es paciente.")
+            "Candidatas a negativas. Confirma el contexto: en salud, 'síntomas' a veces sí es un cliente.")
     existing = {_norm(r.get("ad_group_criterion.keyword.text")) for r in _ok(data, "keyword_texts")
                 if not r.get("ad_group_criterion.negative")}
     winners = sorted(([k, v] for k, v in by_term.items()
@@ -376,7 +376,7 @@ def analyze(data: dict, min_spend: float | None = None, top: int = TOP) -> dict:
     findings.sort(key=lambda f: order[f["severity"]])
     errors = {k: v["error"] for k, v in data.items() if isinstance(v, dict) and "error" in v}
     notes = ["Solo lectura: nada se cambió en la cuenta.",
-             "La meta final son citas que asisten y dejan margen, no conversiones de plataforma: cruza "
+             "La meta final son resultados reales del negocio que dejan margen, no conversiones de plataforma: cruza "
              "con get_crm_funnel cuando el CRM esté conectado.",
              f"Umbral de gasto para marcar algo: {floor} {currency or ''}".strip() + "."]
     if t["conversions"] < 30:

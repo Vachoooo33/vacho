@@ -262,6 +262,45 @@ def crm_funnel(reg: Registry, client=None, date_range="last_30d", level="campaig
     return out
 
 
+def patient_cost(reg: Registry, client=None, month=None, level="adset", horizon=60) -> dict:
+    """Cost per attended patient per ad set (or campaign/ad) for one month's leads (cohort), with
+    the previous month beside it and a verdict against the account's own average."""
+    import calendar
+    from datetime import date, timedelta
+    from .errors import InputError
+    s = reg.settings(client)
+    if month:
+        try:
+            y, m = (int(x) for x in month.split("-"))
+            first = date(y, m, 1)
+        except ValueError:
+            raise InputError("month must be YYYY-MM.") from None
+    else:
+        first = (date.today().replace(day=1) - timedelta(days=1)).replace(day=1)
+
+    def bounds(d):
+        return d, d.replace(day=calendar.monthrange(d.year, d.month)[1])
+
+    start, end = bounds(first)
+    out = reg.store.crm_funnel(s.client, start, end, level, cohort=True, horizon=horizon)
+    p_start, p_end = bounds((first - timedelta(days=1)).replace(day=1))
+    try:
+        prev = reg.store.crm_funnel(s.client, p_start, p_end, level, cohort=True, horizon=horizon)
+    except Exception:  # noqa: BLE001 — no CRM data that month: just no comparison
+        prev = None
+    if prev:
+        by_origin = {r["origin"]: r for r in prev["rows"]}
+        for r in out["rows"]:
+            p = by_origin.get(r["origin"])
+            if p and p.get("cost_per_attended") is not None:
+                r["prev_cost_per_attended"] = p["cost_per_attended"]
+        out["previous"] = {"month": p_start.strftime("%Y-%m"), "totals": prev["totals"],
+                           "average_cost_per_attended": prev.get("average_cost_per_attended")}
+    out["month"] = start.strftime("%Y-%m")
+    out["date_range"] = {"start": str(start), "end": str(end)}
+    return out
+
+
 def query_data(reg: Registry, sql: str, max_rows=200) -> dict:
     return reg.store.query(sql, max_rows)
 

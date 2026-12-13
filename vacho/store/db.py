@@ -76,6 +76,8 @@ CREATE TABLE IF NOT EXISTS attention_weekly (
 );
 ALTER TABLE attention_weekly ADD COLUMN IF NOT EXISTS recontacted INTEGER;
 ALTER TABLE attention_weekly ADD COLUMN IF NOT EXISTS reactivated_pct INTEGER;
+ALTER TABLE crm_appointments ADD COLUMN IF NOT EXISTS kind VARCHAR;
+ALTER TABLE crm_appointments ADD COLUMN IF NOT EXISTS amount DOUBLE;
 CREATE TABLE IF NOT EXISTS sync_runs (
   client VARCHAR, platform VARCHAR, start_date DATE, end_date DATE, rows BIGINT,
   status VARCHAR, error VARCHAR, started_at TIMESTAMP, finished_at TIMESTAMP
@@ -100,7 +102,7 @@ CRM_COLS = {
                      "campaign_name", "adset_name", "ad_name", "synced_at"],
     "crm_appointments": ["client", "row_num", "date", "contact_key", "branch", "reason",
                          "origin_note", "confirm_status", "booked", "attended", "first_visit",
-                         "synced_at"],
+                         "synced_at", "kind", "amount"],
 }
 GA4_COLS = ["client", "property_id", "date", "source", "medium", "campaign", "campaign_id",
             "sessions", "users", "key_events", "extra", "synced_at"]
@@ -447,9 +449,13 @@ class Store:
                                WHERE client = ?""", [client]).fetchall()[0]
         return "adset" if n[0] else "campaign" if n[1] else None
 
-    def crm_funnel(self, client: str, start: date, end: date, level: str = "campaign") -> dict:
+    def crm_funnel(self, client: str, start: date, end: date, level: str = "campaign",
+                   cohort: bool = False, horizon: int = 60) -> dict:
         """Leads (Respond.io), appointments and attended patients (sheet) and Meta spend per
-        origin name. Joins by name because the CRM stores names, not ids."""
+        origin name. Joins by name because the CRM stores names, not ids.
+        cohort=True: the leads created in the range and what those same people did within `horizon`
+        days of becoming a lead (booked, attended, revenue), counted once per person; spend is the
+        range's. That is the cost per patient of each ad set, comparable month to month."""
         from ..sources.crm import norm_text
 
         if level not in LEVELS:
@@ -462,17 +468,35 @@ class Store:
                 SELECT {col}, count(*) FROM crm_contacts
                 WHERE client = ? AND created_date BETWEEN ? AND ? GROUP BY 1""",
                 [client, start, end]).fetchall()
-            appts = con.execute(f"""
-                WITH c AS (SELECT contact_key, arg_max({col}, created_date) AS origin
-                           FROM crm_contacts WHERE client = ? AND contact_key IS NOT NULL
-                           GROUP BY 1)
-                SELECT CASE WHEN c.contact_key IS NULL THEN '__unmatched' ELSE c.origin END,
-                       count(*), count(*) FILTER (WHERE a.booked IS NOT FALSE),
-                       count(*) FILTER (WHERE a.attended),
-                       count(*) FILTER (WHERE a.attended IS NULL)
-                FROM crm_appointments a LEFT JOIN c USING (contact_key)
-                WHERE a.client = ? AND a.date BETWEEN ? AND ? GROUP BY 1""",
-                [client, client, start, end]).fetchall()
+            if cohort:  # what this range's leads did afterwards, once per person
+                appts = con.execute(f"""
+                    WITH c AS (SELECT contact_key, min(created_date) AS created,
+                                      arg_max({col}, created_date) AS origin
+                               FROM crm_contacts WHERE client = ? AND contact_key IS NOT NULL
+                                 AND created_date BETWEEN ? AND ? GROUP BY 1)
+                    SELECT c.origin, count(*),
+                           count(DISTINCT a.contact_key) FILTER (WHERE a.booked IS NOT FALSE),
+                           count(DISTINCT a.contact_key) FILTER (WHERE a.attended),
+                           count(*) FILTER (WHERE a.attended IS NULL),
+                           sum(a.amount) FILTER (WHERE a.attended IS NOT FALSE), count(a.amount)
+                    FROM crm_appointments a JOIN c USING (contact_key)
+                    WHERE a.client = ? AND a.date BETWEEN c.created AND c.created + CAST(? AS INTEGER)
+                    GROUP BY 1""", [client, start, end, client, horizon]).fetchall()
+            else:
+                appts = con.execute(f"""
+                    WITH c AS (SELECT contact_key, arg_max({col}, created_date) AS origin
+                               FROM crm_contacts WHERE client = ? AND contact_key IS NOT NULL
+                               GROUP BY 1)
+                    SELECT CASE WHEN c.contact_key IS NULL THEN '__unmatched' ELSE c.origin END,
+                           count(*), count(*) FILTER (WHERE a.booked IS NOT FALSE),
+                           count(*) FILTER (WHERE a.attended),
+                           count(*) FILTER (WHERE a.attended IS NULL),
+                           sum(a.amount) FILTER (WHERE a.attended IS NOT FALSE), count(a.amount)
+                    FROM crm_appointments a LEFT JOIN c USING (contact_key)
+                    WHERE a.client = ? AND a.date BETWEEN ? AND ? GROUP BY 1""",
+                    [client, client, start, end]).fetchall()
+            appt_until = con.execute("SELECT max(date) FROM crm_appointments WHERE client = ?",
+                                     [client]).fetchall()[0][0]
             spend = con.execute(f"""
                 SELECT {col}, sum(spend), any_value(currency) FROM fact_daily
                 WHERE client = ? AND platform = 'meta' AND level = ? AND date BETWEEN ? AND ?
@@ -527,7 +551,7 @@ class Store:
                      "__no_origin": "(sin origen de anuncio)"}.get(key, name)
             r = rows.setdefault(key, {"origin": label.strip(), "spend": 0.0, "leads": 0,
                                       "appointments": 0, "booked": 0, "attended": 0,
-                                      "attended_unknown": 0})
+                                      "attended_unknown": 0, "revenue": 0.0, "with_amount": 0})
             if up and "parent" not in r:
                 r["parent"] = parents.get(key)
             if meta_name:  # show the name as it is in Meta Ads Manager
@@ -536,26 +560,38 @@ class Store:
         currency = None
         for name, n in leads:
             row(name)["leads"] += n
-        for name, n, booked, att, unk in appts:
+        for name, n, booked, att, unk, rev, n_amount in appts:
             r = row(name)
             r["appointments"] += n
             r["booked"] += booked
             r["attended"] += att
             r["attended_unknown"] += unk
+            r["revenue"] += rev or 0
+            r["with_amount"] += n_amount
         for name, sp, cur in spend:
             row(name, meta_name=True)["spend"] += sp or 0
             currency = currency or cur
         div = lambda a, b: round(a / b, 2) if b else None  # noqa: E731
+        has_revenue = any(r["with_amount"] for r in rows.values())
         out = []
         for r in rows.values():
             r["spend"] = round(r["spend"], 2)
             r["cost_per_lead"] = div(r["spend"], r["leads"])
             r["cost_per_booked"] = div(r["spend"], r["booked"])
             r["cost_per_attended"] = div(r["spend"], r["attended"])
+            if has_revenue:
+                r["revenue"] = round(r["revenue"], 2)
+                r["roas"] = div(r["revenue"], r["spend"])
+            else:
+                r.pop("revenue")
+                r.pop("with_amount")
             out.append(r)
         out.sort(key=lambda r: (-r["spend"], -r["booked"]))
         tot = {k: sum(r[k] for r in out) for k in ("leads", "appointments", "booked", "attended",
                                                     "attended_unknown")}
+        if has_revenue:
+            tot["revenue"] = round(sum(r["revenue"] for r in out), 2)
+            tot["roas"] = div(tot["revenue"], sum(r["spend"] for r in out))
         tot["spend"] = round(sum(r["spend"] for r in out), 2)
         tot.update(cost_per_lead=div(tot["spend"], tot["leads"]),
                    cost_per_booked=div(tot["spend"], tot["booked"]),
@@ -563,8 +599,11 @@ class Store:
         no_origin = rows.get("__no_origin", {})
         unmatched = rows.get("__unmatched", {})
         spend_only = [r["origin"] for r in out if r["spend"] and not (r["leads"] or r["booked"])]
+        extra: dict = {}
+        if cohort:
+            extra = patient_verdicts(out, tot, end, horizon, appt_until)
         return {
-            "client": client, "level": level, "currency": currency, "totals": tot, "rows": out,
+            "client": client, "level": level, "currency": currency, "totals": tot, "rows": out, **extra,
             "data_quality": {
                 "leads_without_origin_pct": div(100 * no_origin.get("leads", 0), tot["leads"]),
                 "appointments_not_found_in_respondio_pct":
@@ -572,13 +611,13 @@ class Store:
                 "attended_not_filled_pct": div(100 * tot["attended_unknown"], tot["appointments"]),
                 "names_with_spend_but_no_crm_match": spend_only[:20],
             },
-            "notes": ["Leads are counted by contact creation date and appointments by the sheet "
+            "notes": ["Spend is Meta only and is matched to the CRM by name (case and accents "
+                      "ignored); renamed ads break the match, see names_with_spend_but_no_crm_match."] + ([] if cohort else [
+                      "Leads are counted by contact creation date and appointments by the sheet "
                       "date, both inside the range: a lead from late last month that booked this "
                       "month counts here as a booking, not as a lead.",
-                      "Spend is Meta only and is matched to the CRM by name (case and accents "
-                      "ignored); renamed ads break the match, see names_with_spend_but_no_crm_match.",
                       "booked = sheet rows not marked 'no' in the booked column; attended = rows "
-                      "marked yes."],
+                      "marked yes."]),
         }
 
     def export(self, client: str, table: str, start: date, end: date, fmt: str = "csv") -> dict:
@@ -651,3 +690,51 @@ def _apply_goals(rows: list[dict], totals: list[dict], goals: dict) -> None:
                             **({"per": 1000} if k == "impressions" else {}),
                             **({"incomplete": True} if u["unknown"] else {})}
                         for k, u in by_unit.items()}
+
+
+MIN_PATIENTS = 3  # fewer attended patients than this: too few to compare an ad set
+VERDICTS = {
+    "better": "cuesta 20% o menos que el promedio por paciente",
+    "in_line": "dentro de ±25% del promedio por paciente",
+    "costlier": "cuesta 25% o más que el promedio por paciente",
+    "no_patients": "gastó 2 pacientes promedio o más y no trajo ninguno",
+    "small_sample": f"menos de {MIN_PATIENTS} pacientes: muy pocos para comparar",
+}
+
+
+def patient_verdicts(rows: list[dict], tot: dict, end: date, horizon: int, appt_until) -> dict:
+    """One verdict per ad set (or campaign/ad) of a cohort funnel against the account's own cost per
+    attended patient. A verdict is a reading, never an action: pausing is the user's call."""
+    from datetime import timedelta
+    paid = [r for r in rows if r["spend"] > 0 and not r["origin"].startswith("(")]
+    sp, att = sum(r["spend"] for r in paid), sum(r["attended"] for r in paid)
+    avg = round(sp / att, 2) if att else None
+    for r in paid:
+        cpa = r["cost_per_attended"]
+        if avg is None:
+            r["verdict"] = "small_sample"
+        elif r["attended"] == 0:
+            r["verdict"] = "no_patients" if r["spend"] >= 2 * avg else "small_sample"
+        elif r["attended"] < MIN_PATIENTS:
+            r["verdict"] = "small_sample"
+        else:
+            ratio = cpa / avg
+            r["verdict"] = "better" if ratio <= 0.8 else "costlier" if ratio >= 1.25 else "in_line"
+        if avg and cpa:
+            r["vs_average_pct"] = round(100 * (cpa - avg) / avg, 1)
+    matured_on = end + timedelta(days=horizon)
+    maturing = None
+    if appt_until is None or appt_until < matured_on:
+        maturing = {"complete_on": str(matured_on), "appointments_until": str(appt_until) if appt_until else None,
+                    "note": f"Las citas de estos leads se cuentan hasta {horizon} días después de que escribieron; "
+                            "algunas todavía no llegan, así que pacientes e ingresos van a subir."}
+    unknown = tot.get("attended_unknown", 0)
+    return {"mode": "cohort", "horizon_days": horizon, "average_cost_per_attended": avg,
+            "maturing": maturing, "verdict_legend": VERDICTS,
+            "cohort_notes": [
+                f"Cohort: leads created in the range and what those same people did within {horizon} days "
+                "(booked and attended counted once per person; revenue = MONTO of visits not marked as no-show); "
+                "spend is the range's Meta spend.",
+                "Verdicts compare each ad set's cost per attended patient with the account's own average; "
+                "they are a reading, not an action: propose, and pause only with the user's yes.",
+            ] + ([f"{unknown} appointments have 'acudió' empty: attended may be undercounted."] if unknown else [])}

@@ -1,0 +1,98 @@
+"""Cost per attended patient per ad set for a month's leads (cohort), with a verdict per ad set."""
+
+from datetime import date, timedelta
+
+import pytest
+
+from vacho import tools
+from vacho.sources.crm import parse_amount, sheet_rows
+
+from .test_crm import SECRET
+from .test_store import FakeRegistry, home, syncer  # noqa: F401  (fixture)
+
+
+def seed(home, amounts=True):
+    """Nov 2026 leads: Wave1 S/600, 6 patients (one came twice); Wave2 S/900, 3 patients; Wave3 S/450, none.
+    Noise that must not count: an October lead who came in November, a November lead who came 70 days
+    later, a November lead who booked but did not come. October: Wave1 S/500, 1 patient."""
+    reg = FakeRegistry(home)
+    syncer(reg).sync("clinica_demo")
+    n = [0]
+
+    def lead(adset, created, visits=(), booked_only=False):
+        n[0] += 1
+        key = f"k{n[0]:04d}"
+        con.execute("INSERT INTO crm_contacts VALUES ('clinica_demo', ?, ?, ?, 'Agendado', 'AON', ?, NULL, now())",
+                    [str(n[0]), key, created, adset])
+        for i, d in enumerate(visits):
+            con.execute("INSERT INTO crm_appointments VALUES ('clinica_demo', ?, ?, ?, NULL, NULL, NULL, NULL, "
+                        "TRUE, ?, NULL, now(), 'consulta', ?)",
+                        [n[0] * 10 + i, d, key, not booked_only, 100.0 if amounts else None])
+
+    with reg.store.connect() as con:
+        con.execute("DELETE FROM fact_daily WHERE level = 'adset'")
+        for name, sid, spend, day in (("Wave1", "s1", 600, date(2026, 11, 10)), ("Wave2", "s2", 900, date(2026, 11, 10)),
+                                      ("Wave3", "s3", 450, date(2026, 11, 10)), ("Wave1", "s1", 500, date(2026, 10, 10))):
+            con.execute(f"""INSERT INTO fact_daily SELECT * REPLACE ('{sid}' AS entity_id, '{sid}' AS adset_id,
+                            '{name}' AS adset_name, '{name}' AS entity_name, {spend} AS spend, DATE '{day}' AS date)
+                            FROM fact_daily WHERE level = 'ad' LIMIT 1""")
+            con.execute("UPDATE fact_daily SET level = 'adset', entity_kind = 'adset' WHERE entity_id = ? AND date = ?",
+                        [sid, day])
+        d = date(2026, 11, 5)
+        for i in range(6):
+            lead("Wave1", d, [d + timedelta(days=3)] + ([d + timedelta(days=20)] if i == 0 else []))
+        for _ in range(4):
+            lead("Wave1", d)
+        for i in range(10):
+            lead("Wave2", d, [d + timedelta(days=5)] if i < 3 else [])
+        lead("Wave2", d, [d + timedelta(days=2)], booked_only=True)
+        for _ in range(8):
+            lead("Wave3", d)
+        lead("Wave3", d, [d + timedelta(days=70)])               # outside the 60-day horizon
+        lead("Wave1", date(2026, 10, 20), [date(2026, 11, 8)])   # October's cohort
+    return reg
+
+
+def test_cost_per_patient_by_ad_set_with_verdicts(home):
+    out = tools.patient_cost(seed(home), "clinica_demo", "2026-11")
+    rows = {r["origin"]: r for r in out["rows"]}
+    w1, w2, w3 = rows["Wave1"], rows["Wave2"], rows["Wave3"]
+    assert (w1["leads"], w1["attended"], w1["cost_per_attended"]) == (10, 6, 100.0)  # the repeat visit counts once
+    assert (w2["leads"], w2["booked"], w2["attended"], w2["cost_per_attended"]) == (11, 4, 3, 300.0)
+    assert (w3["leads"], w3["attended"]) == (9, 0)
+    assert out["average_cost_per_attended"] == round(1950 / 9, 2)
+    assert (w1["verdict"], w2["verdict"], w3["verdict"]) == ("better", "costlier", "no_patients")
+    assert w1["revenue"] == 700.0 and w1["roas"] == round(700 / 600, 2)
+    assert out["totals"]["revenue"] == 1000.0  # Wave1 7 visits + Wave2 3; the no-show's MONTO doesn't count
+    assert out["maturing"]["complete_on"] == "2027-01-29"
+    assert out["month"] == "2026-11" and out["previous"]["month"] == "2026-10"
+    assert w1["prev_cost_per_attended"] == 500.0  # October: S/500 and one patient
+
+
+def test_small_sample_and_no_revenue_column(home):
+    out = tools.patient_cost(seed(home, amounts=False), "clinica_demo", "2026-11", horizon=4)
+    rows = {r["origin"]: r for r in out["rows"]}
+    assert rows["Wave1"]["attended"] == 6 and rows["Wave2"]["attended"] == 0  # Wave2 came on day 5
+    assert rows["Wave2"]["verdict"] == "no_patients" and "revenue" not in rows["Wave1"] and "roas" not in out["totals"]
+
+
+def test_month_must_be_well_formed(home):
+    from vacho.errors import InputError
+    with pytest.raises(InputError):
+        tools.patient_cost(seed(home), "clinica_demo", "noviembre")
+
+
+def test_sheet_reads_tipo_and_monto():
+    values = [["FECHA", "NÚMERO", "¿PROGRAMÓ?", "¿ACUDIÓ?", "TIPO", "MONTO"],
+              ["04/12/2026", "900100100", "SI", "SI", "Tratamiento", "S/ 1,250.00"],
+              ["05/12/2026", "900200200", "SI", "NO", "Consulta", ""]]
+    rows, info = sheet_rows("c", values, {"date": "=fecha", "phone": "numero", "booked": "programo",
+                                          "attended": "acudio", "kind": "=tipo", "amount": "monto"}, SECRET, None)
+    assert [(r["kind"], r["amount"]) for r in rows] == [("tratamiento", 1250.0), ("consulta", None)]
+
+
+@pytest.mark.parametrize("raw, value", [("S/ 1,250.50", 1250.5), ("1.250,50", 1250.5), ("S/. 80", 80.0),
+                                        ("350", 350.0), ("1,250", 1250.0), ("80,5", 80.5), ("", None),
+                                        ("no pagó", None), ("-5", None)])
+def test_parse_amount(raw, value):
+    assert parse_amount(raw) == value

@@ -46,13 +46,36 @@ DEFAULT_ORIGIN_FIELDS = {"campaign": "Campaña origen", "adset": "Conjunto orige
 DEFAULT_SHEET_COLS = {"date": "=fecha", "phone": "numero", "booked": "programo",
                       "attended": "acudio", "branch": "sede", "reason": "consulto",
                       "origin_note": "video", "confirm_status": "confirma",
-                      "first_visit": "primera revision"}
+                      "first_visit": "primera revision", "kind": "=tipo", "amount": "monto"}
 REQUIRED_SHEET_COLS = ("date", "phone")
 YES = {"si", "s", "yes", "y", "x", "1", "true", "asistio", "acudio"}
 NO = {"no", "n", "0", "false"}
 
 
 # ---- normalisation -------------------------------------------------------------------
+def parse_amount(v) -> float | None:
+    """Money as typed in a sheet: "S/ 1,250.50", "1.250,50", "350", "S/. 80" → float; empty or text → None.
+    With both separators the last one is the decimal; a lone separator followed by exactly 3 digits
+    is a thousands separator."""
+    s = re.sub(r"[^0-9,.\-]", "", str(v or "")).strip(".,")  # "S/. 80": the dot belongs to the currency
+    if not re.search(r"\d", s):
+        return None
+    if "," in s and "." in s:
+        dec = "," if s.rfind(",") > s.rfind(".") else "."
+        s = s.replace("." if dec == "," else ",", "").replace(",", ".")
+    elif "," in s or "." in s:
+        sep = "," if "," in s else "."
+        head, _, tail = s.rpartition(sep)
+        s = s.replace(sep, "") if len(tail) == 3 and s.count(sep) >= 1 and head else s.replace(sep, ".")
+        if s.count(".") > 1:
+            return None
+    try:
+        n = float(s)
+    except ValueError:
+        return None
+    return n if 0 <= n < 1e9 else None
+
+
 def norm_text(v) -> str:
     """Lowercase, no accents, punctuation → spaces, single spaces."""
     s = unicodedata.normalize("NFKD", str(v or "")).encode("ascii", "ignore").decode()
@@ -449,7 +472,8 @@ def sheet_rows(client: str, values: list[list[str]], wanted: dict[str, str], sec
                     "origin_note": cell("origin_note").strip() or None,
                     "confirm_status": cell("confirm_status").strip() or None,
                     "booked": yes_no(cell("booked")), "attended": yes_no(cell("attended")),
-                    "first_visit": parse_day(cell("first_visit"), order), "synced_at": synced})
+                    "first_visit": parse_day(cell("first_visit"), order), "synced_at": synced,
+                    "kind": (norm_text(cell("kind"))[:40] or None), "amount": parse_amount(cell("amount"))})
     return out, {"header_row": head + 1, "columns_found": sorted(cols),
                  "columns_missing": sorted(set(wanted) - set(cols)), "rows_without_date": skipped,
                  "date_order": order, "date_order_from": how}

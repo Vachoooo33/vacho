@@ -391,7 +391,7 @@ def test_bookings_cost_per_appointment_by_adset_and_week(home):
         con.execute("INSERT INTO crm_contacts VALUES ('clinica_demo','c1','k1',?,'Agendado','Navidad_WA',"
                     "'lima 25-44',NULL,now())", [date(2026, 12, 2)])
         con.executemany("INSERT INTO crm_appointments VALUES ('clinica_demo',?,?,?,NULL,NULL,NULL,NULL,?,?,"
-                        "NULL,now())",
+                        "NULL,now(),NULL,NULL)",
                         [(1, date(2026, 12, 3), "k1", True, True),
                          (2, date(2026, 12, 4), "k9", True, None)])  # not in Respond.io
     b = publish.build_workspace(reg, "clinica_demo", days=14)["workspace"]["bookings"]
@@ -411,7 +411,7 @@ def test_bookings_fall_back_to_campaigns_when_the_crm_has_no_ad_set(home):
         con.execute("INSERT INTO crm_contacts VALUES ('clinica_demo','c1','k1',?,'Agendado','Navidad_WA',"
                     "NULL,NULL,now())", [date(2026, 12, 2)])
         con.execute("INSERT INTO crm_appointments VALUES ('clinica_demo',1,?,'k1',NULL,NULL,NULL,NULL,true,"
-                    "true,NULL,now())", [date(2026, 12, 3)])
+                    "true,NULL,now(),NULL,NULL)", [date(2026, 12, 3)])
     b = publish.build_workspace(reg, "clinica_demo", days=14)["workspace"]["bookings"]
     assert b["level"] == "campaign" and "parents" not in b
     assert any(r[3] == 1 for r in b["weeks"][0]["rows"])

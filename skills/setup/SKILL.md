@@ -35,11 +35,16 @@ Si esa carpeta es un repo de git, comprueba que `.env`, `clients/` y `data/` est
 
 Pregunta el nombre corto del cliente (minúsculas, números, `_` o `-`; por ejemplo `clinica_sur`). Copia `${CLAUDE_PLUGIN_ROOT}/clients/_template.env.example` a `${user_config.vacho_home}/clients/<cliente>.env` y pide al usuario que **lo abra y lo complete él mismo**. Explica qué va en cada bloque:
 
+Sigue `${CLAUDE_PLUGIN_ROOT}/docs/CONECTAR.md`: es la guía para quien conecta por primera vez, con cada clic. Ve en este orden y una parte a la vez; con solo Meta ya funciona:
+
 | Plataforma | Qué crear | Permiso mínimo |
 |---|---|---|
-| Meta | System User en Business Manager con la cuenta publicitaria asignada; token de larga duración | Solo `ads_read` (nunca `ads_management` para leer). Los tokens de System User no vencen. |
-| GA4 | Service account en Google Cloud; descargar su JSON a una carpeta fuera de git | Su correo como **Lector** en la propiedad de GA4 |
-| Google Ads | Developer token del MCC, cliente OAuth y refresh token | Usuario con acceso de **solo lectura** a la cuenta. Publica la app OAuth (modo Testing hace vencer el refresh token a los 7 días). |
+| Meta | App (caso de uso API de marketing, sin publicar) + usuario del sistema rol Empleado con la cuenta publicitaria; token sin caducidad | Cuenta: solo «Ver rendimiento». Token: solo `ads_read` (nunca `ads_management` para leer). |
+| GA4 | Proyecto de Google Cloud con Analytics Data API, login publicado (Externo) y cliente «App de escritorio» en `secrets/google-oauth-client.json`; luego `vacho google-auth --only ga4` | El usuario de Google como **Lector** en la propiedad. `GA4_CREDENTIALS_FILE` vacío. |
+| Google Ads | Mismo proyecto: Google Ads API con nivel Explorador (ya no hace falta developer token); luego `vacho google-auth --only ga4,ads [--mcc …]` | Usuario con acceso de **solo lectura** a la cuenta. |
+| Respond.io | Token de Developer API | Solo lee contactos y etapas. |
+
+Si el usuario se traba más de 10 minutos en un paso, anota cuál y pasa a otra parte. Advierte antes del aviso «Google no verificó esta app»: es normal con su propia app.
 
 La guía detallada está en `${CLAUDE_PLUGIN_ROOT}/docs/GUIA.md` (sección Setup). Si solo tiene una plataforma, basta: las demás se saltan solas.
 

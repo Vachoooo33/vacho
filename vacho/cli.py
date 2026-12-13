@@ -159,16 +159,18 @@ def run(argv: list[str]) -> int:
     la.add_argument("--mes", help="YYYY-MM (default: this month)")
     la.add_argument("--execute", action="store_true", help="Create in Meta (default: check and plan only)")
     la.add_argument("--reason", default="", help="Required with --execute (goes to the changelog)")
-    ga = sub.add_parser("google-auth", help="Authorise Google Ads once (saves to .env, prints no secret)")
+    ga = sub.add_parser("google-auth", help="Authorise Google (Ads, GA4, Sheets) once (saves to .env, prints no secret)")
     ga.add_argument("--oauth-file", default="secrets/google-oauth-client.json")
     ga.add_argument("--mcc", help="Your manager account id; saved as GOOGLE_ADS_LOGIN_CUSTOMER_ID")
+    ga.add_argument("--only", default=None,
+                    help="Ask Google only for these, comma-separated: ads, ga4, sheets, drive (default: all)")
     a = ap.parse_args(argv)
 
     reg = Registry()
     try:
         if a.cmd == "google-auth":
             from .google_auth import authorize
-            _print(authorize(reg.configs.root.resolve(), a.oauth_file, a.mcc))
+            _print(authorize(reg.configs.root.resolve(), a.oauth_file, a.mcc, only=a.only))
             return 0
         if a.cmd == "schedule":
             from . import schedule

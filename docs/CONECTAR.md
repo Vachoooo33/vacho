@@ -1,0 +1,131 @@
+# Conectar tus cuentas a Vacho
+
+Guía para conectar tus cuentas la primera vez, sin experiencia técnica. Vacho funciona con una sola plataforma: empieza por **Meta** y suma las demás cuando quieras.
+
+| Parte | Qué te da | Tiempo la primera vez |
+|---|---|---|
+| 1. Meta Ads | Inversión, resultados y costo por campaña, conjunto y anuncio | 20–30 min |
+| 2. GA4 | Sesiones y key events por fuente y campaña; cruce con tus anuncios | 25–35 min |
+| 3. Google Ads (opcional) | Campañas, keywords, auditoría | 15 min más (usa el proyecto de la parte 2) |
+| 4. Respond.io (opcional) | Del anuncio a la cita: embudo y costo por agendado | 10 min |
+
+Los menús de Meta y Google cambian de nombre seguido. Si un botón no se llama exactamente igual, busca el más parecido. Si te trabas más de 10 minutos en un paso, anota cuál fue y sigue con otra parte.
+
+---
+
+## Antes de empezar
+
+- **Vacho instalado** desde [crowbar.pe/vacho](https://crowbar.pe/vacho/) y `/vacho:setup` corrido una vez en Claude (pestaña Code). Eso crea tu carpeta de Vacho y el archivo de tu primer cliente.
+- **Una cuenta con gasto reciente.** Si la cuenta no invirtió en los últimos 30 días, Vacho no tiene nada que mostrarte.
+- **Ser administrador** del portafolio comercial de Meta (Business Manager) donde está la cuenta publicitaria. Si no lo eres, pídele a quien sí lo es que haga la parte 1 contigo.
+- **Solo cuentas tuyas o de clientes que te autorizaron.** No conectes cuentas de tu empleador sin su permiso.
+- **Regla de oro: los tokens van en tu archivo, nunca en el chat.** Ni con Claude, ni por WhatsApp, ni en una captura. Si uno se filtra, genéralo de nuevo ese mismo día.
+
+### Dónde pegar las credenciales
+
+En tu carpeta de Vacho (Windows: `Documentos\vacho`; Mac y Linux: `~/Documents/vacho` o `~/vacho`) está `clients/<tu-cliente>.env`. Ábrelo así:
+
+- **Windows:** clic derecho → *Abrir con* → *Bloc de notas*.
+- **Mac:** clic derecho → *Abrir con* → *TextEdit*. Antes de pegar, en el menú *Formato* elige *Convertir a texto sin formato*.
+
+Cada línea es `NOMBRE=valor`, sin espacios ni comillas. Guarda con Ctrl+S (Windows) o Cmd+S (Mac).
+
+### Cómo correr un comando
+
+Algunos pasos usan un comando `vacho …`. Tienes dos opciones:
+
+- **Con Claude** (pestaña Code, en tu carpeta de Vacho): escríbele «corre `vacho …` en mi carpeta de Vacho». Te pedirá permiso; acepta.
+- **Tú mismo:** en Windows, abre tu carpeta de Vacho, haz clic en la barra de dirección, escribe `powershell` y Enter. En Mac, abre Terminal y escribe `cd ~/Documents/vacho`. Ahí pega el comando.
+
+---
+
+## 1. Meta Ads (solo lectura)
+
+Vas a crear tres cosas: una **app** (la "llave" que Meta pide para usar su API), un **usuario del sistema** (un usuario robot que solo ve tus números) y un **token** (la contraseña de ese robot). Ninguna necesita revisión de Meta: Vacho solo lee cuentas de tu propio portafolio.
+
+**1.1 Crea la app.** Entra a [developers.facebook.com](https://developers.facebook.com) → *Mis apps* → *Crear app*. Nómbrala `Vacho lectura`. En el caso de uso, elige **Crear y administrar anuncios con la API de marketing** (si te pregunta el tipo, *Negocios*). Conéctala a tu portafolio comercial. No hace falta publicarla.
+
+**1.2 Copia la clave secreta.** En la app: *Configuración de la app* → *Básica* → *Clave secreta de la app* → *Mostrar*. Pégala en tu archivo como `META_APP_SECRET=`. Sirve para que, si alguien roba tu token, no le funcione sin esta clave.
+
+**1.3 Crea el usuario del sistema.** Entra a [business.facebook.com/settings](https://business.facebook.com/settings) → *Usuarios* → *Usuarios del sistema* → *Agregar*. Nombre: `vacho-lectura`. Rol: **Empleado** (no administrador).
+
+**1.4 Dale solo la cuenta publicitaria.** Con `vacho-lectura` elegido: *Asignar activos* → *Cuentas publicitarias* → tu cuenta → marca solo **Ver rendimiento**. No marques *Administrar campañas*.
+
+**1.5 Genera el token.** Con `vacho-lectura` elegido: *Generar nuevo token* → app `Vacho lectura` → caducidad **Nunca** → permisos: marca **solo `ads_read`**. Copia el token y pégalo como `META_ACCESS_TOKEN=`. Meta lo muestra una sola vez.
+- Si tu app no aparece en la lista: *Cuentas* → *Apps* → `Vacho lectura` → *Asignar personas* → `vacho-lectura`, y vuelve a intentarlo.
+- Si tu portafolio tiene otro administrador, Meta puede pedirle que **apruebe** el token. Avísale: la solicitud vence a los 7 días.
+
+**1.6 El ID de la cuenta.** Abre el Administrador de anuncios: en la dirección del navegador aparece `act=` seguido de números. Pega esos números como `META_AD_ACCOUNT_ID=`.
+
+**1.7 Prueba.** En Claude, abre una conversación nueva y pregunta: «usa list_clients» y luego «¿cómo van mis campañas de Meta en los últimos 7 días?». Si responde con números, Meta está listo. Después baja la historia (180 días, unos minutos): `vacho sync --client <tu-cliente>`.
+
+| Si ves este error | Qué significa | Qué hacer |
+|---|---|---|
+| Código 190, token inválido | Token mal copiado, vencido o revocado | Genera uno nuevo (1.5) y pégalo completo |
+| Falta permiso / `ads_read` | El token no tiene `ads_read` | Repite 1.5 marcando `ads_read` |
+| No tiene acceso a la cuenta | Falta asignar la cuenta al usuario del sistema | Repite 1.4 |
+| Responde, pero todo en cero | La cuenta no gastó en ese periodo | Prueba con «últimos 30 días» |
+
+---
+
+## 2. GA4 (con tu login de Google)
+
+Google pide que cada herramienta tenga su propio **proyecto en Google Cloud**. Es gratis y se hace una sola vez; Google Ads usa el mismo.
+
+**2.1 Crea el proyecto.** Entra a [console.cloud.google.com](https://console.cloud.google.com) con la cuenta de Google que ve tu GA4 → selector de proyectos (arriba) → *Proyecto nuevo* → nombre `vacho` → *Crear*. Asegúrate de que quede seleccionado.
+
+**2.2 Activa la API.** Menú → *APIs y servicios* → *Biblioteca* → busca **Google Analytics Data API** → *Habilitar*.
+
+**2.3 Prepara el login.** Menú → *Google Auth Platform* (o *Pantalla de consentimiento de OAuth*):
+- *Desarrollo de la marca*: nombre `Vacho`, tu correo como soporte y como contacto.
+- *Público*: **Externo**, y luego **Publicar app**. Si se queda "En prueba", el permiso vence a los 7 días y tendrías que repetir el paso 2.5.
+
+**2.4 Crea el cliente.** En *Google Auth Platform* → *Clientes* → *Crear cliente* → tipo **App de escritorio** → nombre `vacho-pc` → *Crear* → **Descargar JSON**. En tu carpeta de Vacho crea una carpeta `secrets` y guarda el archivo ahí con el nombre `google-oauth-client.json`.
+
+**2.5 Inicia sesión.** Corre (ver "Cómo correr un comando"):
+
+```
+vacho google-auth --only ga4
+```
+
+Se abre el navegador. Entra con tu cuenta de Google. Verás **«Google no verificó esta app»**: es normal, porque la app es tuya y no se publica para otros. Toca *Configuración avanzada* → *Ir a Vacho* → *Continuar*. Solo pide **ver** tus datos de Analytics. Vacho guarda el permiso en tu `.env` sin mostrarlo.
+
+**2.6 El ID de la propiedad.** En GA4: *Administrar* → *Detalles de la propiedad* → el **ID de la propiedad** (solo números, no el `G-XXXX`). Pégalo en tu archivo como `GA4_PROPERTY_ID=`. Deja `GA4_CREDENTIALS_FILE=` vacío.
+
+**2.7 Prueba.** En Claude: «¿cuántas sesiones y key events tuve ayer en GA4, por fuente?». Si dice que no tienes acceso, la cuenta con la que iniciaste sesión necesita al menos rol **Lector** en esa propiedad (*Administrar* → *Administración de acceso a la propiedad*).
+
+---
+
+## 3. Google Ads (opcional)
+
+**3.1** En tu proyecto `vacho` de Google Cloud: *Biblioteca* → **Google Ads API** → *Habilitar*. En la página de la API, *Descripción general* → solicita el nivel de acceso **Explorador**. Suele aprobarse en minutos.
+
+**3.2** Vuelve a iniciar sesión pidiendo Google Ads y GA4 juntos (el login nuevo reemplaza al anterior, así que incluye todo lo que uses):
+
+```
+vacho google-auth --only ga4,ads
+```
+
+Si manejas tus cuentas desde un administrador (MCC), agrega su número: `--mcc 123-456-7890`.
+
+**3.3** En tu archivo pon `GOOGLE_ADS_CUSTOMER_ID=` con el número de la cuenta (arriba a la derecha en Google Ads, sin guiones).
+
+**3.4** Prueba: «audita mi Google Ads de los últimos 30 días». Por seguridad, usa una cuenta de Google con acceso de **solo lectura** a Google Ads: Google no tiene un permiso de solo lectura para la API.
+
+---
+
+## 4. Respond.io (opcional)
+
+**4.1** En Respond.io: *Settings* → *Integrations* → *Developer API* → crea un token. Pégalo como `RESPONDIO_API_TOKEN=`. Vacho solo lee contactos y etapas.
+
+**4.2** Prueba: «¿cómo va mi embudo del CRM este mes?». Para que cada contacto tenga su anuncio de origen y para la hoja de citas, mira la sección *CRM* de [docs/GUIA.md](GUIA.md).
+
+Leer conversaciones (tiempos de respuesta del equipo) son datos sensibles: Vacho no lo hace sin una autorización escrita del negocio (`SENSITIVE_DATA_AUTH`, ver la plantilla del cliente).
+
+---
+
+## Si te trabas
+
+Cuéntanos tres cosas: la parte y el paso (por ejemplo, «1.5»), el mensaje de error tal como sale, **sin tokens**, y qué esperabas que pasara. Una captura sirve si no muestra ningún token ni clave.
+
+Para dejar el sync diario automático: `vacho schedule install --at 07:00`. Para desinstalar todo: [crowbar.pe/vacho](https://crowbar.pe/vacho/#desinstalar).

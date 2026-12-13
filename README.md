@@ -16,7 +16,7 @@ Corre **en tu PC**: tus tokens y datos no pasan por ningún servidor intermedio.
 
 ## Instalar como plugin de Claude Code (recomendado)
 
-Necesitas [uv](https://docs.astral.sh/uv/) y acceso de lectura a este repo (`gh auth login` y luego `gh auth setup-git`, mientras sea privado). En Claude Code:
+La forma más fácil es el instalador de [crowbar.pe/vacho](https://crowbar.pe/vacho/): lo puede correr Claude por ti, sin terminal ni cuenta de GitHub. A mano, necesitas [uv](https://docs.astral.sh/uv/) y, en Claude Code:
 
 ```bash
 /plugin marketplace add Vachoooo33/vacho
@@ -26,7 +26,7 @@ Necesitas [uv](https://docs.astral.sh/uv/) y acceso de lectura a este repo (`gh 
 /plugin install vacho@vacho
 ```
 
-Al instalar te pide la **carpeta de Vacho**: donde vivirán `.env`, `clients/` y `data/` en tu PC (por ejemplo `Documentos/vacho`). Después corre `/vacho:setup` y te guía paso a paso: credenciales de solo lectura, primer sync y sync diario automático.
+Al instalar te pide la **carpeta de Vacho**: donde vivirán `.env`, `clients/` y `data/` en tu PC (por ejemplo `Documentos/vacho`). Después corre `/vacho:setup` y te guía paso a paso: credenciales de solo lectura, primer sync y sync diario automático. Para conectar tus cuentas por primera vez, sigue [docs/CONECTAR.md](docs/CONECTAR.md): Meta, GA4, Google Ads y Respond.io, paso a paso y sin experiencia técnica.
 
 Skills incluidas: `/vacho:reporte-semanal`, `/vacho:auditoria-utm`, `/vacho:fatiga-creativa`, `/vacho:comparar-periodos` y `/vacho:setup`.
 
@@ -75,7 +75,7 @@ En Mac o Linux, el comando es `/ruta/a/vacho/.venv/bin/vacho`.
 
 **5. Guarda tu data en local (opcional).** Con `vacho sync --client <cliente>` bajas los últimos 180 días a `data/vacho.duckdb`. Después, Claude responde desde ahí con `get_stored_performance` y `query_data`. Para que se actualice solo cada mañana: `vacho schedule install --at 07:00`.
 
-La guía completa, con cómo sacar cada token de Meta, GA4 y Google Ads, las tools, los guardrails y las decisiones de diseño, está en [docs/GUIA.md](docs/GUIA.md).
+Para conectar tus cuentas paso a paso: [docs/CONECTAR.md](docs/CONECTAR.md). La guía completa, con cómo sacar cada token de Meta, GA4 y Google Ads, las tools, los guardrails y las decisiones de diseño, está en [docs/GUIA.md](docs/GUIA.md).
 
 ## Tests
 

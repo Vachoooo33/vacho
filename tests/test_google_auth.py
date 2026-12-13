@@ -75,3 +75,17 @@ def test_authorize_warns_when_a_client_profile_hides_the_new_login(tmp_path):
     out = authorize(tmp_path, "c.json", flow_runner=lambda p: "new")
     assert "clinica_demo" in out["warning"] and "otro" not in out["warning"]
     assert "old-secret" not in json.dumps(out)
+
+
+def test_only_asks_for_the_scopes_the_user_needs(tmp_path):
+    from vacho.errors import ConfigError
+    from vacho.google_auth import ANALYTICS_SCOPE, ADWORDS_SCOPE, SCOPES, scopes_for
+    assert scopes_for(None)[0] == SCOPES
+    assert scopes_for("ga4")[0] == [ANALYTICS_SCOPE]
+    assert scopes_for(" GA4 , ads ")[0] == [ADWORDS_SCOPE, ANALYTICS_SCOPE]
+    with pytest.raises(ConfigError):
+        scopes_for("ga4,youtube")
+    (tmp_path / "c.json").write_text(json.dumps({"installed": {"client_id": "a", "client_secret": "b"}}))
+    out = authorize(tmp_path, "c.json", flow_runner=lambda p: "t", only="ga4")
+    assert out["scopes"] == ["GA4 (read-only)"] and "only covers" in out["note"]
+    assert "note" not in authorize(tmp_path, "c.json", flow_runner=lambda p: "t")

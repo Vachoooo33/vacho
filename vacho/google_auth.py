@@ -24,6 +24,21 @@ DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.readonly"  # 0.22: download
 # One login for Google Ads and GA4 (read-only). GA4 can then use this Google user instead of a
 # service account, which GA4 sometimes refuses to add ("does not match any Google account").
 SCOPES = [ADWORDS_SCOPE, ANALYTICS_SCOPE, SHEETS_SCOPE, DRIVE_SCOPE]
+# 0.36.1: `--only ga4` (or ga4,ads,…) asks Google for just what the user needs, so a first-time user
+# who only connects GA4 is not asked to let Vacho edit all their Sheets.
+SCOPE_NAMES = {"ads": (ADWORDS_SCOPE, "Google Ads"), "ga4": (ANALYTICS_SCOPE, "GA4 (read-only)"),
+               "sheets": (SHEETS_SCOPE, "Sheets"), "drive": (DRIVE_SCOPE, "Drive (read-only)")}
+
+
+def scopes_for(only: str | None) -> tuple[list[str], list[str]]:
+    """Google scopes and their names for `--only` (comma list of ads, ga4, sheets, drive; empty = all)."""
+    keys = [k.strip().lower() for k in (only or "").split(",") if k.strip()] or list(SCOPE_NAMES)
+    bad = [k for k in keys if k not in SCOPE_NAMES]
+    if bad:
+        raise ConfigError(f"Unknown --only value(s): {', '.join(bad)}. Use: {', '.join(SCOPE_NAMES)}.",
+                          platform="Google")
+    keys = [k for k in SCOPE_NAMES if k in keys]
+    return [SCOPE_NAMES[k][0] for k in keys], [SCOPE_NAMES[k][1] for k in keys]
 
 
 def upsert_env(path: Path, values: dict[str, str]) -> list[str]:
@@ -60,7 +75,8 @@ def read_oauth_client(path: Path) -> tuple[str, str]:
 
 
 def authorize(root: Path, oauth_file: str, login_customer_id: str | None = None,
-              flow_runner=None) -> dict:
+              flow_runner=None, only: str | None = None) -> dict:
+    scopes, names = scopes_for(only)
     path = Path(oauth_file)
     if not path.is_absolute():
         path = root / path
@@ -69,7 +85,7 @@ def authorize(root: Path, oauth_file: str, login_customer_id: str | None = None,
         from google_auth_oauthlib.flow import InstalledAppFlow
 
         def flow_runner(p):
-            flow = InstalledAppFlow.from_client_secrets_file(str(p), scopes=SCOPES)
+            flow = InstalledAppFlow.from_client_secrets_file(str(p), scopes=scopes)
             return flow.run_local_server(port=0, prompt="consent", access_type="offline",
                                          open_browser=True).refresh_token
     token = flow_runner(path)
@@ -83,11 +99,14 @@ def authorize(root: Path, oauth_file: str, login_customer_id: str | None = None,
         values["GOOGLE_ADS_LOGIN_CUSTOMER_ID"] = re.sub(r"\D", "", login_customer_id)
     written = upsert_env(root / ".env", values)
     out = {"ok": True, "env_file": str(root / ".env"), "written": written,
-            "scopes": ["Google Ads", "GA4 (read-only)", "Sheets", "Drive (read-only)"],
+            "scopes": names,
             "next": "Put GOOGLE_ADS_CUSTOMER_ID (and GA4_PROPERTY_ID) in each clients/<name>.env, then "
                     "`vacho sync --client <name>`. For GA4 the Google user you signed in with needs "
                     "Viewer access to the property (and to the CRM sheet); leave GA4_CREDENTIALS_FILE and "
                     "CRM_SHEET_CREDENTIALS_FILE empty."}
+    if len(names) < len(SCOPE_NAMES):
+        out["note"] = ("This login only covers " + ", ".join(names) + ". To add more later, run "
+                       "`vacho google-auth --only …` again with everything you need: it replaces this login.")
     shadowed = shadowing_clients(root)
     if shadowed:
         out["warning"] = (f"These client profiles have their own GOOGLE_ADS_REFRESH_TOKEN, which wins over "

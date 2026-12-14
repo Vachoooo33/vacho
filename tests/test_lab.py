@@ -258,3 +258,8 @@ def test_tools_registered_only_with_writes(home):
     (home / ".env").write_text("")
     off = asyncio.run(names(home))
     assert "meta_objectives_guide" in off and "meta_lab_run" not in off
+
+
+def test_daily_sync_skips_lab_profiles(home):
+    from vacho.cli import _not_lab
+    assert _not_lab(reg_of(home), ["real", "sandbox"]) == ["real"]

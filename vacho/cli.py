@@ -37,6 +37,20 @@ from .registry import Registry
 from . import tools
 
 
+
+def _not_lab(reg, clients: list[str]) -> list[str]:
+    """Objectives-lab profiles (META_LAB_ENABLED=true) are test ad accounts: the daily sync, publish and
+    health skip them unless named with --client."""
+    out = []
+    for c in clients:
+        try:
+            if reg.settings(c).meta_lab:
+                continue
+        except Exception:  # noqa: BLE001 - a broken profile is reported by the sync itself
+            pass
+        out.append(c)
+    return out
+
 def _print(obj) -> None:
     print(json.dumps(obj, ensure_ascii=False, indent=2, default=str))
 
@@ -225,7 +239,7 @@ def run(argv: list[str]) -> int:
                 except ValueError:
                     print("Error: --from/--to must be YYYY-MM-DD", file=sys.stderr)
                     return 2
-            clients = [a.client] if a.client else (reg.configs.list_clients() or [None])
+            clients = [a.client] if a.client else (_not_lab(reg, reg.configs.list_clients()) or [None])
             ok = True
             for c in clients:
                 try:
@@ -287,7 +301,7 @@ def run(argv: list[str]) -> int:
             return 0
         if a.cmd == "health":
             from .health import check
-            outs = [check(reg, c) for c in ([a.client] if a.client else (reg.configs.list_clients() or [None]))]
+            outs = [check(reg, c) for c in ([a.client] if a.client else (_not_lab(reg, reg.configs.list_clients()) or [None]))]
             _print(outs[0] if len(outs) == 1 else outs)
             return 0 if all(o["ok"] for o in outs) else 1
         if a.cmd == "freeroam":

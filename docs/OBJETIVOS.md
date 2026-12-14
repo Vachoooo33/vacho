@@ -34,6 +34,7 @@ Prueba en Meta cada combinación sobre una **cuenta publicitaria de prueba** y g
 - Modo `validar` (por defecto): Meta revisa cada conjunto y no crea ninguno (`execution_options=validate_only`). Deja una campaña pausada y vacía por objetivo, que la siguiente corrida reutiliza.
 - Modo `crear`: crea los conjuntos pausados y lee lo que Meta guardó (si cambió la optimización, lo anota).
 - Siempre primero el plan (dry run); ejecutar pide confirmación y un motivo, que van al changelog.
+- El sync diario, el publish y `vacho health` sin `--client` saltan los perfiles de laboratorio: la cuenta de prueba nunca llega al portal.
 - `vacho lab --archivar` archiva solo lo que creó el laboratorio (anotado en `data/lab/<lab>.json`).
 
 ### Comandos

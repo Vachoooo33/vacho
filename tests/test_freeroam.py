@@ -497,3 +497,41 @@ def test_portal_clean_drops_bad_values():
     out = _clean({"2026-12": {"total": -1, "platforms": {"meta": 100, "Bad Key": 5, "google_ads": "x"}},
                   "2026-13": {"total": 5}, "2027-01": {"platforms": {}}})
     assert out == {"2026-12": {"total": None, "platforms": {"meta": 100.0}, "at": None}}
+
+
+def test_missed_days_are_flagged_and_only_real_runs_count(home):
+    fr.save_plan(home, "cd", "2026-12", [{"name": "Search", "platform": "google_ads", "channel": "SEARCH",
+                                          "budget": 1500, "target_cpl": 15}], "PEN")
+    d = fr.report_dir(home, "cd")
+    d.mkdir(parents=True)
+    for name in ("2026-11-30_execute.json", "2026-12-10_execute.json", "2026-12-12_dry_run.json"):
+        (d / name).write_text("{}")
+    assert fr.missed_days(home, "cd", date(2026, 12, 13)) == [date(2026, 12, 11), date(2026, 12, 12)]
+    assert fr.missed_days(home, "cd", date(2026, 12, 11)) == []
+    assert fr.missed_days(home, "cd", date(2026, 12, 1)) == []  # last month's run does not count
+    r = fr.run(Reg(home, FakeSrc(), FakeGC()), "cd", execute=True, today=date(2026, 12, 13))
+    assert r["missed_days"] == ["2026-12-11", "2026-12-12"]
+    assert r["health"][0]["type"] == "free_roam_missed" and "11, 12" in r["health"][0]["message"]
+    assert "no corrió el 11, 12" in (d / "2026-12-13_execute.md").read_text(encoding="utf-8")
+    assert [a for a in r["actions"] if a["type"] == "budget"]  # the warning does not stop the catch-up
+    dry = fr.run(Reg(home, FakeSrc(), FakeGC()), "cd", execute=False, today=date(2026, 12, 15))
+    assert "missed_days" not in dry
+
+
+def test_scheduled_sync_runs_free_roam_once_a_day(home, monkeypatch, capsys):
+    from vacho import cli
+    calls = []
+    monkeypatch.setattr(fr, "run", lambda reg, c, execute: calls.append(c) or
+                        {"mode": "execute", "actions": [], "questions": []})
+    reg = Registry(ClientConfigs(home))
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    today = datetime.now(ZoneInfo(reg.settings("cd").timezone)).date()
+    assert cli._freeroam(reg, ["cd"], True, None, once_per_day=True) and calls == ["cd"]
+    d = fr.report_dir(home, "cd")
+    d.mkdir(parents=True, exist_ok=True)
+    (d / f"{today.isoformat()}_execute.json").write_text("{}")
+    cli._freeroam(reg, ["cd"], True, None, once_per_day=True)
+    assert calls == ["cd"] and "ya corrió hoy" in capsys.readouterr().out
+    cli._freeroam(reg, ["cd"], True, None)  # a manual run is never skipped
+    assert calls == ["cd", "cd"]

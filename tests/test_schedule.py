@@ -21,6 +21,9 @@ def test_windows_script_quotes_paths_and_runs_when_missed():
     assert "'-m vacho sync --log data/logs/sync.log --freeroam'" in ps
     assert "-At '07:00'" in ps
     assert "'Vacho backup'" in ps and "-Weekly -DaysOfWeek Sunday -At '23:00'" in ps
+    # 0.47.2: also 10 minutes after logon (missed days), wakes a sleeping PC; the backup does not wake it
+    assert "-AtLogOn -User $env:USERNAME" in ps and "$l.Delay = 'PT10M'" in ps and "-Trigger @($t, $l)" in ps
+    assert "-StartWhenAvailable -WakeToRun" in ps and "-Trigger $bt -Settings $bs" in ps
 
 
 def test_cron_line_and_merge_replaces_previous():

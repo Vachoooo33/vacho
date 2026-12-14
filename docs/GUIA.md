@@ -270,7 +270,7 @@ Para backfills grandes usa la terminal: desde Claude, un sync de 180 días a niv
 vacho schedule install --at 07:00
 ```
 
-Corre desde tu carpeta de Vacho y sincroniza todos los clientes cada día. En Windows crea la tarea "Vacho sync" en el Programador de tareas, que se ejecuta en cuanto prendes la PC si se perdió la hora. En Mac y Linux agrega una línea de cron. Cada corrida deja una línea en `data/logs/sync.log`, con estados y conteos, nunca credenciales. `vacho schedule show` muestra lo que se instalaría y `vacho schedule remove` lo quita. `vacho update` la vuelve a apuntar a la copia nueva y conserva su hora.
+Corre desde tu carpeta de Vacho y sincroniza todos los clientes cada día. En Windows crea la tarea "Vacho sync" en el Programador de tareas: corre a esa hora, despierta la PC si está suspendida (no si está apagada) y además corre 10 minutos después de iniciar sesión, por si se perdió la hora (desde 0.47.2). Free Roam corre una sola vez al día por cliente desde la tarea, y avisa los días del mes en que no corrió. En Mac y Linux agrega una línea de cron. Cada corrida deja una línea en `data/logs/sync.log`, con estados y conteos, nunca credenciales. `vacho schedule show` muestra lo que se instalaría y `vacho schedule remove` lo quita. `vacho update` la vuelve a apuntar a la copia nueva y conserva su hora.
 
 Ojo con Google: mientras la app OAuth esté en modo *Testing*, el refresh token vence a los 7 días y el sync de Google Ads se cae. Publica la app (pásala a producción). Mientras Google no la verifique, al autorizar puede aparecer la pantalla de "app no verificada", que puedes aceptar para tus propias cuentas.
 

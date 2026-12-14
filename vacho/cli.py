@@ -91,10 +91,18 @@ def _health(reg: Registry, client: str | None) -> dict:
             "messages": [a["message"] for a in h["alerts"]][:5], "report": h.get("saved_to")}
 
 
-def _freeroam(reg: Registry, clients: list[str] | None, execute: bool, log: str | None) -> bool:
-    from .freeroam import enabled_clients, run as roam
+def _freeroam(reg: Registry, clients: list[str] | None, execute: bool, log: str | None,
+              once_per_day: bool = False) -> bool:
+    from zoneinfo import ZoneInfo
+
+    from .freeroam import enabled_clients, executed_dates, run as roam
     ok = True
     for c in clients or enabled_clients(reg):
+        if once_per_day:  # the scheduled task also fires at logon: one real run per client per day is enough
+            today = datetime.now(ZoneInfo(reg.settings(c).timezone)).date()
+            if today in executed_dates(reg.configs.root, c):
+                _print({"client": c, "free_roam": "ya corrió hoy"})
+                continue
         try:
             r = roam(reg, c, execute)
             out = {"client": c, "free_roam": r["mode"], "report": r.get("saved_to"),
@@ -271,7 +279,7 @@ def run(argv: list[str]) -> int:
                 if a.log:
                     _log(Path(a.log), out)
             if a.freeroam:
-                ok = _freeroam(reg, None if not a.client else [a.client], True, a.log) and ok
+                ok = _freeroam(reg, None if not a.client else [a.client], True, a.log, once_per_day=True) and ok
             return 0 if ok else 1
         if a.cmd == "backup":
             from .backup import make_backup

@@ -5,7 +5,10 @@
     vacho schedule show                   print what would be installed
 
 Windows: a Task Scheduler task created with PowerShell, with StartWhenAvailable (runs as
-soon as the PC is on if 07:00 was missed). Mac/Linux: one crontab line tagged
+soon as the PC is on if 07:00 was missed), WakeToRun (wakes a sleeping PC; it cannot start one that is off) and,
+since 0.47.2, a second trigger 10 minutes after the user logs on, because StartWhenAvailable alone skipped days.
+Free Roam runs at most once per client per day from the task (its daily +/- limit is measured from the budget
+at the start of the day, so a second run would not add more anyway). Mac/Linux: one crontab line tagged
 `# vacho-sync`. The task runs `python -m vacho sync --log data/logs/sync.log` from the
 Vacho folder, so it syncs every client and leaves a log line per run. If VACHO_PUBLISH_KEY
 is set in .env, the task adds `--publish`: after each client syncs, its daily totals go to
@@ -54,15 +57,19 @@ def windows_script(home: Path, python: str, at: str, publish: bool = False) -> s
         f"$a = New-ScheduledTaskAction -Execute {_ps_quote(python)} -Argument {_ps_quote(args)} "
         f"-WorkingDirectory {_ps_quote(home)}",
         f"$t = New-ScheduledTaskTrigger -Daily -At {_ps_quote(f'{h:02d}:{m:02d}')}",
-        "$s = New-ScheduledTaskSettingsSet -StartWhenAvailable -DontStopIfGoingOnBatteries "
+        "$l = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME",
+        "$l.Delay = 'PT10M'",
+        "$s = New-ScheduledTaskSettingsSet -StartWhenAvailable -WakeToRun -DontStopIfGoingOnBatteries "
         "-AllowStartIfOnBatteries -ExecutionTimeLimit (New-TimeSpan -Hours 2)",
-        f"Register-ScheduledTask -TaskName {_ps_quote(TASK)} -Action $a -Trigger $t -Settings $s "
+        f"Register-ScheduledTask -TaskName {_ps_quote(TASK)} -Action $a -Trigger @($t, $l) -Settings $s "
         f"-Description 'Vacho: daily sync of ad data into the local store' -Force | Out-Null",
+        "$bs = New-ScheduledTaskSettingsSet -StartWhenAvailable -DontStopIfGoingOnBatteries "
+        "-AllowStartIfOnBatteries -ExecutionTimeLimit (New-TimeSpan -Hours 2)",
         f"$b = New-ScheduledTaskAction -Execute {_ps_quote(python)} -Argument '-m vacho backup' "
         f"-WorkingDirectory {_ps_quote(home)}",
         f"$bt = New-ScheduledTaskTrigger -Weekly -DaysOfWeek {BACKUP_AT[0]} -At "
         f"'{BACKUP_AT[1]:02d}:{BACKUP_AT[2]:02d}'",
-        f"Register-ScheduledTask -TaskName {_ps_quote(BACKUP_TASK)} -Action $b -Trigger $bt -Settings $s "
+        f"Register-ScheduledTask -TaskName {_ps_quote(BACKUP_TASK)} -Action $b -Trigger $bt -Settings $bs "
         f"-Description 'Vacho: weekly backup of plans, changelog and reports' -Force | Out-Null",
     ])
 

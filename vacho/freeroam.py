@@ -675,6 +675,15 @@ def run(reg, client: str | None = None, execute: bool = False, today: date | Non
         report["health"] = health_check(reg, s.client, today=today, save=False)["alerts"]
     except Exception:  # noqa: BLE001  health is advisory; Free Roam must still run
         report["health"] = []
+    missed = missed_days(root, s.client, today) if execute else []
+    if missed:
+        days = ", ".join(str(d.day) for d in missed)
+        report["missed_days"] = [d.isoformat() for d in missed]
+        report["health"].insert(0, {
+            "severity": "alta", "platform": "free_roam", "type": "free_roam_missed",
+            "message": f"Free Roam no corrió el {days} de este mes (la PC estaba apagada o suspendida a la hora "
+                       "programada): esos días no se ajustó el presupuesto. Desde 0.47.2 la tarea corre también "
+                       "al iniciar sesión (lo activa `vacho update` o `vacho schedule install`)."})
     gads_lines = [ln for ln in plan["lines"] if ln["platform"] == "google_ads"]
     for ln in plan["lines"]:
         if ln["platform"] == "meta":
@@ -866,6 +875,26 @@ def _run_gads(reg, s, plan, lines, today, execute, report) -> None:
 
 def report_dir(root: Path, client: str) -> Path:
     return Path(root) / "reports" / "freeroam" / client
+
+
+def executed_dates(root: Path, client: str) -> list[date]:
+    """Days Free Roam ran with real changes (execute), from its saved reports."""
+    out = []
+    for p in report_dir(root, client).glob("*_execute.json"):
+        try:
+            out.append(date.fromisoformat(p.name.split("_")[0]))
+        except ValueError:
+            continue
+    return sorted(out)
+
+
+def missed_days(root: Path, client: str, today: date) -> list[date]:
+    """Days of this month between the last real run and today when Free Roam did not run (PC off or asleep at the
+    scheduled time). Nothing before the first run of the month counts."""
+    before = [d for d in executed_dates(root, client) if d < today and (d.year, d.month) == (today.year, today.month)]
+    if not before:
+        return []
+    return [before[-1] + timedelta(days=i) for i in range(1, (today - before[-1]).days)]
 
 
 def _save(root: Path, report: dict) -> dict:

@@ -241,6 +241,59 @@ def build_server(registry: Registry | None = None) -> FastMCP:
             version = None
         return first_steps(reg.configs, coverage, current_time(), version)
 
+    @mcp.tool(annotations=READ)
+    @_clear_errors
+    def parte_status() -> dict:
+        """Daily brief by email (the «parte»): whether it is on, recipients, sending account, weekends,
+        each client's cost-per-result ceiling, what is missing and the last day sent. Never the password
+        (only whether it is set). Use it first in /vacho:parte."""
+        from .parte import status
+        return status(reg)
+
+    @mcp.tool(annotations=LOCAL)
+    @_clear_errors
+    def parte_setup(to: Annotated[list[str] | None, Field(description="Recipients' emails")] = None,
+                    sender: Annotated[str | None, Field(description="Account that sends (Gmail / Workspace)")] = None,
+                    weekends: Annotated[bool | None, Field(description="Also Saturday and Sunday")] = None,
+                    on: Annotated[bool | None, Field(description="True = PARTE=correo; False = off")] = None,
+                    ceilings: Annotated[dict[str, str] | None, Field(description=(
+                        "Per client: cost-per-result ceiling, '12' or 'meta=2.5,google_ads=20'; '' = 30-day "
+                        "average"))] = None,
+                    host: Annotated[str | None, Field(description="SMTP host; default smtp.gmail.com")] = None,
+                    port: Annotated[int | None, Field(ge=1, le=65535, description="465 SSL or 587 STARTTLS")] = None,
+                    confirm: Annotated[bool, Field(description="False = dry run (what would change)")] = False) -> dict:
+        """Configure the parte in .env (root) and clients/<c>.env. Dry run first, show the changes, write
+        only after the user's "sí" with confirm=true. NEVER takes the password: the user types it in
+        their own terminal with `vacho parte --clave`. If a password or token shows up in the chat, tell
+        them to revoke it and create a new one."""
+        from .parte import configure
+        return configure(reg, to, sender, weekends, on, ceilings, host, port, confirm)
+
+    @mcp.tool(annotations=READ)
+    @_clear_errors
+    def parte_preview(client: Client = None) -> dict:
+        """Build today's parte from the local store without sending it: subject and text (alerts with
+        why, opportunities, yesterday and pacing against the plan). No AI, no network."""
+        from .parte import run
+        clients = [client] if client else [c for c in reg.configs.list_clients()
+                                           if not reg.settings(c).meta_lab] or [None]
+        out = run(reg, clients)
+        return {"subject": out["subject"], "text": out["text"], "file": out["file"]}
+
+    @mcp.tool(annotations=PUBLISH)
+    @_clear_errors
+    def parte_send(confirm: Annotated[bool, Field(description="True only after the user said yes")] = False,
+                   force: Annotated[bool, Field(description="Send again even if today's was sent")] = False) -> dict:
+        """Send today's parte now to PARTE_PARA (a test, or when the morning one did not go). Needs
+        confirm=true after the user's yes; once a day unless force."""
+        from .parte import run
+        if not confirm:
+            return {"dry_run": True, "note": "Pide el «sí» del usuario y vuelve a llamar con confirm=true."}
+        clients = [c for c in reg.configs.list_clients() if not reg.settings(c).meta_lab] or [None]
+        out = run(reg, clients, send=True, force=force)
+        out.pop("text", None)
+        return out
+
     @mcp.tool(annotations=STORE)
     @_clear_errors
     def vacho_errors(days: Annotated[int, Field(ge=1, le=90)] = 14) -> dict:

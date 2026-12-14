@@ -183,6 +183,8 @@ def run(argv: list[str]) -> int:
     pt.add_argument("--client")
     pt.add_argument("--enviar", action="store_true", help="Send it now (PARTE_PARA, PARTE_SMTP_* in .env)")
     pt.add_argument("--forzar", action="store_true", help="Send again even if today's was already sent")
+    pt.add_argument("--clave", action="store_true",
+                    help="Type the sending account's app password (hidden) and save it in .env")
     pb = sub.add_parser("publish", help="Send daily totals from the local store to the client portal")
     pb.add_argument("--client")
     pb.add_argument("--days", type=int, default=None, help="Days to send (default: VACHO_PUBLISH_DAYS, else 180)")
@@ -359,6 +361,15 @@ def run(argv: list[str]) -> int:
             outs = [check(reg, c) for c in ([a.client] if a.client else (_not_lab(reg, reg.configs.list_clients()) or [None]))]
             _print(outs[0] if len(outs) == 1 else outs)
             return 0 if all(o["ok"] for o in outs) else 1
+        if a.cmd == "parte" and a.clave:
+            import getpass
+            from .parte import save_password
+            if not ((reg.configs.root / ".env").is_file() or (reg.configs.root / "clients").is_dir()):
+                print("Error: corre esto desde tu carpeta de Vacho (la que tiene .env y clients/).", file=sys.stderr)
+                return 2
+            print("Pega la contraseña de aplicación y aprieta Enter (no se ve mientras la pegas).")
+            _print(save_password(reg, getpass.getpass("Contraseña: ")))
+            return 0
         if a.cmd == "parte":
             from .parte import run as parte
             out = parte(reg, [a.client] if a.client else _daily_clients(reg), send=a.enviar, force=a.forzar)

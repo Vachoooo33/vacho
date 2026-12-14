@@ -94,30 +94,52 @@ def _cpr(spend: float, results: float) -> float | None:
     return spend / results if results > 0 else None
 
 
+def why(now: list[float], ref: list[float]) -> dict | None:
+    """Why the cost per result moved: cost per result = CPM/1000 × 1/CTR × 1/(click → result), so in logs
+    each factor adds its share. `now`/`ref` = [spend, results, impressions, clicks]. → the factor that
+    pushed the cost up the most, or None without impressions and clicks on both sides."""
+    import math
+    sp, r, im, cl = now
+    sp0, r0, im0, cl0 = ref
+    if not (im and cl and r and im0 and cl0 and r0 and sp and sp0):
+        return None
+    parts = {"cpm": math.log((sp / im) / (sp0 / im0)), "ctr": -math.log((cl / im) / (cl0 / im0)),
+             "cvr": -math.log((r / cl) / (r0 / cl0))}
+    k = max(parts, key=parts.get)
+    if parts[k] < math.log(1.1):  # nothing moved 10%+ on its own: no single culprit to name
+        return None
+    ratio = {"cpm": (sp / im) / (sp0 / im0), "ctr": (cl / im) / (cl0 / im0), "cvr": (r / cl) / (r0 / cl0)}[k]
+    return {"factor": k, "ratio": ratio}
+
+
 def platform_block(rows: list[tuple], platform: str, y: date, ceiling: float | None,
                    plan_amount: float | None, month_days: tuple[int, int]) -> dict:
-    """`rows`: (date, campaign, spend, results) campaign level for one platform, from y-37 (or the
-    1st of the month, whichever is earlier) to y. → yesterday, reference, alerts, pacing, campaigns."""
+    """`rows`: (date, campaign, spend, results[, impressions, clicks]) campaign level for one platform,
+    from y-37 (or the 1st of the month, whichever is earlier) to y. → yesterday, reference, alerts,
+    pacing, campaigns."""
     by_day: dict[date, list[float]] = {}
-    for d, _, sp, r in rows:
-        t = by_day.setdefault(d, [0.0, 0.0])
-        t[0] += sp or 0.0
-        t[1] += r or 0.0
-    sp_y, r_y = by_day.get(y, [0.0, 0.0])
+    for row in rows:
+        t = by_day.setdefault(row[0], [0.0, 0.0, 0.0, 0.0])
+        for i, v in enumerate(row[2:6]):
+            t[i] += v or 0.0
+    sp_y, r_y = by_day.get(y, [0.0, 0.0])[:2]
     ref_days = [y - timedelta(days=i) for i in range(1, REF_DAYS + 1)]
-    sp_ref = sum(by_day.get(d, [0, 0])[0] for d in ref_days)
-    r_ref = sum(by_day.get(d, [0, 0])[1] for d in ref_days)
+    ref_tot = [sum(by_day.get(d, [0.0] * 4)[i] for d in ref_days) for i in range(4)]
+    sp_ref, r_ref = ref_tot[:2]
     avg = _cpr(sp_ref, r_ref)
     ref, ref_kind = (ceiling, "tope") if ceiling else (avg, "promedio")
     out = {"platform": platform, "name": NAMES.get(platform, platform), "spend": sp_y, "results": r_y,
            "cpr": _cpr(sp_y, r_y), "ref": ref, "ref_kind": ref_kind, "alerts": [], "pace": None,
            "opportunities": [], "reviews": []}
     cpr_y = out["cpr"]
+    now = by_day.get(y, [0.0] * 4)
     if ref:
         if cpr_y is not None and cpr_y > (ref if ref_kind == "tope" else SPIKE * ref):
             out["alerts"].append(("cpr_alto", cpr_y / ref))
+            out["why"] = why(now, ref_tot)
         elif cpr_y is None and sp_y >= 2 * ref:
             out["alerts"].append(("sin_resultados", sp_y / ref))
+            out["clicks"] = now[3]
     # pacing: month to date against the plan, pro rata of the days gone
     elapsed, length = month_days
     if plan_amount:
@@ -134,7 +156,7 @@ def platform_block(rows: list[tuple], platform: str, y: date, ceiling: float | N
     # campaigns, last 7 days against the platform's own 7-day average
     week = {y - timedelta(days=i) for i in range(7)}
     camps: dict[str, list[float]] = {}
-    for d, name, sp, r in rows:
+    for d, name, sp, r, *_ in rows:
         if d in week:
             c = camps.setdefault(name or "(sin nombre)", [0.0, 0.0])
             c[0] += sp or 0.0
@@ -176,7 +198,8 @@ def client_parte(reg, client: str | None, today: date | None = None) -> dict:
                 "BETWEEN ? AND ? AND spend > 0", [s.client, y - timedelta(days=6), y]).fetchall()]
             for p in sorted(plats):
                 rows = con.execute(
-                    "SELECT date, campaign_name, SUM(spend), SUM(results) FROM fact_daily WHERE client = ? AND "
+                    "SELECT date, campaign_name, SUM(spend), SUM(results), SUM(impressions), SUM(clicks) "
+                    "FROM fact_daily WHERE client = ? AND "
                     "platform = ? AND level = 'campaign' AND date BETWEEN ? AND ? GROUP BY date, campaign_name",
                     [s.client, p, start, y]).fetchall()
                 amount = ((plan or {}).get("platforms") or {}).get(p)
@@ -225,6 +248,22 @@ def _dearer(ratio: float) -> str:
     return f"{ratio:.1f}".replace(".", ",") + " veces" if ratio >= 2 else f"{_pct(ratio)} más caro"
 
 
+WHY = {
+    ("cpm", True): "mostrar los anuncios costó {p} más (CPM)",
+    ("ctr", False): "menos gente hizo clic (CTR −{p})",
+    ("cvr", False): "menos clics terminaron en resultado (clic → resultado −{p})",
+}
+
+
+def why_line(w: dict | None) -> str:
+    """' Lo que más pesó: …' for a cost-per-result spike, or ''."""
+    if not w:
+        return ""
+    up = w["ratio"] > 1
+    text = WHY.get((w["factor"], up))
+    return f" Lo que más pesó: {text.format(p=_pct(w['ratio']))}." if text else ""
+
+
 def lines(p: dict) -> dict:
     """One client → {ojo, oportunidades, tecnico} as short plain sentences."""
     cur, ojo, opp, tec = p["currency"], list(p["alerts"]), [], []
@@ -238,10 +277,13 @@ def lines(p: dict) -> dict:
                 ref = "tu tope" if b["ref_kind"] == "tope" else "el promedio de 30 días"
                 more = _dearer(ratio).replace("más caro", "más")
                 ojo.append(f"{nm}: ayer cada resultado costó {_m(b['cpr'], cur)}, {more} {'que ' if 'más' in more else ''}"
-                           f"{ref} ({_m(b['ref'], cur)}).")
+                           f"{ref} ({_m(b['ref'], cur)})." + why_line(b.get("why")))
             else:
+                clicks = b.get("clicks") or 0
+                tail = (f" Tuvo {clicks:,.0f} clics y ningún resultado: revisa el formulario, el WhatsApp o el "
+                        "tracking." if clicks >= 10 else "")
                 ojo.append(f"{nm}: ayer gastó {_m(b['spend'], cur)} y no trajo resultados "
-                           f"(normalmente cada uno cuesta {_m(b['ref'], cur)}).")
+                           f"(normalmente cada uno cuesta {_m(b['ref'], cur)})." + tail)
         for o in b["opportunities"]:
             opp.append(f"{nm} · {o['campaign']}: cada resultado sale {_pct(o['cpr'] / o['avg'])} más barato que el "
                        f"promedio ({_m(o['cpr'], cur)} vs {_m(o['avg'], cur)}, {_n(o['results'])} en 7 días). "
@@ -339,6 +381,96 @@ def send_mail(base: dict, msg: dict) -> dict:
     return {"sent_to": len(cfg["to"])}
 
 
+SETUP_KEYS = {"to": "PARTE_PARA", "sender": "PARTE_SMTP_USER", "host": "PARTE_SMTP_HOST", "port": "PARTE_SMTP_PORT"}
+
+
+def _fresh(reg) -> dict:
+    """The root .env as it is now: `vacho parte --clave` or parte_setup may have changed it while the
+    server kept running, and the parte must see that without a restart."""
+    from .config import env_values
+    base = reg.configs.base
+    for k, v in env_values(Path(reg.configs.root) / ".env").items():
+        if k.startswith("PARTE") and v is not None:
+            base[k] = v
+    return base
+
+
+def status(reg) -> dict:
+    """Where the parte stands on this PC: settings (never the password, only whether it is set), each
+    client's ceiling, what is missing and the last one sent."""
+    cfg = mail_config(_fresh(reg))
+    ceilings = {}
+    for c in reg.configs.list_clients():
+        try:
+            ceilings[c] = reg.settings(c).parte_cpl_max or "promedio de 30 días"
+        except Exception:  # noqa: BLE001 - a broken profile is not the parte's business
+            continue
+    missing = [k for k, ok in (("PARTE_PARA", cfg["to"]), ("PARTE_SMTP_USER", cfg["user"]),
+                               ("PARTE_SMTP_PASSWORD", cfg["password_set"])) if not ok]
+    sent = sorted((Path(reg.configs.root) / "reports" / "parte").glob("*.json"))
+    return {"mode": cfg["mode"], "to": cfg["to"], "sender": cfg["user"], "host": cfg["host"], "port": cfg["port"],
+            "password_set": cfg["password_set"], "weekends": cfg["weekends"], "ceilings": ceilings,
+            "missing": missing, "ready": cfg["mode"] == "correo" and not missing,
+            "last_sent": sent[-1].stem if sent else None,
+            "password_how": "En PowerShell, desde la carpeta de Vacho: vacho parte --clave (la pide sin mostrarla). "
+                            "Contraseña de aplicación de Google: https://myaccount.google.com/apppasswords"}
+
+
+def configure(reg, to: list[str] | None = None, sender: str | None = None, weekends: bool | None = None,
+              on: bool | None = None, ceilings: dict[str, str] | None = None, host: str | None = None,
+              port: int | None = None, confirm: bool = False) -> dict:
+    """Dry run by default: what would change in .env (root) and clients/<c>.env. Never the password."""
+    import re
+
+    from .google_auth import upsert_env
+    root, changes, errors = Path(reg.configs.root), {}, []
+    if to is not None:
+        bad = [x for x in to if not re.fullmatch(r"[^@\s,]+@[^@\s,]+\.[^@\s,]+", x.strip())]
+        if bad or not to:
+            errors.append(f"Correo no válido: {', '.join(bad) or '(vacío)'}")
+        changes.setdefault(".env", {})["PARTE_PARA"] = ",".join(x.strip() for x in to)
+    if sender is not None:
+        if not re.fullmatch(r"[^@\s,]+@[^@\s,]+\.[^@\s,]+", sender.strip()):
+            errors.append(f"Correo que envía no válido: {sender}")
+        changes.setdefault(".env", {})["PARTE_SMTP_USER"] = sender.strip()
+    if host is not None:
+        changes.setdefault(".env", {})["PARTE_SMTP_HOST"] = host.strip()
+    if port is not None:
+        changes.setdefault(".env", {})["PARTE_SMTP_PORT"] = str(int(port))
+    if weekends is not None:
+        changes.setdefault(".env", {})["PARTE_FINDE"] = "true" if weekends else "false"
+    if on is not None:
+        changes.setdefault(".env", {})["PARTE"] = "correo" if on else "off"
+    known = set(reg.configs.list_clients())
+    for c, v in (ceilings or {}).items():
+        if c not in known:
+            errors.append(f"Cliente desconocido: {c}")
+            continue
+        v = (v or "").strip()
+        if v and not cpl_ceilings(v):
+            errors.append(f"Tope no válido para {c}: «{v}» (usa 12, o meta=2.5,google_ads=20)")
+            continue
+        changes.setdefault(f"clients/{c}.env", {})["PARTE_CPL_MAX"] = v
+    if any("PASSWORD" in k for f in changes.values() for k in f):
+        raise ConfigError("La contraseña no se guarda por aquí.", hint="vacho parte --clave")
+    out = {"dry_run": not confirm, "changes": changes, "errors": errors}
+    if confirm and not errors:
+        for f, vals in changes.items():
+            upsert_env(root / f, vals)
+        out["saved"] = sorted(changes)
+    return out
+
+
+def save_password(reg, password: str) -> dict:
+    """`vacho parte --clave`: the app password typed in the terminal (hidden) goes to the root .env."""
+    from .google_auth import upsert_env
+    pw = "".join(password.split())  # Google shows it in 4 groups with spaces
+    if len(pw) < 8:
+        raise ConfigError("Esa contraseña es muy corta.", hint="La de aplicación de Google tiene 16 letras.")
+    upsert_env(Path(reg.configs.root) / ".env", {"PARTE_SMTP_PASSWORD": pw})
+    return {"saved": "PARTE_SMTP_PASSWORD", "file": ".env"}
+
+
 def _sent_path(root: Path, day: date) -> Path:
     return Path(root) / "reports" / "parte" / f"{day.isoformat()}.json"
 
@@ -346,7 +478,7 @@ def _sent_path(root: Path, day: date) -> Path:
 def run(reg, clients: list[str], send: bool = False, force: bool = False, today: date | None = None,
         scheduled: bool = False) -> dict:
     """Build the parte for `clients`; save it in reports/parte/; send it if asked (once per day)."""
-    base = reg.configs.base
+    base = _fresh(reg)
     cfg = mail_config(base)
     tz = reg.settings(clients[0] if clients else None).timezone
     today = today or datetime.now(ZoneInfo(tz)).date()

@@ -181,3 +181,77 @@ def test_pacing_far_from_plan_goes_to_ojo_with_the_daily_fix():
     p = {"client": "c", "name": "C", "currency": "PEN", "alerts": [], "stale": False, "last_day": Y.isoformat(),
          "platforms": [pt.platform_block(r, "google_ads", Y, None, 1500.0, DAYS)]}
     assert "1 cosa para mirar" in pt.render([p], TODAY)["subject"]
+
+
+# ---- 0.49: why it spiked, and setup by conversation -------------------------------------------
+def rows6(days=38, base=(20.0, 2.0, 1000.0, 40.0), y=None):
+    return [(Y - timedelta(days=i), "A", *((y if (i == 0 and y) else base))) for i in range(days)]
+
+
+def test_spike_names_the_factor_that_moved():
+    # CTR halves (20 clicks instead of 40), same CPM and click → result: cost per result doubles
+    b = pt.platform_block(rows6(y=(20.0, 1.0, 1000.0, 20.0)), "meta", Y, None, None, DAYS)
+    assert b["why"]["factor"] == "ctr"
+    line = pt.lines({"currency": "PEN", "alerts": [], "stale": False, "last_day": Y.isoformat(), "platforms": [b]})["ojo"][0]
+    assert line.endswith("Lo que más pesó: menos gente hizo clic (CTR −50%).")
+    b = pt.platform_block(rows6(y=(40.0, 2.0, 1000.0, 40.0)), "meta", Y, None, None, DAYS)  # same audience, 2× CPM
+    assert b["why"]["factor"] == "cpm" and "costó 100% más (CPM)" in pt.why_line(b["why"])
+    b = pt.platform_block(rows6(y=(20.0, 1.0, 1000.0, 40.0)), "meta", Y, None, None, DAYS)  # clicks stop converting
+    assert b["why"]["factor"] == "cvr"
+
+
+def test_no_results_with_clicks_points_at_the_form():
+    b = pt.platform_block(rows6(y=(45.0, 0.0, 2000.0, 60.0)), "meta", Y, None, None, DAYS)
+    line = pt.lines({"currency": "PEN", "alerts": [], "stale": False, "last_day": Y.isoformat(), "platforms": [b]})["ojo"][0]
+    assert "Tuvo 60 clics y ningún resultado" in line
+
+
+def test_old_four_column_rows_still_work():
+    assert pt.platform_block(rows(), "meta", Y, None, None, DAYS)["alerts"] == []
+
+
+def test_configure_is_a_dry_run_until_confirmed_and_never_takes_a_password(reg):
+    out = pt.configure(reg, to=["yo@x.com", "otro@x.com"], sender="envia@x.com", weekends=True, on=True,
+                       ceilings={"cd": "meta=2.5"})
+    assert out["dry_run"] and out["changes"][".env"]["PARTE_FINDE"] == "true" and not out["errors"]
+    env = (reg.configs.root / ".env").read_text()
+    assert "PARTE_FINDE" not in env
+    out = pt.configure(reg, to=["yo@x.com"], weekends=False, ceilings={"cd": ""}, confirm=True)
+    assert out["saved"] == [".env", "clients/cd.env"]
+    assert "PARTE_FINDE=false" in (reg.configs.root / ".env").read_text()
+    assert "PARTE_CPL_MAX=\n" in (reg.configs.root / "clients/cd.env").read_text()
+    bad = pt.configure(reg, to=["no-es-correo"], ceilings={"cd": "caro", "zz": "1"}, confirm=True)
+    assert len(bad["errors"]) == 3 and "saved" not in bad
+
+
+def test_status_and_password_from_the_terminal(reg):
+    st = pt.status(reg)
+    assert not st["password_set"] and st["missing"] == ["PARTE_SMTP_PASSWORD"] and not st["ready"]
+    assert st["ceilings"] == {"cd": "meta=11"}
+    pt.save_password(reg, "abcd efgh ijkl mnop")
+    assert "PARTE_SMTP_PASSWORD=abcdefghijklmnop" in (reg.configs.root / ".env").read_text()
+    st = pt.status(reg)
+    assert st["ready"] and "abcdefghijklmnop" not in json.dumps(st)
+    with pytest.raises(Exception):
+        pt.save_password(reg, "corta")
+
+
+def test_parte_tools_dry_run_first(reg):
+    import asyncio
+
+    from fastmcp import Client
+
+    from vacho.server import build_server
+
+    async def go():
+        async with Client(build_server(reg)) as c:
+            names = {t.name for t in await c.list_tools()}
+            st = (await c.call_tool("parte_status", {})).data
+            dry = (await c.call_tool("parte_setup", {"weekends": True})).data
+            send = (await c.call_tool("parte_send", {})).data
+            return names, st, dry, send
+    names, st, dry, send = asyncio.run(go())
+    assert {"parte_status", "parte_setup", "parte_preview", "parte_send"} <= names
+    assert st["missing"] == ["PARTE_SMTP_PASSWORD"] and dry["dry_run"]
+    assert "PARTE_FINDE" not in (reg.configs.root / ".env").read_text()
+    assert send.get("dry_run") or "confirm" in str(send)

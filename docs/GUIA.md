@@ -520,7 +520,7 @@ Para activarlo en un cliente: `vacho google-auth` otra vez (0.22 pide editar She
 | Cambiar títulos o textos | `meta_update_ad_texts` / skill `editar-anuncios`: versión nueva en pausa (recomendado) o cambio de creativo en el mismo anuncio (vuelve a revisión). |
 | Errores | Cada falla queda en `logs/errors.jsonl` (sin secretos). `/vacho:errores` los resume y avisa si ya están arreglados en una versión más nueva. |
 
-## Parte diario por correo (0.48)
+## Parte diario por correo (0.48, 0.49)
 
 Un correo corto al empezar el día con lo que hay que mirar hoy, en todos tus clientes. Lo arma Vacho en tu computadora con los datos de ayer, sin IA (0 tokens). Comando `vacho parte [--client] [--enviar] [--forzar]`: sin `--enviar` lo muestra y lo guarda en `reports/parte/<fecha>.md`.
 
@@ -531,6 +531,10 @@ Un correo corto al empezar el día con lo que hay que mirar hoy, en todos tus cl
 | Lo técnico | Ayer por plataforma (inversión, resultados, costo c/u contra su referencia) y el ritmo del mes contra el plan del portal, con la proyección. |
 
 Cómo se activa (en el `.env` de la carpeta de Vacho, nunca en `clients/`): `PARTE=correo`, `PARTE_PARA`, `PARTE_SMTP_USER` y `PARTE_SMTP_PASSWORD` (en Gmail o Google Workspace, una contraseña de aplicación: https://myaccount.google.com/apppasswords). Sale una vez al día tras el sync programado, de lunes a viernes; `PARTE_FINDE=true` lo manda también sábado y domingo. El tope de costo por resultado es editable por cliente con `PARTE_CPL_MAX` en `clients/<cliente>.env` (`12`, o `meta=2.5,google_ads=20`); vacío, usa el promedio de 30 días de cada plataforma. Nunca compara unidades de plataformas distintas.
+
+**Con Claude (0.49):** `/vacho:parte` lo configura conversando: a quién va, desde qué cuenta, si incluye fines de semana y el tope de cada cliente. Primero te muestra qué cambiaría en cada archivo y solo lo guarda tras tu sí (tools `parte_status`, `parte_setup`, `parte_preview`, `parte_send`). La contraseña nunca pasa por el chat: `vacho parte --clave` en la terminal, desde la carpeta de Vacho, la pide sin mostrarla y la guarda en `.env`.
+
+**El porqué de cada alerta (0.49):** cuando el costo por resultado se dispara, el parte dice qué lo movió más, descomponiéndolo en costo de mostrar los anuncios (CPM), clics por impresión (CTR) y clic → resultado. Por ejemplo: «Lo que más pesó: menos gente hizo clic (CTR −50%)». Si una plataforma gastó con 10+ clics y ningún resultado, apunta al formulario, al WhatsApp o al tracking.
 
 ## Alertas de salud (0.13)
 

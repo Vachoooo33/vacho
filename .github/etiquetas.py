@@ -18,6 +18,11 @@ new = [v for v in last if f"v{v}" not in existing]
 for v in new:
     git("tag", f"v{v}", last[v])
     print(f"v{v} → {last[v][:7]}")
-if new:
-    git("push", "origin", *[f"refs/tags/v{v}" for v in new])
-print(f"{len(new)} etiqueta(s) nueva(s); {len(existing)} ya existían.")
+failed = []
+for v in new:
+    r = subprocess.run(["git", "push", "origin", f"refs/tags/v{v}"], capture_output=True, text=True)
+    if r.returncode:
+        failed.append(v)
+        print(f"::error::No pude subir v{v}: {(r.stderr or r.stdout).strip()[-400:]}")
+print(f"{len(new) - len(failed)} etiqueta(s) nueva(s); {len(existing)} ya existían; {len(failed)} fallaron.")
+raise SystemExit(1 if failed else 0)

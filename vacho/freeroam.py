@@ -917,7 +917,8 @@ def _save(root: Path, report: dict) -> dict:
     stem = f"{report['date']}_{report['mode']}"
     (d / f"{stem}.json").write_text(json.dumps(report, ensure_ascii=False, indent=2, default=str),
                                     encoding="utf-8")
-    (d / f"{stem}.md").write_text(to_markdown(report), encoding="utf-8")
+    # utf-8-sig: Windows PowerShell 5.1 (Get-Content) and Notepad read accents right only with the BOM
+    (d / f"{stem}.md").write_text(to_markdown(report), encoding="utf-8-sig")
     report["saved_to"] = str(d / f"{stem}.md")
     return report
 
@@ -972,7 +973,8 @@ def to_markdown(r: dict) -> str:
             res = "ok" if a.get("ok") else f"rechazado: {a.get('google_says') or ''}"
             if a.get("note") == "sin cambio":
                 res = "sin cambio"
-            out.append(f"| {a['type']} | {what} | {ba} | {a.get('why', '')} | {res} |")
+            cell = lambda v: str(v).replace("|", "\\|").replace("\n", " ")  # noqa: E731  names like "TM | Search"
+            out.append(f"| {cell(a['type'])} | {cell(what)} | {cell(ba)} | {cell(a.get('why', ''))} | {cell(res)} |")
         out.append("")
     if r.get("suggested_negatives"):
         out += ["## Palabras negativas sugeridas (no aplicadas)", ""] + [

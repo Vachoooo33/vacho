@@ -558,3 +558,15 @@ def test_cli_line_says_the_change_in_words():
     assert _freeroam_line({"type": "budget", "campaign": "Search", "before": 34.56, "after": 41.47, "ok": True}) \
         == "Search: presupuesto diario 34.56 → 41.47"
     assert "rechazó" in _freeroam_line({"type": "add_keyword", "keyword": "x", "ok": False, "google_says": "policy"})
+
+
+def test_report_table_survives_pipes_and_has_bom_for_windows(tmp_path):
+    r = {"banner": fr.BANNER, "client": "cd", "date": "2026-12-14", "mode": "dry_run", "lines": [], "questions": [],
+         "skipped": [], "actions": [{"type": "budget", "campaign": "TM | Search | Lima", "before": 34.56,
+                                     "after": 41.47, "why": "ritmo", "ok": True}]}
+    md = fr.to_markdown(r)
+    row = next(x for x in md.splitlines() if x.startswith("| budget"))
+    assert "TM \\| Search \\| Lima" in row and row.count(" | ") == 4
+    fr._save(tmp_path, dict(r))
+    raw = (tmp_path / "reports/freeroam/cd/2026-12-14_dry_run.md").read_bytes()
+    assert raw.startswith(b"\xef\xbb\xbf")

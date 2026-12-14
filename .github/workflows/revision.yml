@@ -1,7 +1,7 @@
 # Revisión automática de Vacho: en cada push y pull request corre los tests en Linux y en Windows
 # (donde vive la mayoría de usuarios), el analizador de código (ruff) y valida el plugin de Claude Code.
 # Un ✗ rojo avisa antes de fusionar a main o de promover `estable`. Cuando main pasa todo con una versión
-# nueva, crea su etiqueta (v0.44.2) para poder volver a ella con `vacho update --version`.
+# nueva, crea su etiqueta (v0.44.2) y las que falten, para poder volver con `vacho update --version`.
 # Los lunes prueba además con las versiones más nuevas de las librerías, sin los topes de pyproject.toml.
 name: Revisión
 
@@ -76,16 +76,10 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v5
-      - name: Crear v<versión> si no existe
-        run: |
-          v=$(python3 -c "import re;print(re.search(r'__version__ = \"([0-9.]+)\"', open('vacho/__init__.py').read()).group(1))")
-          if git ls-remote --exit-code --tags origin "refs/tags/v$v" >/dev/null; then
-            echo "v$v ya existe"
-          else
-            git tag "v$v" "$GITHUB_SHA"
-            git push origin "v$v"
-            echo "Etiqueta v$v creada"
-          fi
+        with:
+          fetch-depth: 0
+      - name: Crear las etiquetas que falten (v<versión>)
+        run: python3 .github/etiquetas.py
 
   nuevas:
     name: Librerías más nuevas (sin topes)

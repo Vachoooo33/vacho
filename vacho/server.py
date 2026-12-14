@@ -880,14 +880,16 @@ def _register_free_roam(mcp: FastMCP, reg: Registry) -> None:
 
     @mcp.tool(annotations=WRITE)
     @_clear_errors
-    def free_roam_run(client: Client = None, execute: bool = False) -> dict:
+    def free_roam_run(client: Client = None, execute: bool = False,
+                      platform: Annotated[str | None, Field(description=(
+                          "google_ads or meta: only that platform's lines of the plan. None = all."))] = None) -> dict:
         """Free Roam ***** EXPERIMENTAL, it can make mistakes *****. Manages the client's Google Ads
         budgets and keywords inside this month's media plan (pacing cap, target CPL, ±20%/day,
         pauses when the plan is used up). execute=False (default) only previews: every change is
         validated by Google with validate_only and nothing changes. execute=True applies it — only
         when the user explicitly asks. Needs FREE_ROAM_ENABLED=true in the client profile. Always
         show the user the banner, the changes table and the questions."""
-        return tools.free_roam_run(reg, client, execute)
+        return tools.free_roam_run(reg, client, execute, platform)
 
     @mcp.tool(annotations=STORE)
     @_clear_errors

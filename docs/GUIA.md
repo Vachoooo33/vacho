@@ -449,7 +449,7 @@ Una vez al día, después del sync programado, maneja solo los presupuestos y la
 
 1. Activa las escrituras de Google Ads (arriba) y agrega `FREE_ROAM_ENABLED=true` en `clients/<cliente>.env`.
 2. Carga el plan del mes con `/vacho:free-roam`: por línea, plataforma, tipo de campaña, tope mensual y CPL objetivo (un número o `since_launch`, el promedio desde que se prendió). Se guarda en `plans/<cliente>.json`.
-3. Revisa la vista previa (`vacho freeroam --client <cliente>`): Google valida cada cambio y no cambia nada.
+3. Revisa la vista previa (`vacho freeroam google-ads --client <cliente>`; sin plataforma, todas las del plan): Google valida cada cambio y no cambia nada. El reporte dice arriba qué corrió, p. ej. «Free Roam · Google Ads».
 4. `vacho schedule install` deja la tarea diaria con `--freeroam`.
 
 | Regla | Cómo funciona |

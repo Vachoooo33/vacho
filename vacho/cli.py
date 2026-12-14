@@ -7,7 +7,7 @@
     vacho publish [--client NAME] [--days N] [--detail ad|adset|campaign|none] [--dry-run]
     vacho schedule install [--at 07:00] | remove | show
     vacho backup [--to DIR] [--keep 8]             plans, changelog, reports (Sundays 23:00 via schedule)
-    vacho freeroam [--client NAME] [--execute]     ***** EXPERIMENTAL *****
+    vacho freeroam [google-ads|meta] [--client NAME] [--execute]     ***** EXPERIMENTAL *****
     vacho health [--client NAME]                   alerts from the local store (also after every sync)
     vacho atencion [--client NAME] --from YYYY-MM-DD [--to YYYY-MM-DD]
                                                    Respond.io response times per agent (read-only report)
@@ -91,8 +91,19 @@ def _health(reg: Registry, client: str | None) -> dict:
             "messages": [a["message"] for a in h["alerts"]][:5], "report": h.get("saved_to")}
 
 
+def _freeroam_line(x: dict) -> str:
+    """One plain line per Free Roam change, for the terminal."""
+    t, name = x.get("type"), x.get("campaign") or x.get("keyword") or x.get("text") or ""
+    words = {"budget": lambda: f"{name}: presupuesto diario {x.get('before')} → {x.get('after')}",
+             "pause_campaign": lambda: f"{name}: pausar campaña", "negative": lambda: f"negativa exacta: {name}",
+             "negative_word": lambda: f"negativa de frase: {name}", "add_keyword": lambda: f"keyword nueva: {name}",
+             "pause_keyword": lambda: f"pausar keyword: {name}", "enable_campaign": lambda: f"{name}: reactivar campaña"}
+    line = words.get(t, lambda: f"{t}: {name}")()
+    return line + ("" if x.get("ok") else f" (Google lo rechazó: {str(x.get('google_says') or '')[:80]})")
+
+
 def _freeroam(reg: Registry, clients: list[str] | None, execute: bool, log: str | None,
-              once_per_day: bool = False) -> bool:
+              once_per_day: bool = False, platforms: list[str] | None = None) -> bool:
     from zoneinfo import ZoneInfo
 
     from .freeroam import enabled_clients, executed_dates, run as roam
@@ -104,8 +115,9 @@ def _freeroam(reg: Registry, clients: list[str] | None, execute: bool, log: str 
                 _print({"client": c, "free_roam": "ya corrió hoy"})
                 continue
         try:
-            r = roam(reg, c, execute)
-            out = {"client": c, "free_roam": r["mode"], "report": r.get("saved_to"),
+            r = roam(reg, c, execute, platforms=platforms)
+            out = {"client": c, "free_roam": r["mode"], "what": r.get("title"), "report": r.get("saved_to"),
+                   "detail": [_freeroam_line(x) for x in r["actions"] if x.get("note") != "sin cambio"],
                    "changes": sum(1 for x in r["actions"] if x.get("ok") and x.get("note") != "sin cambio"),
                    "rejected": sum(1 for x in r["actions"] if not x.get("ok")), "questions": r["questions"]}
         except VachoError as exc:
@@ -135,6 +147,8 @@ def run(argv: list[str]) -> int:
     s.add_argument("--freeroam", action="store_true",
                    help="After syncing, run Free Roam (EXPERIMENTAL) for clients with FREE_ROAM_ENABLED=true")
     fr = sub.add_parser("freeroam", help="Free Roam ***** EXPERIMENTAL *****: manage budgets inside the media plan")
+    fr.add_argument("plataforma", nargs="?", choices=["google-ads", "meta"],
+                    help="Only this platform's lines of the plan (default: every platform)")
     fr.add_argument("--client")
     fr.add_argument("--execute", action="store_true", help="Apply the changes (default: preview only)")
     hc = sub.add_parser("health", help="Health alerts from the local store: tracking, spend, sync, GA4 vs Ads")
@@ -315,7 +329,8 @@ def run(argv: list[str]) -> int:
             _print(outs[0] if len(outs) == 1 else outs)
             return 0 if all(o["ok"] for o in outs) else 1
         if a.cmd == "freeroam":
-            return 0 if _freeroam(reg, [a.client] if a.client else None, a.execute, None) else 1
+            plats = [a.plataforma.replace("-", "_")] if a.plataforma else None
+            return 0 if _freeroam(reg, [a.client] if a.client else None, a.execute, None, platforms=plats) else 1
         if a.cmd == "publish":
             from .publish import publish
             _print(publish(reg, a.client, a.days, a.dry_run, a.detail))

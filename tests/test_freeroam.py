@@ -521,7 +521,7 @@ def test_missed_days_are_flagged_and_only_real_runs_count(home):
 def test_scheduled_sync_runs_free_roam_once_a_day(home, monkeypatch, capsys):
     from vacho import cli
     calls = []
-    monkeypatch.setattr(fr, "run", lambda reg, c, execute: calls.append(c) or
+    monkeypatch.setattr(fr, "run", lambda reg, c, execute, **kw: calls.append(c) or
                         {"mode": "execute", "actions": [], "questions": []})
     reg = Registry(ClientConfigs(home))
     from datetime import datetime
@@ -535,3 +535,26 @@ def test_scheduled_sync_runs_free_roam_once_a_day(home, monkeypatch, capsys):
     assert calls == ["cd"] and "ya corrió hoy" in capsys.readouterr().out
     cli._freeroam(reg, ["cd"], True, None)  # a manual run is never skipped
     assert calls == ["cd", "cd"]
+
+
+def test_platform_filter_names_what_runs(home):
+    fr.save_plan(home, "cd", "2026-12", [{"name": "Search", "platform": "google_ads", "channel": "SEARCH",
+                                          "budget": 1500, "target_cpl": 15},
+                                         {"name": "Meta", "platform": "meta", "budget": 800}], "PEN")
+    r = fr.run(Reg(home, FakeSrc(), FakeGC()), "cd", today=DEC9, platforms=["google_ads"])
+    assert r["title"] == "Free Roam · Google Ads" and not any("Meta" in x for x in r["skipped"])
+    assert [ln["line"] for ln in r["lines"]] == ["Search"]
+    assert "Free Roam · Google Ads · cliente: cd" in (home / "reports/freeroam/cd/2026-12-09_dry_run.md").read_text(
+        encoding="utf-8")
+    meta = fr.run(Reg(home, FakeSrc(), FakeGC()), "cd", today=DEC9, platforms=["meta"])
+    assert meta["title"] == "Free Roam · Meta" and not meta["actions"] and any("Meta" in x for x in meta["skipped"])
+    assert fr.run(Reg(home, FakeSrc(), FakeGC()), "cd", today=DEC9)["title"] == "Free Roam · Google Ads + Meta"
+    with pytest.raises(InputError):
+        fr.run(Reg(home, FakeSrc(), FakeGC()), "cd", today=DEC9, platforms=["tiktok"])
+
+
+def test_cli_line_says_the_change_in_words():
+    from vacho.cli import _freeroam_line
+    assert _freeroam_line({"type": "budget", "campaign": "Search", "before": 34.56, "after": 41.47, "ok": True}) \
+        == "Search: presupuesto diario 34.56 → 41.47"
+    assert "rechazó" in _freeroam_line({"type": "add_keyword", "keyword": "x", "ok": False, "google_says": "policy"})

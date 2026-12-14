@@ -631,7 +631,11 @@ def _portal_plan(reg, client: str, month: str):
         return None, f"No pude leer el plan del portal ({type(exc).__name__})."
 
 
-def run(reg, client: str | None = None, execute: bool = False, today: date | None = None) -> dict:
+PLATFORM_NAMES = {"google_ads": "Google Ads", "meta": "Meta"}
+
+
+def run(reg, client: str | None = None, execute: bool = False, today: date | None = None,
+        platforms: list[str] | None = None) -> dict:
     s = reg.settings(client)
     if not s.free_roam:
         raise ConfigError(f"Free Roam is off for '{s.client}'.", platform="Free Roam",
@@ -639,7 +643,11 @@ def run(reg, client: str | None = None, execute: bool = False, today: date | Non
     today = today or datetime.now(ZoneInfo(s.timezone)).date()
     month = today.strftime("%Y-%m")
     root = reg.configs.root
+    bad = [p for p in platforms or [] if p not in PLATFORM_NAMES]
+    if bad:
+        raise InputError(f"Unknown platform {bad}; use {sorted(PLATFORM_NAMES)}.", platform="Free Roam")
     report = {"banner": BANNER, "client": s.client, "date": today.isoformat(), "month": month,
+              "title": "Free Roam · " + " + ".join(PLATFORM_NAMES[p] for p in (platforms or PLATFORM_NAMES)),
               "mode": "execute" if execute else "dry_run", "lines": [], "actions": [], "questions": [],
               "skipped": []}
     plan = load_plan(root, s.client, month)
@@ -669,6 +677,12 @@ def run(reg, client: str | None = None, execute: bool = False, today: date | Non
                     report["skipped" if "manda la cifra" in msg or "solo tiene total" in msg
                            else "questions"].append(msg)
             plan = {**plan, "lines": lines}
+    if platforms:
+        kept = [ln for ln in plan["lines"] if ln["platform"] in platforms]
+        if not kept:
+            report["questions"].append(f"El plan de {month} no tiene líneas de "
+                                       + " ni de ".join(PLATFORM_NAMES[p] for p in platforms) + ".")
+        plan = {**plan, "lines": kept}
     report["context"] = plan.get("context") or {}
     try:
         from .health import check as health_check
@@ -909,7 +923,8 @@ def _save(root: Path, report: dict) -> dict:
 
 
 def to_markdown(r: dict) -> str:
-    out = [f"# {r['banner']}", "", f"Cliente: {r['client']} · {r['date']} · modo: {r['mode']}", ""]
+    out = [f"# {r['banner']}", "", f"{r.get('title') or 'Free Roam'} · cliente: {r['client']} · {r['date']} · "
+           f"modo: {r['mode']}", ""]
     if r.get("context", {}).get("protect") or r.get("context", {}).get("block") or \
             r.get("context", {}).get("negative_words"):
         out += [f"Contexto: protegidos {', '.join(r['context'].get('protect') or []) or '-'} · bloqueados "

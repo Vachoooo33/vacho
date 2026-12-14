@@ -179,9 +179,9 @@ def health_check(reg: Registry, client=None) -> dict:
     return check(reg, client)
 
 
-def free_roam_run(reg: Registry, client=None, execute=False) -> dict:
+def free_roam_run(reg: Registry, client=None, execute=False, platform=None) -> dict:
     from .freeroam import run
-    return run(reg, client, execute)
+    return run(reg, client, execute, platforms=[platform] if platform else None)
 
 
 def free_roam_report(reg: Registry, client=None) -> dict:

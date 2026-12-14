@@ -98,6 +98,13 @@ def test_write_tools_hidden_unless_flag(home):
         _names(build_server(Registry(ClientConfigs(home)))))
 
 
+def test_ad_texts_read_always_write_only_with_flag(home):
+    names = asyncio.run(_names(build_server(Registry(ClientConfigs(home)))))
+    assert "google_ads_ad_texts" in names and "google_ads_update_ad_texts" not in names
+    write(home / ".env", "VACHO_ENABLE_WRITES=true\n")
+    assert "google_ads_update_ad_texts" in asyncio.run(_names(build_server(Registry(ClientConfigs(home)))))
+
+
 def test_tool_call_end_to_end(home):
     server = build_server(FakeRegistry(ClientConfigs(home)))
     res = asyncio.run(_call(server, "get_meta_performance",

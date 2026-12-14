@@ -73,6 +73,13 @@ problems; rename_meta_objects renames in bulk (dry run first). meta_update_ad_te
 existing ads with a new paused version (default) or a creative swap. vacho_errors summarises local failures.
 tracker_review_month (0.23) copies the month to a new tab ("Diciembre 2026 · Vacho") with corrected texts
 and titles, every status "Inactivo"; the team's tab is only read. Launch from it with tab=….
+Search ad texts (0.47): google_ads_ad_texts reads every responsive search ad with Google's rating of each text;
+propose replacements with skill /vacho:titulos and change them with google_ads_update_ad_texts (dry run first).
+API first: when a Vacho tool can read or change something, use it instead of controlling the browser or the
+screen; tools exchange text, cost a fraction of the credits and keep the guards (dry run, reason, changelog,
+undo). If no tool covers the task, say so, warn that browser control spends many credits (Free and Pro plans
+run out fast), and ask before starting; never change a live ad account through the browser without the user
+approving each change, and list afterwards what was changed so it can be checked in the platform's history.
 Write tools (if present) default to dry_run=True. Always show the user the dry-run before/after
 and get their explicit approval before calling again with dry_run=False and confirm=True."""
 
@@ -82,6 +89,10 @@ DateRangeArg = Annotated[str, Field(description="last_7d | last_30d | ... | YYYY
 Reason = Annotated[str, Field(description="Why this change is made. Required to execute; "
                                           "saved in the changelog.")]
 MaxRows = Annotated[int, Field(ge=1, le=2000, description="Max rows returned (totals use all rows).")]
+
+TextItem = Annotated[str | dict, Field(description=(
+    "A text, or {\"text\": ..., \"pin\": \"HEADLINE_1\"} to fix its position. A text that already exists "
+    "keeps its pin unless you send pin=null."))]
 
 
 _ERROR_ROOT: list = [None]  # Vacho home, set by build_server; errors go to <home>/logs/errors.jsonl
@@ -173,6 +184,22 @@ def build_server(registry: Registry | None = None) -> FastMCP:
         business goal, unless they already said. About 6-10 API operations per call."""
         return tools.google_ads_audit(reg, client, date_range, campaign_types, campaign_id,
                                       only_enabled, by_campaign, min_spend)
+
+    @mcp.tool(annotations=READ)
+    @_clear_errors
+    def google_ads_ad_texts(
+            client: Client = None,
+            campaign_id: Annotated[str | None, Field(description="Numeric id of one Search campaign.")] = None,
+            ad_group_id: Annotated[str | None, Field(description="Numeric id of one ad group.")] = None,
+            only_enabled: Annotated[bool, Field(description="Only enabled ads in enabled campaigns.")] = True,
+            limit: Annotated[int, Field(ge=1, le=100, description="Max ads returned (most impressions first).")] = 30,
+    ) -> dict:
+        """Read-only. Every Search responsive ad with its headlines and descriptions, Google's rating of each text
+        (Mejor/Bueno/Bajo/Aprendiendo), pins, approval, ad strength, last-30-day numbers and advice (texts to
+        replace first, duplicates, free slots, policy issues). Use it instead of opening Google Ads in the
+        browser: it costs a fraction of the credits. Then propose replacements (skill /vacho:titulos) and change
+        them with google_ads_update_ad_texts (dry run first). Follow `rule`: strength is guidance, not a result."""
+        return tools.gads_rsa_review(reg, campaign_id, ad_group_id, client, only_enabled, limit)
 
     @mcp.tool(annotations=READ)
     @_clear_errors
@@ -907,6 +934,25 @@ def _register_gads_writes(mcp: FastMCP, reg: Registry) -> None:
         Same dry-run, confirm and reason rules."""
         return tools.gads_set_keyword_status(reg, ad_group_id, criterion_id, status, client,
                                              dry_run, confirm, reason)
+
+    @mcp.tool(annotations=WRITE)
+    @_clear_errors
+    def google_ads_update_ad_texts(
+            ad_group_id: str, ad_id: str,
+            headlines: Annotated[list[TextItem] | None, Field(description=(
+                "The FULL list of headlines the ad will have (3-15, max 30 characters each). None = unchanged."))] = None,
+            descriptions: Annotated[list[TextItem] | None, Field(description=(
+                "The FULL list of descriptions (2-4, max 90 characters each). None = unchanged."))] = None,
+            replace_good: Annotated[bool, Field(description=(
+                "Allow removing texts Google rates BEST or GOOD (explain why in the reason)."))] = False,
+            reason: Reason = "", client: Client = None, dry_run: bool = True, confirm: bool = False) -> dict:
+        """Change the headlines and/or descriptions of ONE existing Search responsive ad, in place (ids from
+        google_ads_ad_texts). dry_run=True (default) sends it to Google with validate_only: Google checks lengths
+        and ad policies and nothing changes. Show the before/after table, then execute with dry_run=False,
+        confirm=True and a reason. Max 5 headlines and 2 descriptions change per call; BEST/GOOD texts are kept
+        unless replace_good=True. Returns `undo` with the previous texts. Google reviews the ad again afterwards."""
+        return tools.gads_update_rsa_texts(reg, ad_group_id, ad_id, headlines, descriptions, replace_good, client,
+                                           dry_run, confirm, reason)
 
 
 def _version_info(get=None, base: dict | None = None) -> dict:

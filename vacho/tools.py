@@ -140,6 +140,21 @@ def gads_set_keyword_status(reg: Registry, ad_group_id, criterion_id, status, cl
         ad_group_id, criterion_id, status, dry_run=dry_run, confirm=confirm, reason=reason)}
 
 
+def gads_rsa_review(reg: Registry, campaign_id=None, ad_group_id=None, client=None, only_enabled=True,
+                    limit=30) -> dict:
+    from .rsa import review
+    s = reg.settings(client)
+    return {"client": s.client, **review(reg.google_ads(s), campaign_id, ad_group_id, only_enabled, limit)}
+
+
+def gads_update_rsa_texts(reg: Registry, ad_group_id, ad_id, headlines=None, descriptions=None, replace_good=False,
+                          client=None, dry_run=True, confirm=False, reason="") -> dict:
+    s = reg.settings(client)
+    return {"client": s.client, **reg.google_ads_text_writer(s).update_rsa_texts(
+        ad_group_id, ad_id, headlines, descriptions, replace_good=replace_good, dry_run=dry_run, confirm=confirm,
+        reason=reason)}
+
+
 def set_media_plan(reg: Registry, month, lines, currency, client=None, notes="", context=None) -> dict:
     from .freeroam import save_plan
     s = reg.settings(client)

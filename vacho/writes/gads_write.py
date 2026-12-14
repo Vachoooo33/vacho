@@ -1,13 +1,15 @@
-"""Guarded Google Ads writes: keywords only (add, add negatives, pause/enable).
+"""Guarded Google Ads writes: keywords (add, add negatives, pause/enable) and, since 0.47, the texts of an
+existing responsive search ad (AdTextWriter, at the end of this file).
 
-Deliberately NOT possible: budgets, bids, bidding strategies, ads, removing anything,
-campaign settings. The audit can recommend those; a person applies them.
+Deliberately NOT possible: bids, bidding strategies, creating or removing ads, removing anything, campaign
+settings. Budgets and campaign pause/enable only through Free Roam (FreeRoamWriter), inside the media plan.
 
 Guardrail layers (each one alone would block a bad write):
 1. Tools exist only with VACHO_ENABLE_WRITES=true in .env AND GOOGLE_ADS_ENABLE_WRITES=true in
    that client's own profile (never inherited from the root .env).
-2. Allow-list: the only mutate calls in this file are AdGroupCriterionService (create keyword,
-   update status) and CampaignCriterionService (create negative keyword). No remove
+2. Allow-list: each writer names its mutate calls in REQUESTS: AdGroupCriterionService (create keyword,
+   update status) and CampaignCriterionService (create negative keyword); AdTextWriter adds AdService
+   (update the texts of one RSA); FreeRoamWriter adds campaign budget and campaign status. No remove
    operation is ever built.
 3. Every target is read first with GAQL: it must belong to the client's customer id and to a
    SEARCH campaign that is not removed.
@@ -376,3 +378,167 @@ class FreeRoamWriter(GoogleAdsWriter):
             raise GuardrailError("That campaign is removed.", platform="Google Ads")
         return {"campaign_id": c, "campaign": r.campaign.name,
                 "channel": r.campaign.advertising_channel_type.name, "campaign_status": r.campaign.status.name}
+
+
+class AdTextWriter(GoogleAdsWriter):
+    """Responsive search ad texts (0.47): replace headlines and/or descriptions of ONE existing Search RSA, in place
+    (same ad, its history stays). Adds exactly one mutate (AdService.mutate_ads, update) to the keyword writer.
+
+    Guards on top of the keyword ones (Search campaign of this account, dry run = Google's validate_only, confirm +
+    reason, daily limit, changelog):
+    - the ad must be a responsive search ad of that ad group and not removed;
+    - 3-15 headlines of up to 30 characters, 2-4 descriptions of up to 90, no duplicates (accents, case and
+      punctuation ignored), pins only on HEADLINE_1-3 / DESCRIPTION_1-2;
+    - at most 5 headlines and 2 descriptions change per call (small steps);
+    - texts Google rates BEST or GOOD are kept unless replace_good=True;
+    - the previous texts go to the changelog and come back as `undo`.
+    """
+
+    REQUESTS = {**GoogleAdsWriter.REQUESTS, "mutate_ads": "MutateAdsRequest"}
+
+    def _rsa(self, ad_group_id: str, ad_id: str) -> tuple[dict, dict]:
+        from ..rsa import text_assets
+        target = self._ad_group(ad_group_id)
+        aid = _digits(ad_id, "ad_id")
+        rows = self._search(
+            "SELECT ad_group_ad.ad.id, ad_group_ad.ad.type, ad_group_ad.status, ad_group_ad.ad_strength, "
+            "ad_group_ad.ad.responsive_search_ad.headlines, ad_group_ad.ad.responsive_search_ad.descriptions "
+            f"FROM ad_group_ad WHERE ad_group.id = {target['ad_group_id']} AND ad_group_ad.ad.id = {aid}")
+        if not rows:
+            raise GuardrailError(f"Ad {aid} is not in ad group {target['ad_group_id']}.", platform="Google Ads")
+        a = rows[0].ad_group_ad
+        if a.ad.type.name != "RESPONSIVE_SEARCH_AD":
+            raise GuardrailError(f"Ad {aid} is {a.ad.type.name}; only responsive search ads can be changed here.",
+                                 platform="Google Ads")
+        if a.status.name == "REMOVED":
+            raise GuardrailError("That ad is removed.", platform="Google Ads")
+        rsa = a.ad.responsive_search_ad
+        return target, {"ad_id": aid, "strength": a.ad_strength.name, "status": a.status.name,
+                        "headlines": text_assets(rsa.headlines), "descriptions": text_assets(rsa.descriptions)}
+
+    @staticmethod
+    def _clean(items, kind: str, old: list[dict]) -> list[dict]:
+        from ..rsa import D_LIMIT, D_MAX, D_MIN, D_PINS, H_LIMIT, H_MAX, H_MIN, H_PINS, norm
+        mx, lo, hi, pins = (H_MAX, H_MIN, H_LIMIT, H_PINS) if kind == "headlines" else (D_MAX, D_MIN, D_LIMIT, D_PINS)
+        out, seen = [], set()
+        for it in items or []:
+            if isinstance(it, str):
+                text, pin, given = it, None, False
+            else:
+                text, pin, given = it.get("text"), it.get("pin"), "pin" in it
+            text = re.sub(r"\s+", " ", str(text or "")).strip()
+            if not text:
+                raise InputError(f"Empty text in {kind}.", platform="Google Ads")
+            if len(text) > mx:
+                raise InputError(f"'{text}' has {len(text)} characters; max {mx} for {kind}.", platform="Google Ads")
+            k = norm(text)
+            if k in seen:
+                raise InputError(f"'{text}' is repeated (accents, case and punctuation ignored).",
+                                 platform="Google Ads")
+            seen.add(k)
+            pin = str(pin).upper() if pin else None
+            if pin and pin not in pins:
+                raise InputError(f"pin must be one of {pins} for {kind}, got '{pin}'.", platform="Google Ads")
+            out.append({"text": text, **({"pin": pin} if pin else {}), "_keep_pin": not given})
+        if not lo <= len(out) <= hi:
+            raise InputError(f"Send {lo} to {hi} {kind} (the full list the ad will have), got {len(out)}.",
+                             platform="Google Ads")
+        for t, i in zip(out, AdTextWriter._match(old, out)):  # a text that stays keeps its pin unless one was sent
+            if t.pop("_keep_pin") and i is not None and old[i].get("pin"):
+                t["pin"] = old[i]["pin"]
+        return out
+
+    @staticmethod
+    def _match(old: list[dict], new: list[dict]) -> list[int | None]:
+        """For each new text, the index of the old text it keeps (same text first, then the same text with accents,
+        case and punctuation ignored), or None if it is new. Each old text is used once, so near duplicates already
+        in the ad ("Cita Hoy" and "¡Cita hoy!") stay apart."""
+        from ..rsa import norm
+        used: set[int] = set()
+        out: list[int | None] = []
+        for t in new:
+            hit = next((i for i, o in enumerate(old) if i not in used and o["text"] == t["text"]), None)
+            if hit is None:
+                hit = next((i for i, o in enumerate(old) if i not in used and norm(o["text"]) == norm(t["text"])),
+                           None)
+            if hit is not None:
+                used.add(hit)
+            out.append(hit)
+        return out
+
+    @classmethod
+    def _diff(cls, old: list[dict], new: list[dict]) -> dict:
+        m = cls._match(old, new)
+        used = {i for i in m if i is not None}
+        return {"removed": [o for i, o in enumerate(old) if i not in used],
+                "added": [t for t, i in zip(new, m) if i is None],
+                "kept": [t for t, i in zip(new, m) if i is not None],
+                "pin_changes": [{"text": t["text"], "before": old[i].get("pin"), "after": t.get("pin")}
+                                for t, i in zip(new, m) if i is not None and old[i].get("pin") != t.get("pin")]}
+
+    def update_rsa_texts(self, ad_group_id: str, ad_id: str, headlines: list | None = None,
+                         descriptions: list | None = None, *, replace_good: bool = False, dry_run: bool = True,
+                         confirm: bool = False, reason: str = "") -> dict:
+        import json
+
+        from ..rsa import MAX_D_CHANGES, MAX_H_CHANGES
+        if headlines is None and descriptions is None:
+            raise InputError("Send headlines and/or descriptions (the full list the ad will have).",
+                             platform="Google Ads")
+        self._gate(dry_run, confirm, reason)
+        target, cur = self._rsa(ad_group_id, ad_id)
+        new = {"headlines": cur["headlines"], "descriptions": cur["descriptions"]}
+        diffs, warnings = {}, []
+        for kind, items, cap in (("headlines", headlines, MAX_H_CHANGES), ("descriptions", descriptions, MAX_D_CHANGES)):
+            if items is None:
+                continue
+            new[kind] = self._clean(items, kind, cur[kind])
+            d = self._diff(cur[kind], new[kind])
+            diffs[kind] = d
+            changes = max(len(d["removed"]), len(d["added"]))
+            if changes > cap:
+                raise GuardrailError(f"{changes} {kind} change at once; max {cap} per call, so the ad keeps its "
+                                     "learning. Do it in steps.", platform="Google Ads")
+            good = [t["text"] for t in d["removed"] if t.get("label") in ("BEST", "GOOD")]
+            if good and not replace_good:
+                raise GuardrailError(f"Google rates these {kind} BEST or GOOD: {good}. They are kept unless "
+                                     "replace_good=True (say why in the reason).", platform="Google Ads")
+            if good:
+                warnings.append(f"Se reemplazan {kind} que Google califica como buenos: {good}.")
+        if not diffs or not any(d["removed"] or d["added"] or d["pin_changes"] for d in diffs.values()):
+            return {"dry_run": dry_run, "preview": {"target": target, "ad": cur}, "note": "Nothing changes."}
+        self._budget_left(1, dry_run)
+        op = self.gc.get_type("AdOperation")
+        ad = op.update
+        ad.resource_name = self.gc.get_service("AdService").ad_path(self.cid, cur["ad_id"])
+        paths = []
+        for kind in diffs:
+            field = getattr(ad.responsive_search_ad, kind)
+            for t in new[kind]:
+                a = self.gc.get_type("AdTextAsset")
+                a.text = t["text"]
+                if t.get("pin"):
+                    a.pinned_field = getattr(self.gc.enums.ServedAssetFieldTypeEnum, t["pin"])
+                field.append(a)
+            paths.append(f"responsive_search_ad.{kind}")
+        op.update_mask.paths.extend(paths)
+        strip = lambda ts: [{k: v for k, v in t.items() if k in ("text", "pin")} for t in ts]  # noqa: E731
+        undo = {k: strip(cur[k]) for k in diffs}
+        preview = {"target": {**target, "ad_id": cur["ad_id"], "strength_before": cur["strength"]},
+                   "changes": diffs, "after": {k: strip(new[k]) for k in diffs}, "warnings": warnings,
+                   "note": "Google revisa el anuncio otra vez después del cambio (unas horas); la fuerza se "
+                           "recalcula sola."}
+        before = json.dumps(undo, ensure_ascii=False)
+        after = json.dumps({k: strip(new[k]) for k in diffs}, ensure_ascii=False)
+        out = self._run("AdService", "mutate_ads", [op], [after], target, preview, dry_run, reason,
+                        "update_rsa_texts", entity_id=cur["ad_id"], before=before, entity_type="ad")
+        out["undo"] = {"ad_group_id": target["ad_group_id"], "ad_id": cur["ad_id"], **undo,
+                       "how": "Para volver atrás: la misma herramienta con estos textos (dry run primero)."}
+        if out.get("executed"):
+            try:
+                _, again = self._rsa(target["ad_group_id"], cur["ad_id"])
+                out["verified_after"] = {"strength": again["strength"], "headlines": strip(again["headlines"]),
+                                         "descriptions": strip(again["descriptions"])}
+            except Exception as exc:  # noqa: BLE001
+                out["verified_after"] = {"error": str(exc)[:200]}
+        return out

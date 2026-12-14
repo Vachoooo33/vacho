@@ -413,13 +413,35 @@ Sirve para aplicar lo que encuentra `audit_google_ads`: agregar términos que co
 
 | Guardrail | Cómo funciona |
 |---|---|
-| Alcance | Solo dos llamadas existen: `mutate_ad_group_criteria` y `mutate_campaign_criteria`. No hay código para presupuestos, pujas, anuncios, configuración de campaña ni para borrar. |
+| Alcance | Solo dos llamadas existen: `mutate_ad_group_criteria` y `mutate_campaign_criteria`. No hay código para presupuestos, pujas, configuración de campaña ni para borrar; los textos de anuncios van aparte (abajo, 0.47). |
 | Dry-run real | Por defecto se manda con `validate_only`: Google revisa formato y políticas y no cambia nada. |
 | Confirmación | Ejecutar pide `dry_run=False`, `confirm=True` y un `reason`. |
 | Objetivo | Se lee antes: el grupo o la campaña deben ser de la cuenta del cliente, de Search y no estar eliminados. |
 | Duplicados | Lo que ya existe con el mismo texto y concordancia se salta. |
 | Límite | Máximo 20 por llamada y `GOOGLE_ADS_MAX_DAILY_WRITES` (50) por cliente al día, contados del changelog. |
 | Changelog | Cada cambio, hecho o fallido, va a `changelog/vacho_changes.csv`. Al pausar se vuelve a leer el estado. |
+
+### Google Ads: títulos y descripciones de Search (0.47)
+
+Con el mismo permiso de escritura de arriba (`GOOGLE_ADS_ENABLE_WRITES=true` en el perfil del cliente). Atajo: `/vacho:titulos`.
+
+| Tool | Qué hace |
+|---|---|
+| `google_ads_ad_texts` | Solo lectura. Cada anuncio de búsqueda adaptable (RSA) con sus títulos y descripciones, la calificación de Google de cada texto (Mejor, Bueno, Bajo, Aprendiendo), pines, aprobación, fuerza del anuncio, números de 30 días y qué conviene cambiar. No necesita el permiso de escritura. |
+| `google_ads_update_ad_texts` | Cambia los títulos y/o descripciones de un anuncio existente, en el mismo anuncio (conserva su historia). Se manda la lista completa que tendrá. |
+
+| Guardrail | Cómo funciona |
+|---|---|
+| Alcance | Una sola llamada más: `mutate_ads` (actualizar). No crea, pausa ni borra anuncios. |
+| Dry-run real | `validate_only`: Google revisa largos y políticas de anuncios sin cambiar nada. |
+| Textos | 3–15 títulos de hasta 30 caracteres, 2–4 descripciones de hasta 90, sin repetidos (ignora tildes, mayúsculas y signos), pines solo en posiciones válidas. Un texto que se queda conserva su pin salvo que se mande otro. |
+| Pasos chicos | Máximo 5 títulos y 2 descripciones cambian por llamada. |
+| Lo que funciona | Los textos que Google califica «Mejor» o «Bueno» no se quitan salvo `replace_good=True`. |
+| Deshacer | El changelog guarda los textos anteriores y la respuesta trae `undo`; después de ejecutar se vuelve a leer el anuncio (`verified_after`). |
+
+La fuerza del anuncio es una guía de variedad de Google, no un resultado: el cambio se juzga en 2–3 semanas por CTR, conversiones y el resultado del negocio.
+
+**API primero.** Las instrucciones de Vacho le piden a Claude no controlar el navegador ni la pantalla cuando una herramienta de Vacho puede hacer lo mismo: por la API intercambia texto, gasta una fracción de los créditos y pasa por las protecciones (dry run, motivo, changelog, deshacer). Si no hay herramienta, Claude lo dice, avisa que controlar el navegador gasta muchos créditos (en planes Free y Pro se acaban rápido) y pregunta antes de empezar; nunca cambia una cuenta publicitaria en vivo desde el navegador sin aprobación de cada cambio.
 
 ### Free Roam ***** EXPERIMENTAL, puede cometer errores ***** (0.10)
 

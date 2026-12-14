@@ -76,6 +76,14 @@ class Registry:
             build_google_ads_client(s), s.gads_customer_id,
             Changelog(self.configs.root / s.changelog_path, s.timezone), s.client, s.gads_max_daily_writes))
 
+    def google_ads_text_writer(self, s: Settings):
+        from .sources.google_ads import build_google_ads_client
+        from .writes.gads_write import AdTextWriter
+        s.require_google_ads_writes()
+        return self._cached("gads_text_write", s, lambda s: AdTextWriter(
+            build_google_ads_client(s), s.gads_customer_id,
+            Changelog(self.configs.root / s.changelog_path, s.timezone), s.client, s.gads_max_daily_writes))
+
     def free_roam_writer(self, s: Settings):
         from .sources.google_ads import build_google_ads_client
         from .writes.gads_write import FreeRoamWriter

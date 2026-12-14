@@ -309,3 +309,23 @@ def test_guard_shows_metas_reason_when_nothing_can_be_read(home):
     plan = lab.run(reg_of(home), "sandbox", meta=client(NoAccess()))
     errs = plan["account"]["meta_errors"]
     assert not plan["account"]["ok"] and "does not exist" in errs[0] and "EAAabc" not in errs[0]
+
+
+def test_setup_refusal_is_not_a_rejected_combo(home):
+    """Meta refusing lead ads because the page never accepted the lead ads terms says nothing about the combo."""
+    fake = FakeMeta(reject={"LEAD_GENERATION": 1815089})
+    reg = reg_of(home)
+    out = lab.run(reg, "sandbox", ["leads"], execute=True, confirm=True, reason="probar leads", meta=client(fake))
+    res = {r["id"]: r for r in out["results"]}
+    r = res["leads.on_ad.lead_generation"]
+    assert r["status"] == "setup" and r["subcode"] == 1815089 and "leadgen/tos" in r["fix"]
+    assert out["result"]["setup"] >= 1 and out["result"]["rejected"] == 0
+    st = {c["id"]: c for c in objectives.guide(reg, objective="leads")["objectives"][0]["combos"]}
+    assert st["leads.on_ad.lead_generation"]["status"] == "requiere configuración"
+    assert "leadgen/tos" in st["leads.on_ad.lead_generation"]["tested"]["fix"]
+
+
+def test_unreadable_currency_is_not_shown_as_usd():
+    fake = FakeMeta(account={"name": "Prueba", "amount_spent": "0"})
+    fake.broken = {"currency"}
+    assert lab.check_account(client(fake))["currency"] is None

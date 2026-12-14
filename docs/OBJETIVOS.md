@@ -24,7 +24,7 @@ Cada objetivo trae sus combinaciones de destino y optimización (por ejemplo Int
 
 ## Laboratorio de objetivos
 
-Prueba en Meta cada combinación sobre una **cuenta publicitaria de prueba** y guarda lo que responde: `arranca`, `rechazado` (con el código y el mensaje de Meta) u `omitido` (falta un dato). La guía muestra esa respuesta con su fecha y la versión de la API.
+Prueba en Meta cada combinación sobre una **cuenta publicitaria de prueba** y guarda lo que responde: `arranca`, `rechazado` (con el código y el mensaje de Meta), `requiere configuración` (Meta la acepta, pero la página o la cuenta necesita un ajuste de una sola vez; p. ej. aceptar las condiciones de anuncios para clientes potenciales; la guía dice cuál) u `omitido` (falta un dato). La guía muestra esa respuesta con su fecha y la versión de la API.
 
 ### Guardas
 

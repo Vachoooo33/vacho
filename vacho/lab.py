@@ -31,6 +31,14 @@ MODES = ("validar", "crear")
 READ_BACK = "name,status,effective_status,optimization_goal,billing_event,destination_type,promoted_object"
 
 
+# Refusals that say nothing about the combo: the page or account lacks a one-time setup. The combo is
+# recorded as "setup" (the guide says "requiere configuración") with the fix in plain words, not as rejected.
+SETUP_SUBCODES = {
+    1815089: "La página tiene que aceptar una vez las condiciones de anuncios para clientes potenciales de Meta "
+             "(facebook.com/ads/leadgen/tos, elige la página). Después vuelve a correr el laboratorio.",
+}
+
+
 class Rejected(Exception):
     """Meta refused this call (bad parameter, combo not allowed...). The lab records it and moves on."""
 
@@ -153,7 +161,7 @@ def check_account(lab: LabClient) -> dict:
     elif funding.get("funding_source") or funding.get("funding_source_details"):
         problems.append("La cuenta tiene un medio de pago: el laboratorio solo corre en una cuenta sin medio de pago "
                         "(una cuenta sandbox de Meta, o quítale el medio de pago).")
-    return {"name": acc.get("name"), "currency": acc.get("currency") or "USD", "amount_spent": spent,
+    return {"name": acc.get("name"), "currency": acc.get("currency"), "amount_spent": spent,
             "account_status": acc.get("account_status"), "min_daily_budget": acc.get("min_daily_budget"),
             "ok": not problems, "problems": problems, **({"meta_errors": errors[:4]} if errors else {})}
 
@@ -335,7 +343,9 @@ def run(reg, client: str | None = None, objectives: list[str] | None = None, mod
         try:
             aid = lab.create_adset(params, validate=(mode == "validar"))
         except Rejected as e:
-            record(c["id"], status="rejected", step="adset", code=e.code, subcode=e.subcode, message=e.message)
+            fix = SETUP_SUBCODES.get(e.subcode)
+            record(c["id"], status="setup" if fix else "rejected", step="adset", code=e.code, subcode=e.subcode,
+                   message=e.message, **({"fix": fix} if fix else {}))
             save(reg.configs, s.client, data)
             continue
         r = {"status": "ok"}
@@ -354,7 +364,7 @@ def run(reg, client: str | None = None, objectives: list[str] | None = None, mod
         save(reg.configs, s.client, data)
     runs = data.setdefault("runs", [])
     tally = {k: sum(1 for c in combos if data["results"].get(c["id"], {}).get("at") == at
-                    and data["results"][c["id"]]["status"] == k) for k in ("ok", "rejected", "skipped")}
+                    and data["results"][c["id"]]["status"] == k) for k in ("ok", "rejected", "setup", "skipped")}
     runs.append({"at": at, "mode": mode, "objectives": objs or sorted({c["objective"] for c in combos}), **tally})
     data["runs"] = runs[-20:]
     data["updated"] = at
@@ -363,7 +373,7 @@ def run(reg, client: str | None = None, objectives: list[str] | None = None, mod
     report["executed"] = True
     report["result"] = tally
     report["results"] = [{"id": c["id"], **{k: v for k, v in data["results"][c["id"]].items()
-                                            if k in ("status", "code", "subcode", "message", "missing", "note",
+                                            if k in ("status", "code", "subcode", "message", "missing", "note", "fix",
                                                      "stored", "step")}} for c in combos]
     report["file"] = str(results_path(reg.configs, s.client))
     report["next"] = "La guía (`vacho objetivos`, /vacho:objetivos) ya muestra estas respuestas."

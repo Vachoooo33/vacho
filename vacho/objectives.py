@@ -142,11 +142,14 @@ KEYWORDS = [
     ("OUTCOME_APP_PROMOTION", "app aplicacion instalaciones installs descargas"),
 ]
 
-STATUS_WORDS = {"ok": "arranca", "rejected": "rechazado", "skipped": "omitido", None: "por validar"}
+STATUS_WORDS = {"ok": "arranca", "rejected": "rechazado", "setup": "requiere configuración", "skipped": "omitido",
+                None: "por validar"}
 
 RULE = ("Separate the platform metric from the business metric: a cheap click, conversation or lead is not a "
         "result until the CRM or the sales say so. Combos marked 'por validar' are not confirmed: say so, and "
-        "offer the objectives lab (`vacho lab`) on a test ad account before using one in a real launch.")
+        "offer the objectives lab (`vacho lab`) on a test ad account before using one in a real launch. "
+        "'requiere configuración' means Meta accepts the combo once the page or account has a one-time setup: "
+        "give the fix in plain words before a real launch.")
 
 
 def _norm(s: str) -> str:
@@ -190,7 +193,7 @@ def _row(c: dict, r: dict | None) -> dict:
         out["note"] = c["note"]
     if r:
         out["tested"] = {k: r[k] for k in ("at", "mode", "api_version", "code", "subcode", "message",
-                                           "missing", "stored", "step") if r.get(k) not in (None, "", [], {})}
+                                           "missing", "stored", "step", "fix") if r.get(k) not in (None, "", [], {})}
     return out
 
 

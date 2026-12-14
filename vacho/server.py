@@ -465,7 +465,7 @@ def _register_notes(mcp: FastMCP, reg: Registry) -> None:
         """Meta objectives guide (0.45): the 6 campaign objectives, what each is for, their destinations and
         optimizations (with what each needs: page, WhatsApp, pixel, link, app), the KPI that says it worked
         vs the diagnostic ones, and what the business must confirm. Each combo carries the objectives lab's
-        latest answer from Meta ('arranca', 'rechazado' with the error code, 'omitido') or 'por validar'.
+        latest answer from Meta ('arranca', 'rechazado' with the error code, 'requiere configuración' with the one-time fix, 'omitido') or 'por validar'.
         With goal (and the client's context file) recommend ONE objective + destination + optimization and
         its success KPI, and say if it is still 'por validar'. Follow `rule`."""
         from . import objectives

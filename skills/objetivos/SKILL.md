@@ -16,9 +16,9 @@ Argumentos: `$ARGUMENTS` (la meta del negocio, en sus palabras). Cliente: si hay
    - objetivo + destino + optimización (con su nombre en Ads Manager y su valor de la API);
    - qué necesita (página, número de WhatsApp vinculado, píxel con el evento, URL);
    - **KPI de éxito** (plataforma), **diagnóstico** y **qué tiene que confirmar el negocio** (CRM, ventas): una conversación o un lead barato no es un resultado hasta que el negocio lo dice;
-   - el estado del laboratorio: `arranca` (Meta lo aceptó en la prueba, con la fecha y la versión de la API), `rechazado` (di el mensaje de Meta) o `por validar` (nadie lo probó todavía: dilo claro).
+   - el estado del laboratorio: `arranca` (Meta lo aceptó en la prueba, con la fecha y la versión de la API), `rechazado` (di el mensaje de Meta), `requiere configuración` (Meta la acepta cuando la página o la cuenta tenga un ajuste de una sola vez: di el arreglo que trae) o `por validar` (nadie lo probó todavía: dilo claro).
    Si hay una alternativa razonable, nómbrala en una línea con su diferencia (p. ej. Interacción → conversaciones vs Clientes potenciales → formulario).
-4. Si la combinación está `por validar` o `rechazado` y el usuario quiere probarla, ofrece el laboratorio (sigue abajo). Nunca la uses en un lanzamiento real sin decirlo.
+4. Si la combinación está `por validar`, `rechazado` o `requiere configuración` y el usuario quiere probarla, ofrece el laboratorio (sigue abajo). Nunca la uses en un lanzamiento real sin decirlo.
 
 ## Laboratorio de objetivos (solo cuenta de prueba)
 

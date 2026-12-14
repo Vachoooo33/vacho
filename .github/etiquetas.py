@@ -21,8 +21,14 @@ for v in new:
 failed = []
 for v in new:
     r = subprocess.run(["git", "push", "origin", f"refs/tags/v{v}"], capture_output=True, text=True)
-    if r.returncode:
+    msg = (r.stderr or r.stdout).strip()
+    if r.returncode and "without `workflows` permission" in msg:
+        # GitHub no deja a su propio token crear una etiqueta en un commit que cambia .github/workflows
+        # (le pasó a v0.44.0). No es un error de Vacho: se avisa y se puede crear a mano si hace falta.
+        print(f"::warning::v{v} no se puede crear desde GitHub Actions (su commit {last[v][:7]} cambia "
+              f".github/workflows). Si hace falta: git tag v{v} {last[v][:7]} && git push origin v{v}")
+    elif r.returncode:
         failed.append(v)
-        print(f"::error::No pude subir v{v}: {(r.stderr or r.stdout).strip()[-400:]}")
+        print(f"::error::No pude subir v{v}: {msg[-400:]}")
 print(f"{len(new) - len(failed)} etiqueta(s) nueva(s); {len(existing)} ya existían; {len(failed)} fallaron.")
 raise SystemExit(1 if failed else 0)

@@ -859,7 +859,7 @@ def _register_free_roam(mcp: FastMCP, reg: Registry) -> None:
                            "30 days, never if those terms converted or brought GA4 contacts; the user approves "
                            "this list, take candidates from the report's suggested negatives], "
                            "contact_events: {GA4 key event: weight 0-1} for contacts Google Ads does not "
-                           "count, e.g. {\"tmwhatsapp_click\": 0.3}; never the event Ads already imports. "
+                           "count, e.g. {\"whatsapp_click\": 0.3}; never the event Ads already imports. "
                            "They only protect terms/keywords from being negated or paused and show cost "
                            "per contact; they never raise budgets}"))] = None
                        ) -> dict:

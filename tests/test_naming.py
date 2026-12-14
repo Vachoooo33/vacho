@@ -21,7 +21,7 @@ def test_infer_and_next_name():
         "Social DICIEMBRE AON | Wave16 | HM-Broad Lima Metropolitana | Q42026 DIC"
     assert n.next_name(NAMES[0], "2027-01", NAMES + ["Social DICIEMBRE AON | Wave16"]) == \
         "Social ENERO AON | Wave17 | HM-Broad Lima Metropolitana | Q12027 ENE"
-    assert n.next_name("Ondas de choque - Dr. Marín", "2026-12") == "Ondas de choque - Dr. Marín"
+    assert n.next_name("Demo producto - Equipo", "2026-12") == "Demo producto - Equipo"
 
 
 def test_check_and_fix():

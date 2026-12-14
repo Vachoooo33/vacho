@@ -26,12 +26,12 @@ Rules of the game:
 - Keywords (Search, last 30 days): exact negatives for terms with spend ≥ 1.5 × target and no
   conversions, exact keywords for terms with ≥ 2 conversions, pause keywords with spend ≥ 2 ×
   target and no conversions (never the last two enabled ones of an ad group). Few per run.
-- Negative words (plan context `negative_words`, curated by the user, e.g. empleo, gratis, essalud):
+- Negative words (plan context `negative_words`, curated by the user, e.g. empleo, gratis, curso):
   added as PHRASE campaign negatives by intent, whatever they spent, when a search term with that
   word appeared in 30 days. Never when a term with it converted or brought GA4 contacts, never a
   `protect` word. The report also SUGGESTS words (repeated in terms with spend and no results);
   suggestions are never applied: the user adds them to `negative_words`.
-- GA4 contacts (optional, plan context `contact_events`, e.g. {"tmwhatsapp_click": 0.3}): key events
+- GA4 contacts (optional, plan context `contact_events`, e.g. {"whatsapp_click": 0.3}): key events
   Google Ads does not count (WhatsApp clicks, calls) are read from GA4 per Google Ads campaign,
   keyword and search term (needs GA4 linked to Google Ads), weighted, and shown as cost per
   contact. They only PROTECT: a term or keyword with weighted contacts is never negated or paused.
@@ -144,7 +144,7 @@ def clean_contact_events(v) -> dict[str, float]:
     if not v:
         return {}
     if not isinstance(v, dict):
-        raise InputError('contact_events must be an object: {"tmwhatsapp_click": 0.3}.')
+        raise InputError('contact_events must be an object: {"whatsapp_click": 0.3}.')
     out = {}
     for name, w in v.items():
         name = str(name).strip()

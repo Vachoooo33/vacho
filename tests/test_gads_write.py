@@ -59,11 +59,11 @@ class FakeGC:
     def answer(self, q):
         camp = NS(id=7, name="Search Lima", status=E("ENABLED"), advertising_channel_type=E(self.channel))
         if "FROM ad_group WHERE" in q:
-            return [NS(ad_group=NS(id=5, name="Traumatologo", status=E("ENABLED")), campaign=camp)]
+            return [NS(ad_group=NS(id=5, name="Electricista", status=E("ENABLED")), campaign=camp)]
         if "FROM campaign WHERE" in q:
             return [NS(campaign=camp)]
         if "criterion_id =" in q:
-            return [NS(ad_group_criterion=NS(keyword=NS(text="dolor rodilla", match_type=E("BROAD")),
+            return [NS(ad_group_criterion=NS(keyword=NS(text="corte de luz", match_type=E("BROAD")),
                                              status=E(self.status), negative=False))]
         if "keyword.text" in q:
             crit = [NS(keyword=NS(text=t, match_type=E(m)), negative=n) for t, m, n in self.existing]
@@ -83,8 +83,8 @@ def W(log, gc=None, max_daily=50):
 
 def test_dry_run_is_validate_only_and_not_logged(log):
     gc = FakeGC()
-    out = W(log, gc).add_keywords("5", ["traumatologo lima", "Traumatologo  Lima"])
-    assert out["ok"] and out["dry_run"] and out["preview"]["to_add"] == ["traumatologo lima"]
+    out = W(log, gc).add_keywords("5", ["electricista lima", "Electricista  Lima"])
+    assert out["ok"] and out["dry_run"] and out["preview"]["to_add"] == ["electricista lima"]
     assert gc.sent[0].validate_only is True and len(gc.sent[0].operations) == 1
     assert not log.path.exists()
 
@@ -100,11 +100,11 @@ def test_execute_needs_confirm_and_reason(log):
 
 def test_execute_logs_each_keyword(log):
     gc = FakeGC()
-    out = W(log, gc).add_keywords("5", ["traumatologo lima", "fractura"], dry_run=False, confirm=True,
+    out = W(log, gc).add_keywords("5", ["electricista lima", "pozo a tierra"], dry_run=False, confirm=True,
                                   reason="terminos que convierten")
     assert out["executed"] and gc.sent[0].validate_only is False
     rows = log.rows()
-    assert [r["after"] for r in rows] == ["traumatologo lima", "fractura"]
+    assert [r["after"] for r in rows] == ["electricista lima", "pozo a tierra"]
     assert {r["platform"] for r in rows} == {"google_ads"} and rows[0]["status"] == "executed"
 
 
@@ -174,6 +174,6 @@ def test_policy_details_reach_the_user():
     err = NS(error_code="policy_finding_error: POLICY_FINDING", message="A policy was violated.",
              details=NS(policy_violation_details=None, policy_finding_details=NS(
                  policy_topic_entries=[NS(topic="HEALTH_IN_PERSONALIZED_ADS")])),
-             trigger=NS(string_value="traumatólogo en sede sur"))
+             trigger=NS(string_value="consulta en sede sur"))
     txt = _error_text(NS(failure=NS(errors=[err])))
-    assert "HEALTH_IN_PERSONALIZED_ADS" in txt and "traumatólogo en sede sur" in txt
+    assert "HEALTH_IN_PERSONALIZED_ADS" in txt and "consulta en sede sur" in txt

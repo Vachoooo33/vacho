@@ -19,7 +19,7 @@ DRV2 = "https://drive.google.com/file/d/1UAgIx8_hGo-oT9ZZJApZnGv7ZxOFDAPo/view?u
 def sheet():
     return [["Equipo", "", "", "", "", "", "", "", "", "", "Medios"], HEADER,
             ["AON Noviembre", "Conv", "9", "06/11/2026", "Dark post", "Viejo", "30/11/2026", DRV, "1. a"],
-            ["AON DICIEMBRE", "Conv", "9", "07/12/2026", "Dark post", "Ondas de choque", "31/12/2026", DRV,
+            ["AON DICIEMBRE", "Conv", "9", "07/12/2026", "Dark post", "Demo producto", "31/12/2026", DRV,
              "1. ¿Ondas focales o radiales?👀 Cada lesión es distinta🎯\n\n2. ¿Qué diferencia a las ondas?\n\n"
              "3. ¿Qué diferencia a las ondas? 🦵\n\n4. ¿Te duele el hombro al dormir?"],
             ["AON DICIEMBRE", "Conv", "9", "07/12/2026", "Dark post", "Progreso", "31/12/2026", DRV2,
@@ -139,7 +139,7 @@ def test_split_texts_and_checks():
     assert la.drive_id(DRV) == "1sYwLLFrka6GzH18RDyrXg9mZY-qhya_J"
     assert la.drive_id("REEL 1 FASCITIS.mov") is None
     cols, rows = la.month_rows(sheet(), "2026-12")
-    assert [r["asset"] for r in rows] == ["Ondas de choque", "Progreso", "Promo", "Ya subido"]  # not 2025
+    assert [r["asset"] for r in rows] == ["Demo producto", "Progreso", "Promo", "Ya subido"]  # not 2025
     c = la.check_row(rows[0], "2026-12", set())
     msgs = " | ".join(i["msg"] for i in c["issues"])
     assert "repite el 2" in msgs and "copy sensible" in msgs and c["ready"]
@@ -176,7 +176,7 @@ def test_dry_run_plans_and_writes_nothing(home):
     r = la.run(reg(home), "cd", "2026-12", google=g, meta=m)
     assert r["mode"] == "dry_run" and not g.writes and not m.calls
     assert r["adset"]["copy_from"]["id"] == "500" and r["adset"]["new_name"] == "AON | Diciembre | WhatsApp"
-    assert [c["asset"] for c in r["rows"] if c["ready"]] == ["Ondas de choque", "Progreso"]
+    assert [c["asset"] for c in r["rows"] if c["ready"]] == ["Demo producto", "Progreso"]
     assert Path(r["saved_to"]).exists()
 
 
@@ -197,11 +197,11 @@ def test_execute_copies_adset_creates_paused_ads_and_fills_vacho_columns(home):
     assert kinds[:2] == ["copy", "rename"] and m.calls[1][2] == "AON | Diciembre | WhatsApp"
     assert m.calls[0][2].startswith("2026-12-31T23:59")
     assert kinds.count("ad") == 2 and all(c[2] == "600" for c in m.calls if c[0] == "ad")
-    assert [x["asset"] for x in r["created"]] == ["Ondas de choque", "Progreso"]
+    assert [x["asset"] for x in r["created"]] == ["Demo producto", "Progreso"]
     cells = {d["range"]: d["values"][0][0] for w in g.writes for d in w["data"]}
     assert cells["'Meta Ads'!O2"] == "Nombre en plataforma (Vacho)" and cells["'Meta Ads'!P2"] == "Notas Vacho"
     assert cells["'Meta Ads'!L4"] == la.STATUS_DONE and cells["'Meta Ads'!N4"].startswith("https://fb.me")
-    assert cells["'Meta Ads'!O4"] == "Ondas de choque"
+    assert cells["'Meta Ads'!O4"] == "Demo producto"
     assert "copy vacío" in cells["'Meta Ads'!P6"]           # the empty promo row gets a note
     team = {k for k in cells if k.split("!")[1][0] in "ABCDEFGHIJK"}
     assert not team
@@ -259,7 +259,7 @@ def test_tracker_note_only_in_vacho_column(home):
 
 def test_read_tracker_without_meta(home):
     r = la.read_tracker(reg(home), "cd", "2026-12", google=FakeGoogle(sheet()))
-    assert [x["asset"] for x in r["rows"]] == ["Ondas de choque", "Progreso", "Promo", "Ya subido"]
+    assert [x["asset"] for x in r["rows"]] == ["Demo producto", "Progreso", "Promo", "Ya subido"]
 
 
 def test_name_key_ignores_punctuation_accents_and_extension():
@@ -277,7 +277,7 @@ class DriveFolderGoogle(FakeGoogle):
                 assert "Videos Diciembre" in q
                 return Resp({"files": [{"id": "FOLDER", "name": "Videos Diciembre"}]})
             return Resp({"files": [
-                {"id": "F1aaaaaaaaaaaaaaaaaaaa", "name": "Ondas de choque.mp4", "mimeType": "video/mp4"},
+                {"id": "F1aaaaaaaaaaaaaaaaaaaa", "name": "Demo producto.mp4", "mimeType": "video/mp4"},
                 {"id": "F2aaaaaaaaaaaaaaaaaaaa", "name": "Sin fila.mp4", "mimeType": "video/mp4"}]})
         return super().get(url, params, timeout, stream)
 
@@ -289,7 +289,7 @@ def test_pieces_found_by_name_in_drive_folder_and_local_first(home):
     g = DriveFolderGoogle(rows)
     r = la.run(reg(home), "cd", "2026-12", google=g, meta=FakeMeta())
     by = {c["asset"]: c for c in r["rows"]}
-    assert by["Ondas de choque"]["ready"] and by["Ondas de choque"]["piece"]["from"] == "drive"
+    assert by["Demo producto"]["ready"] and by["Demo producto"]["piece"]["from"] == "drive"
     assert not by["Progreso"]["ready"] and "no encontré la pieza" in by["Progreso"]["issues"][-1]["msg"]
     assert any("Sin fila.mp4" in q for q in r["questions"])
     # a local file with the same name wins and is not downloaded
@@ -300,7 +300,7 @@ def test_pieces_found_by_name_in_drive_folder_and_local_first(home):
     assert {c["asset"]: c for c in r["rows"]}["Progreso"]["piece"]["from"] == "local"
     m = FakeMeta()
     la.run(reg(home), "cd", "2026-12", execute=True, confirm=True, reason="dic", google=DriveFolderGoogle(rows), meta=m)
-    assert [c[1] for c in m.calls if c[0] == "video"] == ["Ondas de choque", "Progreso"]
+    assert [c[1] for c in m.calls if c[0] == "video"] == ["Demo producto", "Progreso"]
 
 
 def test_sensitive_symptom_questions():
@@ -350,7 +350,7 @@ def test_review_tab_copies_month_with_fixes_and_inactive_status(home):
     g = TabGoogle(sheet())
     edits = [{"row": 4, "texts": ["Ondas focales o radiales: cada lesión es distinta 🎯",
                                   "Dolor de hombro al dormir: cuándo revisarlo"],
-              "titles": ["Ondas de choque", "Agenda por WhatsApp"], "why": "repetido; 3a persona"}]
+              "titles": ["Demo producto", "Agenda por WhatsApp"], "why": "repetido; 3a persona"}]
     out = la.review_tab(reg(home), "cd", "2026-12", edits, google=g)
     assert out["tab"] == "Diciembre 2026 · Vacho" and out["tab"] in g.tabs
     vals = g.tab_values[out["tab"]]
@@ -369,7 +369,7 @@ def test_review_tab_copies_month_with_fixes_and_inactive_status(home):
     assert not any("Meta Ads" in d["range"] for w in g.writes for d in (w or {}).get("data", []))
     # reading and launching from the review tab uses its texts and titles
     r = la.read_tracker(reg(home), "cd", "2026-12", google=g, tab=out["tab"])
-    assert r["rows"][0]["titles"] == ["Ondas de choque", "Agenda por WhatsApp"]
+    assert r["rows"][0]["titles"] == ["Demo producto", "Agenda por WhatsApp"]
     assert r["rows"][0]["status"] == "Inactivo"
     rep = la.run(reg(home), "cd", "2026-12", google=g, meta=FakeMeta(), tab=out["tab"])
     assert rep["tab"] == out["tab"]
@@ -825,7 +825,7 @@ def test_pieces_from_media_library_skip_upload(home):
             class R:
                 def get_all(s2, path, params):
                     if path.endswith("/advideos"):
-                        return [{"id": "555", "title": "Ondas de choque.mov"}]
+                        return [{"id": "555", "title": "Demo producto.mov"}]
                     if path.endswith("/adimages"):
                         return [{"name": "Progreso.png", "hash": "hh"}]
                     return base.get_all(path, params)
@@ -834,7 +834,7 @@ def test_pieces_from_media_library_skip_upload(home):
     r = la.run(reg(home), "cd", "2026-12", google=FakeGoogle(sheet()), meta=m, execute=True, confirm=True,
                reason="t")
     assert r["pieces"]["library_files"] == 2
-    assert not any(c[0] == "video" for c in m.calls if c[1] in ("Ondas de choque",))
+    assert not any(c[0] == "video" for c in m.calls if c[1] in ("Demo producto",))
     cr = [c[1] for c in m.calls if c[0] == "creative"]
     assert any((x.get("asset_feed_spec") or {}).get("videos", [{}])[0].get("video_id") == "555" or
                (x["object_story_spec"].get("video_data") or {}).get("video_id") == "555" for x in cr)

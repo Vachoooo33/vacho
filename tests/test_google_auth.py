@@ -37,9 +37,9 @@ def test_client_profile_inherits_root_google_creds_and_needs_no_developer_token(
     (tmp_path / ".env").write_text("GOOGLE_ADS_CLIENT_ID=i\nGOOGLE_ADS_CLIENT_SECRET=s\n"
                                    "GOOGLE_ADS_REFRESH_TOKEN=r\nGOOGLE_ADS_LOGIN_CUSTOMER_ID=9\n")
     (tmp_path / "clients/clinica.env").write_text(
-        "GOOGLE_ADS_DEVELOPER_TOKEN=\nGOOGLE_ADS_CLIENT_ID=\nGOOGLE_ADS_CUSTOMER_ID=822-336-7517\n")
+        "GOOGLE_ADS_DEVELOPER_TOKEN=\nGOOGLE_ADS_CLIENT_ID=\nGOOGLE_ADS_CUSTOMER_ID=123-456-7890\n")
     s = ClientConfigs(tmp_path).settings("clinica")
-    assert s.gads_client_id == "i" and s.gads_customer_id == "822-336-7517"
+    assert s.gads_client_id == "i" and s.gads_customer_id == "123-456-7890"
     s.require_google_ads()  # no developer token needed any more
 
 

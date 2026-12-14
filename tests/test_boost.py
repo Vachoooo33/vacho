@@ -14,10 +14,10 @@ def tab():
     r = lambda mes, d, name, red, link: [mes, "Video Views", "980", d, "Muro", name, "31/12/2026", red, link]  # noqa
     return [["Equipo de Clínica Demo"], HEAD,
             r("Noviembre", "11/11/2026", "Viejo", "Facebook", "https://www.facebook.com/share/r/AbCdEf1234/"),
-            r("Diciembre", "04/12/2026", "Un día de terapia", "Facebook", "https://www.facebook.com/reel/1000000000000001"),
-            r("Diciembre", "04/12/2026", "Hombro", "Facebook", "https://www.facebook.com/reel/1000000000000002"),
-            r("Diciembre", "04/12/2026", "Un día de terapia", "Instagram", "https://www.instagram.com/reel/Aa-AAAAaaaA/"),
-            r("Diciembre", "04/12/2026", "Lesión", "Instagram", "https://www.instagram.com/reel/BbBBbbBBbbB/"),
+            r("Diciembre", "04/12/2026", "Un día de trabajo", "Facebook", "https://www.facebook.com/reel/1000000000000001"),
+            r("Diciembre", "04/12/2026", "Cocina", "Facebook", "https://www.facebook.com/reel/1000000000000002"),
+            r("Diciembre", "04/12/2026", "Un día de trabajo", "Instagram", "https://www.instagram.com/reel/Aa-AAAAaaaA/"),
+            r("Diciembre", "04/12/2026", "Baño", "Instagram", "https://www.instagram.com/reel/BbBBbbBBbbB/"),
             r("Diciembre", "04/12/2026", "Perdido", "Instagram", "https://www.instagram.com/reel/NOPE123/"),
             r("Diciembre", "04/12/2025", "Año pasado", "Facebook", "https://www.facebook.com/reel/99999999")]
 
@@ -88,9 +88,9 @@ def test_parse_links():
 def test_dry_run_resolves_posts_and_plans_copy(home):
     r = bo.run(reg(home), "cd", "2026-12", google=FakeGoogle(tab()), meta=BoostMeta())
     rows = {c["name"]: c for c in r["rows"]}
-    assert set(rows) == {"Un día de terapia - FB", "Hombro", "Un día de terapia - IG", "Lesión", "Perdido"}
-    assert rows["Un día de terapia - FB"]["post"] == {"net": "fb", "story_id": "111_50001"}
-    assert rows["Lesión"]["post"] == {"net": "ig", "media_id": "m2", "ig": "222"}
+    assert set(rows) == {"Un día de trabajo - FB", "Cocina", "Un día de trabajo - IG", "Baño", "Perdido"}
+    assert rows["Un día de trabajo - FB"]["post"] == {"net": "fb", "story_id": "111_50001"}
+    assert rows["Baño"]["post"] == {"net": "ig", "media_id": "m2", "ig": "222"}
     assert not rows["Perdido"]["ready"] and rows["Perdido"]["issues"]
     assert r["adset"]["copy_from"]["id"] == "800" and "DICIEMBRE" in r["adset"]["new_name"]
     assert r["summary"]["ready"] == 4
@@ -104,7 +104,7 @@ def test_execute_creates_paused_ads_from_existing_posts_and_resumes(home):
                reason="boost dic", daily_budget=25)
     assert m.calls[0] == ("copy", "800") and ("budget", "880", 2500) in m.calls
     cr = [c[1] for c in m.calls if c[0] == "creative"]
-    assert {"name": "Lesión", "object_id": "111", "instagram_user_id": "222", "source_instagram_media_id": "m2"} in cr
+    assert {"name": "Baño", "object_id": "111", "instagram_user_id": "222", "source_instagram_media_id": "m2"} in cr
     assert any(c.get("object_story_id") == "111_50001" and c.get("instagram_user_id") == "222" for c in cr)
     assert len(r["created"]) == 4 and all(c[2] == "880" for c in m.calls if c[0] == "ad")
     # again: same ad set from the state file, nothing duplicated
@@ -120,7 +120,7 @@ def test_per_post_one_adset_per_row_with_split_budget(home):
                source_adset_id="800", daily_budget=50)
     assert r["adset"]["new_adsets"] == 4 and r["adset"]["daily_budget_each"] == 12.5
     names = {c.get("adset_name") for c in r["rows"] if c["ready"]}
-    assert "Boost DICIEMBRE | ThruPlay | Hombro | Q42026 DIC" in names
+    assert "Boost DICIEMBRE | ThruPlay | Cocina | Q42026 DIC" in names
     m = BoostMeta()
     r = bo.run(reg(home), "cd", "2026-12", google=FakeGoogle(tab()), meta=m, per_post=True, source_adset_id="800",
                daily_budget=50, execute=True, confirm=True, reason="boost dic")

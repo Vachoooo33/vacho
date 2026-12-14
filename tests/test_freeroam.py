@@ -73,9 +73,9 @@ def test_plan_validation(tmp_path):
 
 def test_keyword_decisions():
     terms = [
-        {"campaign.id": 7, "ad_group.id": 5, "search_term_view.search_term": "trabajo traumatologo",
+        {"campaign.id": 7, "ad_group.id": 5, "search_term_view.search_term": "trabajo electricista",
          "search_term_view.status": "NONE", "metrics.cost_micros": 40_000_000, "metrics.conversions": 0},
-        {"campaign.id": 7, "ad_group.id": 5, "search_term_view.search_term": "traumatologo surco",
+        {"campaign.id": 7, "ad_group.id": 5, "search_term_view.search_term": "electricista surco",
          "search_term_view.status": "NONE", "metrics.cost_micros": 30_000_000, "metrics.conversions": 3},
         {"campaign.id": 7, "ad_group.id": 5, "search_term_view.search_term": "ya negada",
          "search_term_view.status": "EXCLUDED", "metrics.cost_micros": 90_000_000, "metrics.conversions": 0},
@@ -87,7 +87,7 @@ def test_keyword_decisions():
                  "ad_group_criterion.status": "ENABLED", "ad_group_criterion.negative": False} for i in (1, 2, 3)]
     out = fr.keyword_decisions({"terms": terms, "keywords": kws, "existing": existing}, target=15.0)
     kinds = [(o["type"], o["text"]) for o in out]
-    assert ("negative", "trabajo traumatologo") in kinds and ("add", "traumatologo surco") in kinds
+    assert ("negative", "trabajo electricista") in kinds and ("add", "electricista surco") in kinds
     assert not any(t == "ya negada" for _, t in kinds)
     assert [o["text"] for o in out if o["type"] == "pause"] == ["k1 [BROAD]"]  # keeps ≥ 2 enabled
 
@@ -209,26 +209,26 @@ def test_plan_used_up_pauses_and_logs(home):
 
 def test_existing_keywords_and_context_are_respected():
     terms = [
-        {"campaign.id": 7, "ad_group.id": 5, "search_term_view.search_term": "traumatólogo comas",
+        {"campaign.id": 7, "ad_group.id": 5, "search_term_view.search_term": "electricista comas",
          "search_term_view.status": "NONE", "metrics.cost_micros": 30_000_000, "metrics.conversions": 3},
         {"campaign.id": 7, "ad_group.id": 5, "search_term_view.search_term": "cirugia estetica lima",
          "search_term_view.status": "NONE", "metrics.cost_micros": 30_000_000, "metrics.conversions": 3},
-        {"campaign.id": 7, "ad_group.id": 5, "search_term_view.search_term": "rehabilitacion rodilla",
+        {"campaign.id": 7, "ad_group.id": 5, "search_term_view.search_term": "instalacion tablero",
          "search_term_view.status": "NONE", "metrics.cost_micros": 90_000_000, "metrics.conversions": 0},
     ]
     existing = [{"ad_group.id": 9, "ad_group_criterion.criterion_id": 1,
-                 "ad_group_criterion.keyword.text": "traumatologo comas", "ad_group_criterion.status": "ENABLED",
+                 "ad_group_criterion.keyword.text": "electricista comas", "ad_group_criterion.status": "ENABLED",
                  "ad_group_criterion.negative": False}]
-    ctx = fr.clean_context({"protect": "Rehabilitación, terapia", "block": ["cirugía estética"]})
-    assert ctx["protect"] == ["rehabilitacion", "terapia"]
+    ctx = fr.clean_context({"protect": "Instalación, mantenimiento", "block": ["cirugía estética"]})
+    assert ctx["protect"] == ["instalacion", "mantenimiento"]
     out = fr.keyword_decisions({"terms": terms, "keywords": [], "existing": existing}, 15.0, ctx)
     assert out == []  # exists in another group (accents ignored), blocked, protected
 
 
 def test_plan_saves_context(tmp_path):
     out = fr.save_plan(tmp_path, "x", "2026-12", [{"platform": "google_ads", "channel": "SEARCH", "budget": 1}],
-                       "PEN", context={"about": "Clínica de traumatología", "protect": ["terapia"]})
-    assert out["context"] == {"about": "Clínica de traumatología", "protect": ["terapia"], "block": [],
+                       "PEN", context={"about": "Servicio de electricidad", "protect": ["mantenimiento"]})
+    assert out["context"] == {"about": "Servicio de electricidad", "protect": ["mantenimiento"], "block": [],
                               "negative_words": [], "contact_events": {}}
 
 
@@ -278,30 +278,30 @@ def test_mode_is_validated_and_efficiency_underspend_points_to_audit(home):
 # ---- 0.13: GA4 contacts protect keywords ------------------------------------------------
 
 def test_contact_events_validation():
-    assert fr.clean_contact_events({"tmwhatsapp_click": "0.3"}) == {"tmwhatsapp_click": 0.3}
-    for bad in ({"x": 0}, {"x": 1.5}, {"bad name": 0.3}, ["tmwhatsapp_click"]):
+    assert fr.clean_contact_events({"whatsapp_click": "0.3"}) == {"whatsapp_click": 0.3}
+    for bad in ({"x": 0}, {"x": 1.5}, {"bad name": 0.3}, ["whatsapp_click"]):
         with pytest.raises(InputError):
             fr.clean_contact_events(bad)
 
 
 GA4_ROWS = [
-    {"sessionGoogleAdsCampaignId": "7", "sessionGoogleAdsKeyword": "k1", "sessionGoogleAdsQuery": "Trabajo Traumatólogo",
-     "keyEvents:tmwhatsapp_click": 4.0},
+    {"sessionGoogleAdsCampaignId": "7", "sessionGoogleAdsKeyword": "k1", "sessionGoogleAdsQuery": "Trabajo Electricista",
+     "keyEvents:whatsapp_click": 4.0},
     {"sessionGoogleAdsCampaignId": "7", "sessionGoogleAdsKeyword": "k2", "sessionGoogleAdsQuery": "otra cosa",
-     "keyEvents:tmwhatsapp_click": 0.0},
+     "keyEvents:whatsapp_click": 0.0},
     {"sessionGoogleAdsCampaignId": "(not set)", "sessionGoogleAdsKeyword": "(not set)",
-     "sessionGoogleAdsQuery": "(not set)", "keyEvents:tmwhatsapp_click": 50.0},  # organic: ignored
+     "sessionGoogleAdsQuery": "(not set)", "keyEvents:whatsapp_click": 50.0},  # organic: ignored
 ]
 
 
 def test_aggregate_contacts_weights_and_keys():
-    c = fr.aggregate_contacts(GA4_ROWS, {"tmwhatsapp_click": 0.3})
+    c = fr.aggregate_contacts(GA4_ROWS, {"whatsapp_click": 0.3})
     assert c["linked_rows"] == 2 and c["by_campaign"]["7"]["weighted"] == pytest.approx(1.2)
-    assert ("7", "k1") in c["by_keyword"] and "trabajo traumatologo" in c["by_term"]
+    assert ("7", "k1") in c["by_keyword"] and "trabajo electricista" in c["by_term"]
 
 
 def test_ga4_contacts_keep_terms_and_keywords_from_negatives_and_pauses():
-    terms = [{"campaign.id": 7, "ad_group.id": 5, "search_term_view.search_term": "trabajo traumatologo",
+    terms = [{"campaign.id": 7, "ad_group.id": 5, "search_term_view.search_term": "trabajo electricista",
               "search_term_view.status": "NONE", "metrics.cost_micros": 40_000_000, "metrics.conversions": 0}]
     kws = [{"campaign.id": 7, "ad_group.id": 5, "ad_group_criterion.criterion_id": i,
             "ad_group_criterion.keyword.text": f"k{i}", "ad_group_criterion.keyword.match_type": "BROAD",
@@ -310,13 +310,13 @@ def test_ga4_contacts_keep_terms_and_keywords_from_negatives_and_pauses():
     existing = [{"ad_group.id": 5, "ad_group_criterion.criterion_id": i, "ad_group_criterion.keyword.text": f"k{i}",
                  "ad_group_criterion.status": "ENABLED", "ad_group_criterion.negative": False} for i in (1, 2, 3, 4)]
     data = {"terms": terms, "keywords": kws, "existing": existing}
-    contacts = fr.aggregate_contacts(GA4_ROWS, {"tmwhatsapp_click": 0.3})
+    contacts = fr.aggregate_contacts(GA4_ROWS, {"whatsapp_click": 0.3})
     out = fr.keyword_decisions(data, 15.0, None, contacts)
     kinds = [(o["type"], o["text"]) for o in out]
-    assert ("keep", "trabajo traumatologo") in kinds and ("keep", "k1 [BROAD]") in kinds
+    assert ("keep", "trabajo electricista") in kinds and ("keep", "k1 [BROAD]") in kinds
     assert ("pause", "k2 [BROAD]") in kinds  # no contacts → still paused
     assert not any(t == "negative" for t, _ in kinds)
-    assert "4 tmwhatsapp_click" in next(o["why"] for o in out if o["text"] == "k1 [BROAD]")
+    assert "4 whatsapp_click" in next(o["why"] for o in out if o["text"] == "k1 [BROAD]")
 
 
 class Src30(FakeSrc):
@@ -324,7 +324,7 @@ class Src30(FakeSrc):
         if "FROM campaign WHERE segments.date DURING LAST_30_DAYS" in q:
             return [{"campaign.id": 7, "metrics.cost_micros": 600_000_000, "metrics.conversions": 50}]
         if "search_term_view" in q:
-            return [{"campaign.id": 7, "ad_group.id": 5, "search_term_view.search_term": "trabajo traumatologo",
+            return [{"campaign.id": 7, "ad_group.id": 5, "search_term_view.search_term": "trabajo electricista",
                      "search_term_view.status": "NONE", "metrics.cost_micros": 40_000_000, "metrics.conversions": 0}]
         return super().records(q)
 
@@ -333,11 +333,11 @@ def test_run_reports_cost_per_contact_and_kept_terms(home, monkeypatch):
     monkeypatch.setattr(fr, "_ga4_contacts", lambda reg, s, w, today: fr.aggregate_contacts(GA4_ROWS, w))
     fr.save_plan(home, "cd", "2026-12", [{"name": "Search", "platform": "google_ads", "channel": "SEARCH",
                                           "budget": 1500, "target_cpl": 15}], "PEN",
-                 context={"contact_events": {"tmwhatsapp_click": 0.3}})
+                 context={"contact_events": {"whatsapp_click": 0.3}})
     gc = FakeGC()
     r = fr.run(Reg(home, Src30(), gc), "cd", today=DEC9)
     cc = r["lines"][0]["contacts_30d"]
-    assert cc["ads_conversions"] == 50 and cc["ga4_events"] == {"tmwhatsapp_click": 4.0}
+    assert cc["ads_conversions"] == 50 and cc["ga4_events"] == {"whatsapp_click": 4.0}
     assert cc["cost_per_conversion"] == 12.0 and cc["cost_per_weighted_contact"] == round(600 / 51.2, 2)
     assert any(a["type"] == "kept_by_ga4" for a in r["actions"])
     assert not any(a["type"] == "negative" for a in r["actions"])
@@ -351,7 +351,7 @@ def test_ga4_failure_never_stops_budgets(home, monkeypatch):
     monkeypatch.setattr(fr, "_ga4_contacts", boom)
     fr.save_plan(home, "cd", "2026-12", [{"name": "Search", "platform": "google_ads", "channel": "SEARCH",
                                           "budget": 1500, "target_cpl": 15}], "PEN",
-                 context={"contact_events": {"tmwhatsapp_click": 0.3}})
+                 context={"contact_events": {"whatsapp_click": 0.3}})
     r = fr.run(Reg(home, FakeSrc(), FakeGC()), "cd", today=DEC9)
     assert any("GA4" in x for x in r["skipped"]) and any(a["type"] == "budget" for a in r["actions"])
 
@@ -388,22 +388,22 @@ def _term(t, cost, conv=0, camp=1):
 
 
 def test_negative_words_by_intent_with_guards():
-    terms = [_term("trabajo de enfermera trauma", 1.2), _term("trabajo clinica lima", 0.8, camp=2),
-             _term("traumatologo gratis", 0.5), _term("traumatologo gratis cerca", 0, conv=1),  # converted
-             _term("essalud traumatologo", 0.9), _term("rehabilitacion pdf", 4.0), _term("pdf rodilla", 4.0),
-             _term("traumatologo lima", 30, conv=3), _term("terapia fisica empleo", 2.0)]
-    ctx = fr.clean_context({"negative_words": ["Trabajo", "gratis", "essalud", "empleo", "sis", "terapia fisica"],
-                            "protect": ["terapia"]})
-    contacts = {"by_term": {"essalud traumatologo": {"weighted": 0.3}}}
+    terms = [_term("trabajo de tecnico electrico", 1.2), _term("trabajo empresa lima", 0.8, camp=2),
+             _term("electricista gratis", 0.5), _term("electricista gratis cerca", 0, conv=1),  # converted
+             _term("senati electricista", 0.9), _term("instalacion pdf", 4.0), _term("pdf tablero", 4.0),
+             _term("electricista lima", 30, conv=3), _term("mantenimiento preventivo empleo", 2.0)]
+    ctx = fr.clean_context({"negative_words": ["Trabajo", "gratis", "senati", "empleo", "curso", "mantenimiento preventivo"],
+                            "protect": ["mantenimiento"]})
+    contacts = {"by_term": {"senati electricista": {"weighted": 0.3}}}
     out = fr.word_decisions({"terms": terms}, 15.0, ctx, contacts)
     neg = [(o["text"], o["campaign_id"]) for o in out if o["type"] == "negative_word"]
     assert neg == [("trabajo", "1"), ("trabajo", "2")]  # one PHRASE negative per campaign where it showed up
     keep = {o["text"] for o in out if o["type"] == "keep_word"}
-    assert keep == {"gratis", "essalud", "terapia fisica"}  # converted · GA4 contacts · clashes with protect
+    assert keep == {"gratis", "senati", "mantenimiento preventivo"}  # converted · GA4 contacts · clashes with protect
     assert "empleo" not in [t for t, _ in neg]  # its only term has a protected word: not evidence
     sug = [o["text"] for o in out if o["type"] == "suggest_word"]
     assert sug == ["pdf"]  # 2 terms, 8.00 ≥ 0.5 × target; never "lima" (stopword) or words in converting terms
-    assert "sis" not in keep and "sis" not in [t for t, _ in neg]  # no evidence in 30 days: nothing
+    assert "curso" not in keep and "curso" not in [t for t, _ in neg]  # no evidence in 30 days: nothing
 
 
 def test_negative_words_are_capped_and_markdown_lists_suggestions():

@@ -26,9 +26,9 @@ def asset(text, label=None, pin=None, approval=None):
     return a
 
 
-H = [asset("Traumatólogo en Lima", "BEST", "HEADLINE_1"), asset("Cita Hoy", "GOOD"), asset("Dolor de Rodilla", "LOW"),
+H = [asset("Electricista en Lima", "BEST", "HEADLINE_1"), asset("Cita Hoy", "GOOD"), asset("Corte de Luz", "LOW"),
      asset("Atención Rápida", "LEARNING"), asset("¡Cita hoy!")]
-D = [asset("Especialistas en lesiones deportivas y fracturas.", "GOOD"), asset("Agenda por WhatsApp.", "LOW")]
+D = [asset("Instalaciones y reparaciones eléctricas.", "GOOD"), asset("Agenda por WhatsApp.", "LOW")]
 
 
 class Svc:
@@ -65,7 +65,7 @@ class FakeGC:
     def answer(self, q):
         camp = NS(id=7, name="Search Lima", status=E("ENABLED"), advertising_channel_type=E("SEARCH"))
         if "FROM ad_group WHERE" in q:
-            return [NS(ad_group=NS(id=5, name="Traumatologo", status=E("ENABLED")), campaign=camp)]
+            return [NS(ad_group=NS(id=5, name="Electricista", status=E("ENABLED")), campaign=camp)]
         if "FROM ad_group_ad" in q:
             ad = NS(id=88, type=E(self.ad_type), responsive_search_ad=NS(headlines=H, descriptions=D))
             return [NS(ad_group_ad=NS(ad=ad, status=E(self.status), ad_strength=E("AVERAGE")))]
@@ -81,44 +81,44 @@ def W(log, gc=None):
     return AdTextWriter(gc or FakeGC(), "123-456-7890", log, "cliente_demo", 50)
 
 
-KEEP_H = ["Traumatólogo en Lima", "Cita Hoy", "Atención Rápida"]
+KEEP_H = ["Electricista en Lima", "Cita Hoy", "Atención Rápida"]
 
 
 def test_dry_run_is_validate_only_keeps_pins_and_mask(log):
     gc = FakeGC()
-    out = W(log, gc).update_rsa_texts("5", "88", headlines=KEEP_H + ["Fracturas y Esguinces"])
+    out = W(log, gc).update_rsa_texts("5", "88", headlines=KEEP_H + ["Pozo a Tierra"])
     req = gc.sent[0]
     assert out["dry_run"] and req.validate_only is True and not log.path.exists()
     op = req.operations[0]
     assert op.update.resource_name == "customers/1234567890/ads/88"
     assert list(op.update_mask.paths) == ["responsive_search_ad.headlines"]
     hs = op.update.responsive_search_ad.headlines
-    assert [h.text for h in hs] == KEEP_H + ["Fracturas y Esguinces"]
+    assert [h.text for h in hs] == KEEP_H + ["Pozo a Tierra"]
     assert hs[0].pinned_field == EN.ServedAssetFieldTypeEnum.HEADLINE_1  # old pin kept
     ch = out["preview"]["changes"]["headlines"]
-    assert [t["text"] for t in ch["removed"]] == ["Dolor de Rodilla", "¡Cita hoy!"]
-    assert [t["text"] for t in ch["added"]] == ["Fracturas y Esguinces"]
-    assert out["undo"]["headlines"][0] == {"text": "Traumatólogo en Lima", "pin": "HEADLINE_1"}
+    assert [t["text"] for t in ch["removed"]] == ["Corte de Luz", "¡Cita hoy!"]
+    assert [t["text"] for t in ch["added"]] == ["Pozo a Tierra"]
+    assert out["undo"]["headlines"][0] == {"text": "Electricista en Lima", "pin": "HEADLINE_1"}
 
 
 def test_pin_can_be_moved_or_removed(log):
     gc = FakeGC()
-    out = W(log, gc).update_rsa_texts("5", "88", headlines=[{"text": "Traumatólogo en Lima", "pin": None},
+    out = W(log, gc).update_rsa_texts("5", "88", headlines=[{"text": "Electricista en Lima", "pin": None},
                                                              "Cita Hoy", {"text": "Atención Rápida",
                                                                           "pin": "headline_2"},
-                                                             "Dolor de Rodilla", "¡Cita hoy! Ya"])
+                                                             "Corte de Luz", "¡Cita hoy! Ya"])
     hs = gc.sent[0].operations[0].update.responsive_search_ad.headlines
     assert hs[0].pinned_field == EN.ServedAssetFieldTypeEnum.UNSPECIFIED
     assert hs[2].pinned_field == EN.ServedAssetFieldTypeEnum.HEADLINE_2
     pins = {p["text"]: (p["before"], p["after"]) for p in out["preview"]["changes"]["headlines"]["pin_changes"]}
-    assert pins == {"Traumatólogo en Lima": ("HEADLINE_1", None), "Atención Rápida": (None, "HEADLINE_2")}
+    assert pins == {"Electricista en Lima": ("HEADLINE_1", None), "Atención Rápida": (None, "HEADLINE_2")}
 
 
 def test_good_texts_are_kept_unless_replace_good(log):
     gc = FakeGC()
     with pytest.raises(GuardrailError, match="BEST or GOOD"):
-        W(log, gc).update_rsa_texts("5", "88", headlines=["Traumatólogo en Lima", "Atención Rápida", "Otro más"])
-    out = W(log, gc).update_rsa_texts("5", "88", headlines=["Traumatólogo en Lima", "Atención Rápida", "Otro más"],
+        W(log, gc).update_rsa_texts("5", "88", headlines=["Electricista en Lima", "Atención Rápida", "Otro más"])
+    out = W(log, gc).update_rsa_texts("5", "88", headlines=["Electricista en Lima", "Atención Rápida", "Otro más"],
                                       replace_good=True)
     assert out["preview"]["warnings"]
 
@@ -130,11 +130,11 @@ def test_limits_and_duplicates(log):
     with pytest.raises(InputError, match="repeated"):
         w.update_rsa_texts("5", "88", headlines=KEEP_H + ["cita hoy."])
     with pytest.raises(InputError, match="3 to 15"):
-        w.update_rsa_texts("5", "88", headlines=["Traumatólogo en Lima", "Cita Hoy"])
+        w.update_rsa_texts("5", "88", headlines=["Electricista en Lima", "Cita Hoy"])
     with pytest.raises(InputError, match="max 90"):
-        w.update_rsa_texts("5", "88", descriptions=["Especialistas en lesiones deportivas y fracturas.", "y" * 91])
+        w.update_rsa_texts("5", "88", descriptions=["Instalaciones y reparaciones eléctricas.", "y" * 91])
     with pytest.raises(InputError, match="pin must be"):
-        w.update_rsa_texts("5", "88", descriptions=[{"text": "Especialistas en lesiones deportivas y fracturas.",
+        w.update_rsa_texts("5", "88", descriptions=[{"text": "Instalaciones y reparaciones eléctricas.",
                                                      "pin": "HEADLINE_1"}, "Otra"])
 
 
@@ -154,7 +154,7 @@ def test_only_responsive_search_ads_not_removed(log):
 
 def test_nothing_to_change_sends_nothing(log):
     gc = FakeGC()
-    out = W(log, gc).update_rsa_texts("5", "88", descriptions=["Especialistas en lesiones deportivas y fracturas.",
+    out = W(log, gc).update_rsa_texts("5", "88", descriptions=["Instalaciones y reparaciones eléctricas.",
                                                                 "Agenda por WhatsApp."])
     assert out["note"] == "Nothing changes." and not gc.sent
     with pytest.raises(InputError, match="repeated"):  # a near duplicate already in the ad cannot be sent back
@@ -165,12 +165,12 @@ def test_execute_logs_before_as_undo_and_verifies(log):
     gc = FakeGC()
     with pytest.raises(GuardrailError, match="confirm=True"):
         W(log, gc).update_rsa_texts("5", "88", headlines=KEEP_H, dry_run=False)
-    out = W(log, gc).update_rsa_texts("5", "88", headlines=KEEP_H + ["Fracturas y Esguinces"], dry_run=False,
+    out = W(log, gc).update_rsa_texts("5", "88", headlines=KEEP_H + ["Pozo a Tierra"], dry_run=False,
                                       confirm=True, reason="reemplazar Bajo y repetido")
     assert out["executed"] and gc.sent[0].validate_only is False
     row = log.rows()[0]
-    assert row["action"] == "update_rsa_texts" and row["entity_type"] == "ad" and "Dolor de Rodilla" in row["before"]
-    assert "Fracturas y Esguinces" in row["after"] and out["verified_after"]["strength"] == "AVERAGE"
+    assert row["action"] == "update_rsa_texts" and row["entity_type"] == "ad" and "Corte de Luz" in row["before"]
+    assert "Pozo a Tierra" in row["after"] and out["verified_after"]["strength"] == "AVERAGE"
 
 
 def test_mutate_ads_is_the_only_new_call():
@@ -197,13 +197,13 @@ class Src:
             kw = lambda t, imp, rel: NS(ad_group=NS(id=5), metrics=NS(impressions=imp, conversions=1.0),  # noqa: E731
                                         ad_group_criterion=NS(keyword=NS(text=t),
                                                               quality_info=NS(creative_quality_score=E(rel))))
-            return [kw("traumatologos lima", 900, "AVERAGE"), kw("especialista en columna", 400, "BELOW_AVERAGE"),
-                    kw("dolor de rodilla", 300, "ABOVE_AVERAGE")]
+            return [kw("electricistas lima", 900, "AVERAGE"), kw("especialista en tablero", 400, "BELOW_AVERAGE"),
+                    kw("corte de luz", 300, "ABOVE_AVERAGE")]
         if "metrics." in q:
             return [NS(ad_group_ad=NS(ad=NS(id=88)), metrics=NS(impressions=1000, clicks=50, conversions=3.0,
                                                                  cost_micros=25_000_000))]
         ad = NS(id=88, responsive_search_ad=NS(headlines=H, descriptions=D), final_urls=["https://x.pe"])
-        r = NS(campaign=NS(id=7, name="Search Lima"), ad_group=NS(id=5, name="Traumatologo"),
+        r = NS(campaign=NS(id=7, name="Search Lima"), ad_group=NS(id=5, name="Electricista"),
                ad_group_ad=NS(ad=ad, status=E("ENABLED"), ad_strength=E("AVERAGE"),
                               policy_summary=NS(approval_status=E("APPROVED"))))
         return [r]
@@ -215,22 +215,22 @@ def test_review_rates_texts_and_advises():
     assert "campaign.id = 7" in src.queries[0] and "RESPONSIVE_SEARCH_AD" in src.queries[0]
     ad = out["ads"][0]
     assert ad["strength"] == "Promedio" and ad["last_30d"]["ctr_pct"] == 5.0 and ad["last_30d"]["cost"] == 25.0
-    assert ad["headlines"][0] == {"text": "Traumatólogo en Lima", "pin": "HEADLINE_1", "label": "BEST",
+    assert ad["headlines"][0] == {"text": "Electricista en Lima", "pin": "HEADLINE_1", "label": "BEST",
                                   "rating": "Mejor"}
     adv = ad["advice"]
-    assert adv["replace_first"] == {"headlines": ["Dolor de Rodilla"], "descriptions": ["Agenda por WhatsApp."]}
+    assert adv["replace_first"] == {"headlines": ["Corte de Luz"], "descriptions": ["Agenda por WhatsApp."]}
     assert adv["duplicates"] == ["¡Cita hoy!"] and adv["free_slots"] == {"headlines": 10, "descriptions": 2}
     assert out["by_strength"] == {"Promedio": 1} and "not a result" in out["rule"]
-    assert adv["keywords_missing_in_headlines"] == ["especialista en columna"]  # plural and "en" ignored elsewhere
-    assert adv["low_ad_relevance"] == ["especialista en columna"]
+    assert adv["keywords_missing_in_headlines"] == ["especialista en tablero"]  # plural and "en" ignored elsewhere
+    assert adv["low_ad_relevance"] == ["especialista en tablero"]
     assert ad["google_asks"] == [{"add": "HEADLINE", "count": 3}]
-    assert any("columna" in n for n in adv["notes"])
+    assert any("tablero" in n for n in adv["notes"])
 
 
 def test_keyword_in_headlines_ignores_accents_plurals_and_small_words():
-    hs = [{"text": "Traumatólogo en Lima"}, {"text": "Médico de Columna"}]
-    assert rsa.in_headlines("traumatologos lima", hs) and rsa.in_headlines("medico columna", hs)
-    assert not rsa.in_headlines("especialista en columna", hs) and not rsa.in_headlines("de la", hs)
+    hs = [{"text": "Electricista en Lima"}, {"text": "Técnico de Tablero"}]
+    assert rsa.in_headlines("electricistas lima", hs) and rsa.in_headlines("tecnico tablero", hs)
+    assert not rsa.in_headlines("especialista en tablero", hs) and not rsa.in_headlines("de la", hs)
 
 
 def test_review_survives_missing_metrics_and_rejects_bad_ids():

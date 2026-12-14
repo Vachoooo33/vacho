@@ -70,7 +70,7 @@ def _words(text: str) -> list[str]:
     for w in norm(text).split():
         if w in _STOP:
             continue
-        for end in ("es", "s"):  # plural ≈ singular ("traumatologos" = "traumatologo")
+        for end in ("es", "s"):  # plural ≈ singular ("electricistas" = "electricista")
             if len(w) > 4 and w.endswith(end):
                 w = w[: -len(end)]
                 break

@@ -34,13 +34,13 @@ def fake_data():
              "conversion_action.primary_for_goal": False},
         ],
         "search_terms": [
-            m(30, 300, 30, 0, **{"campaign.id": "1", "search_term_view.search_term": "traumatologo trabajo lima",
+            m(30, 300, 30, 0, **{"campaign.id": "1", "search_term_view.search_term": "electricista trabajo lima",
                                  "search_term_view.status": "NONE"}),
-            m(5, 50, 5, 0, **{"campaign.id": "1", "search_term_view.search_term": "rodilla",
+            m(5, 50, 5, 0, **{"campaign.id": "1", "search_term_view.search_term": "tablero",
                               "search_term_view.status": "NONE"}),
-            m(40, 200, 40, 6, **{"campaign.id": "1", "search_term_view.search_term": "traumatologo san isidro",
+            m(40, 200, 40, 6, **{"campaign.id": "1", "search_term_view.search_term": "electricista san isidro",
                                  "search_term_view.status": "NONE"}),
-            m(40, 200, 40, 6, **{"campaign.id": "1", "search_term_view.search_term": "traumatologo lima",
+            m(40, 200, 40, 6, **{"campaign.id": "1", "search_term_view.search_term": "electricista lima",
                                  "search_term_view.status": "ADDED"}),
         ],
         "keywords": [m(80, 900, 50, 0, **{"campaign.id": "1", "ad_group_criterion.keyword.text": "dolor",
@@ -57,13 +57,13 @@ def fake_data():
             {"campaign.id": "1", "segments.conversion_action_name": "generate_lead",
              "segments.conversion_action_category": "SUBMIT_LEAD_FORM", "metrics.conversions": 20,
              "metrics.all_conversions": 22},
-            {"campaign.id": "1", "segments.conversion_action_name": "tmwhatsapp_click",
+            {"campaign.id": "1", "segments.conversion_action_name": "whatsapp_click",
              "segments.conversion_action_category": "CONTACT", "metrics.conversions": 15,
              "metrics.all_conversions": 15},
             {"campaign.id": "1", "segments.conversion_action_name": "Local actions - Directions",
              "segments.conversion_action_category": "GET_DIRECTIONS", "metrics.conversions": 5,
              "metrics.all_conversions": 5},
-            {"campaign.id": "2", "segments.conversion_action_name": "tmwhatsapp_click",
+            {"campaign.id": "2", "segments.conversion_action_name": "whatsapp_click",
              "segments.conversion_action_category": "CONTACT", "metrics.conversions": 700,
              "metrics.all_conversions": 700},
         ],
@@ -116,11 +116,11 @@ def test_account_audit_finds_what_matters():
     assert a["findings"][0]["evidence"]["actions"] == [{"name": "Clic en WhatsApp", "category": "CONTACT"}]
     assert "El presupuesto corta las impresiones" in titles
     waste = next(f for f in a["findings"] if f["title"].startswith("Términos con gasto"))
-    assert [t["term"] for t in waste["evidence"]["terms"]] == ["traumatologo trabajo lima"]  # "rodilla" below floor
+    assert [t["term"] for t in waste["evidence"]["terms"]] == ["electricista trabajo lima"]  # "tablero" below floor
     info = next(f for f in a["findings"] if "informativas" in f["title"])
-    assert info["evidence"]["terms"][0]["term"] == "traumatologo trabajo lima"
+    assert info["evidence"]["terms"][0]["term"] == "electricista trabajo lima"
     win = next(f for f in a["findings"] if "aún no son keyword" in f["title"])
-    assert [t["term"] for t in win["evidence"]["terms"]] == ["traumatologo san isidro"]  # ADDED one excluded
+    assert [t["term"] for t in win["evidence"]["terms"]] == ["electricista san isidro"]  # ADDED one excluded
     assert any("Quality Score" in t for t in titles) and any("políticas" in t for t in titles)
     assert any(f["area"] == "pmax" for f in a["findings"])
     assert any(f["title"].startswith("device = DESKTOP") for f in a["findings"])
@@ -157,7 +157,7 @@ def test_conversion_mix_shows_real_leads_per_campaign():
     assert search["conversion_mix"] == {"counted": 40.0, "lead_like": 20.0, "lead_share": 0.5,
                                         "cpa_counted": 15.0, "cpa_lead_like": 30.0}
     assert [a["action"] for a in search["conversions_by_action"]] == [
-        "generate_lead", "tmwhatsapp_click", "Local actions - Directions"]
+        "generate_lead", "whatsapp_click", "Local actions - Directions"]
     assert pmax["conversion_mix"]["lead_like"] == 0 and pmax["conversion_mix"]["cpa_lead_like"] is None
     acc = g.audit(FakeSrc(fake_data()), DR)["account"]
     med = acc["findings"][0]

@@ -71,7 +71,7 @@ def test_reconcile_and_sync_checks():
 def reg(tmp_path):
     (tmp_path / "clients").mkdir()
     (tmp_path / "clients/cd.env").write_text("GOOGLE_ADS_CUSTOMER_ID=1\nGA4_PROPERTY_ID=2\n"
-                                            "GA4_KEY_EVENTS=generate_lead,tmwhatsapp_click\n")
+                                            "GA4_KEY_EVENTS=generate_lead,whatsapp_click\n")
     return Registry(ClientConfigs(tmp_path))
 
 
@@ -84,7 +84,7 @@ def test_check_on_real_store(reg):
                         "campaign_id, spend, clicks, results, synced_at) VALUES ('cd', 'google_ads', '1', "
                         "'campaign', 'campaign', ?, '7', '7', 20, 25, ?, now())", [d, res])
             con.execute("INSERT INTO ga4_daily VALUES ('cd', '2', ?, 'google', 'cpc', 'S', '7', 60, 50, 3, ?, now())",
-                        [d, '{"keyEvents:generate_lead": %d, "keyEvents:tmwhatsapp_click": 2}' % res])
+                        [d, '{"keyEvents:generate_lead": %d, "keyEvents:whatsapp_click": 2}' % res])
         con.execute("INSERT INTO sync_runs VALUES ('cd', 'google_ads', ?, ?, 10, 'ok', NULL, now(), now())", [Y, Y])
     out = h.check(reg, "cd", today=TODAY)
     assert not out["ok"] and {"tracking", "evento_caido"} <= checks(out["alerts"])

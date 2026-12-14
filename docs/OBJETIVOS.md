@@ -1,4 +1,4 @@
-# Guía de objetivos de Meta y laboratorio (0.45)
+# Guía de objetivos de Meta y laboratorio (0.45, matriz 0.46)
 
 Para elegir bien una campaña hay que separar tres cosas: lo que quiere el **negocio** (más ventas, más consultas que terminen en algo), lo que le pides a **Meta** (objetivo + destino + optimización) y cómo vas a saber si funcionó (**KPI de éxito**, métricas de **diagnóstico** y lo que tiene que confirmar el **negocio** con su CRM o sus ventas). Una conversación barata no es un cliente; un lead barato tampoco, hasta que el negocio lo dice.
 
@@ -57,14 +57,24 @@ vacho lab --client lab_meta --archivar --execute --reason "Limpiar el laboratori
 
 ### Armar la cuenta de prueba
 
-> Estos pasos no se pudieron comprobar contra la documentación de Meta desde donde se escribió esta guía: si una pantalla se ve distinta, sigue lo que diga Meta y avísanos para corregir.
+Probado el 2026-12-14. Las **cuentas sandbox** de Meta (Marketing API → Herramientas) no sirvieron: con dos apps distintas Meta respondió `(#200) Ad account owner has NOT grant ads_management or ads_read permission` y la cuenta nunca apareció en la lista del usuario. Lo que sí funciona es una **cuenta publicitaria normal sin medio de pago**: sin tarjeta, Meta no puede cobrar ni entregar.
 
-1. En [developers.facebook.com](https://developers.facebook.com), en tu app de Meta (la misma de Vacho o una nueva de tipo Empresa), agrega el producto **Marketing API**.
-2. En Marketing API → Herramientas, crea una **cuenta publicitaria de prueba (sandbox)**. No se le puede poner medio de pago: los anuncios nunca se entregan.
-3. Genera un token con `ads_management` para esa cuenta y guárdalo **solo** en `clients/lab_meta.env` como `META_WRITE_ACCESS_TOKEN` (y uno de lectura en `META_ACCESS_TOKEN`). Nunca en el chat.
-4. En `clients/lab_meta.env`: `META_AD_ACCOUNT_ID` (el de la cuenta de prueba), `META_PAGE_ID`, `META_LAB_ENABLED=true` y, si quieres probar esas combinaciones, `META_LAB_WHATSAPP`, `META_LAB_PIXEL_ID`, `META_LAB_LINK`, `META_IG_USER_ID`.
-5. En el `.env` raíz, `VACHO_ENABLE_WRITES=true` y reinicia Claude.
-6. `vacho lab --client lab_meta` y revisa la guarda de la cuenta y el plan.
+1. Usa **tu propio portafolio** (el de tu agencia o negocio), nunca el de un cliente. Revisa arriba a la izquierda en business.facebook.com/settings qué portafolio está abierto antes de crear nada.
+2. En [developers.facebook.com](https://developers.facebook.com), crea una app propia para el laboratorio con el caso de uso **"Crear y administrar anuncios con la API de marketing"**, conectada a tu portafolio. Que no sea la app de un cliente.
+3. En tu portafolio: Cuentas → Cuentas publicitarias → Agregar → **crear una cuenta nueva** (moneda y zona horaria de tu país; la moneda no se puede cambiar después). Asígnate control total. **No agregues medio de pago.**
+4. En la app: Casos de uso → Personalizar → Herramientas → **Obtener token** con `ads_management` y `ads_read`. Y en Configuración de la app → Básica, la **clave secreta**.
+5. Solo en `clients/lab_meta.env` (nunca en el chat): `META_LAB_ENABLED=true`, `META_AD_ACCOUNT_ID` (la cuenta nueva), `META_PAGE_ID` (una página de prueba tuya), `META_WRITE_ACCESS_TOKEN` (el token) y `META_APP_SECRET` (la clave de esta app; le gana a la del `.env` raíz). Opcionales, para más combinaciones: `META_LAB_WHATSAPP`, `META_LAB_PIXEL_ID`, `META_LAB_LINK`, `META_IG_USER_ID`, `META_LAB_COUNTRY`.
+6. En el `.env` raíz, `VACHO_ENABLE_WRITES=true`.
+7. `vacho lab --client lab_meta`: la guarda tiene que decir `"ok": true` (nombre, moneda, gasto 0, sin medio de pago).
+8. Para los formularios instantáneos, la página tiene que aceptar una vez las condiciones de anuncios para clientes potenciales (facebook.com/ads/leadgen/tos). Si no, el laboratorio los marca «requiere configuración».
+
+### Matriz de Vacho (0.46)
+
+Lo que respondió Meta en la cuenta de prueba de Vacho viaja con cada versión (`vacho/meta_matrix.py`), así la guía empieza con respuestas probadas en vez de «por validar». Cada combinación dice de dónde viene su respuesta: «matriz de Vacho» o «tu laboratorio». Si corres el laboratorio en tu PC, tu respuesta más nueva gana; una combinación que tu PC omitió (le falta un dato) no tapa la de la matriz.
+
+Solo guarda datos de Meta: la combinación, la respuesta, la fecha, la versión de la API y el modo. Nada de ids de cuentas, páginas o campañas, ni nada de clientes.
+
+Para actualizarla: `vacho lab --matriz` imprime las respuestas de tu PC con esa misma forma, sin ids, y lista qué cambió respecto a la matriz de tu versión. No toca Meta.
 
 ### Qué dice y qué no
 

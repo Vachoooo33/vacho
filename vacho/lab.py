@@ -23,20 +23,12 @@ from zoneinfo import ZoneInfo
 import requests
 
 from .errors import APIError, GuardrailError, InputError
-from .objectives import NEEDS, OBJECTIVES, SEEDS, lab_dir
+from .objectives import NEEDS, OBJECTIVES, SEEDS, SETUP_SUBCODES, lab_dir, lab_results
 
 PREFIX = "VACHO LAB"
 OFFSET_1 = {"CLP", "COP", "CRC", "HUF", "ISK", "IDR", "JPY", "KRW", "PYG", "TWD", "VND"}
 MODES = ("validar", "crear")
 READ_BACK = "name,status,effective_status,optimization_goal,billing_event,destination_type,promoted_object"
-
-
-# Refusals that say nothing about the combo: the page or account lacks a one-time setup. The combo is
-# recorded as "setup" (the guide says "requiere configuración") with the fix in plain words, not as rejected.
-SETUP_SUBCODES = {
-    1815089: "La página tiene que aceptar una vez las condiciones de anuncios para clientes potenciales de Meta "
-             "(facebook.com/ads/leadgen/tos, elige la página). Después vuelve a correr el laboratorio.",
-}
 
 
 class Rejected(Exception):
@@ -427,3 +419,34 @@ def archive(reg, client: str | None = None, execute: bool = False, confirm: bool
     save(reg.configs, s.client, data)
     out.update({"archived": done, "failed": failed})
     return out
+
+
+# --- Vacho's matrix ---------------------------------------------------------------------------------------------
+def _scrub(text: str | None) -> str | None:
+    """Meta's messages can carry ids (page, account, ad set): keep the words, drop long numbers."""
+    import re
+    return re.sub(r"\d{5,}", "#", text)[:300] if text else text
+
+
+def matrix_export(reg) -> dict:
+    """This PC's lab answers in the shape of vacho/meta_matrix.py (no ids, nothing about any client), plus what
+    changed against the matrix that ships with this version. Read-only: nothing goes to Meta."""
+    from .meta_matrix import RESULTS, UPDATED
+    local = lab_results(reg.configs, with_baseline=False)
+    keep = ("status", "code", "subcode", "api_version", "mode")
+    rows = {}
+    for cid in [c["id"] for c in SEEDS]:
+        r = local.get(cid)
+        if not r or r.get("status") not in ("ok", "rejected", "setup"):
+            continue
+        row = {k: r[k] for k in keep if r.get(k) not in (None, "")}
+        row["at"] = str(r.get("at") or "")[:10]
+        if r.get("status") == "rejected" and r.get("message"):
+            row["message"] = _scrub(r["message"])
+        rows[cid] = row
+    changed = [{"id": cid, "before": (RESULTS.get(cid) or {}).get("status", "por validar"), "now": row["status"]}
+               for cid, row in rows.items() if (RESULTS.get(cid) or {}).get("status") != row["status"]]
+    return {"shipped_matrix": UPDATED, "results": rows, "changed": changed,
+            "next": ("Nada cambió respecto a la matriz de esta versión." if not changed else
+                     "Estas respuestas difieren de la matriz de Vacho: pégalas en el chat para actualizar "
+                     "vacho/meta_matrix.py.")}

@@ -2,6 +2,7 @@
 import asyncio
 import csv
 import json
+import re
 
 import pytest
 
@@ -59,7 +60,8 @@ class FakeMeta:
             if opt in self.reject:
                 return Resp({"error": {"code": 100, "error_subcode": self.reject[opt],
                                        "error_user_title": "Invalid optimization",
-                                       "error_user_msg": f"{opt} not allowed here"}}, 400)
+                                       "error_user_msg": getattr(self, "reject_message", None)
+                                       or f"{opt} not allowed here"}}, 400)
             if "validate_only" in data.get("execution_options", ""):
                 return Resp({"success": True})
             self.next_id += 1
@@ -105,7 +107,9 @@ def test_seeds_use_only_values_from_metas_sdk():
     assert {c["objective"] for c in objectives.SEEDS} == objectives.OBJECTIVE_VALUES
 
 
-def test_guide_is_business_agnostic_and_starts_por_validar(home):
+def test_guide_is_business_agnostic_and_starts_por_validar(home, monkeypatch):
+    from vacho import meta_matrix
+    monkeypatch.setattr(meta_matrix, "RESULTS", {})
     g = objectives.guide(reg_of(home))
     assert g["counts"] == {"por validar": len(objectives.SEEDS)}
     text = json.dumps(g, ensure_ascii=False).lower()
@@ -329,3 +333,61 @@ def test_unreadable_currency_is_not_shown_as_usd():
     fake = FakeMeta(account={"name": "Prueba", "amount_spent": "0"})
     fake.broken = {"currency"}
     assert lab.check_account(client(fake))["currency"] is None
+
+
+# --- Vacho's Meta matrix --------------------------------------------------------------------------------------
+def test_matrix_ids_are_seeds_and_hold_no_ids():
+    from vacho import meta_matrix
+    seeds = {c["id"] for c in objectives.SEEDS}
+    assert set(meta_matrix.RESULTS) <= seeds
+    assert all(r["status"] in ("ok", "rejected", "setup") for r in meta_matrix.RESULTS.values())
+    import re
+    assert not re.search(r"\d{8,}", json.dumps(meta_matrix.RESULTS).replace("1815089", ""))
+
+
+def test_guide_starts_from_the_matrix_and_names_the_source(home):
+    g = objectives.guide(reg_of(home), objective="awareness")
+    reach = next(c for c in g["objectives"][0]["combos"] if c["id"] == "awareness.none.reach")
+    assert reach["status"] == "arranca" and reach["tested"]["source"] == "matriz de Vacho"
+    lead = next(c for c in objectives.guide(reg_of(home), objective="leads")["objectives"][0]["combos"]
+                if c["id"] == "leads.on_ad.lead_generation")
+    assert lead["status"] == "requiere configuración" and "leadgen/tos" in lead["tested"]["fix"]
+
+
+def test_local_answer_beats_matrix_but_a_local_skip_does_not(home):
+    reg = reg_of(home)
+    fake = FakeMeta(reject={"REACH": 1885272})
+    lab.run(reg, "sandbox", ["awareness"], execute=True, confirm=True, reason="probar", meta=client(fake))
+    combos = {c["id"]: c for c in objectives.guide(reg, objective="awareness")["objectives"][0]["combos"]}
+    assert combos["awareness.none.reach"]["status"] == "rechazado"
+    assert combos["awareness.none.reach"]["tested"]["source"] == "tu laboratorio"
+    # sales combos are skipped on this PC (no pixel): the skip never hides an answer
+    assert objectives._better({"status": "skipped", "at": "2099-01-01"}, {"status": "ok", "at": "2020-01-01"}) is False
+
+
+def test_old_rejected_setup_results_read_as_setup(home):
+    reg = reg_of(home)
+    d = objectives.lab_dir(reg.configs)
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "viejo.json").write_text(json.dumps({"results": {"leads.on_ad.quality_lead": {
+        "status": "rejected", "code": 100, "subcode": 1815089, "at": "2099-01-01T00:00:00"}}}), encoding="utf-8")
+    r = objectives.lab_results(reg.configs)["leads.on_ad.quality_lead"]
+    assert r["status"] == "setup" and "leadgen/tos" in r["fix"]
+
+
+def test_matrix_export_drops_ids_and_lists_changes(home):
+    reg = reg_of(home)
+    fake = FakeMeta(reject={"IMPRESSIONS": 1885272})
+    fake.reject_message = "Page 880078591845044 is not allowed for ad set 120212345678901234"
+    lab.run(reg, "sandbox", ["awareness"], execute=True, confirm=True, reason="probar", meta=client(fake))
+    out = lab.matrix_export(reg)
+    assert set(out["results"]) == {"awareness.none.reach", "awareness.none.impressions",
+                                   "awareness.none.ad_recall_lift", "awareness.none.thruplay"}
+    imp = out["results"]["awareness.none.impressions"]
+    assert imp["status"] == "rejected" and not re.search(r"\d{5,}", imp["message"])
+    assert len(imp["at"]) == 10
+    assert {"id": "awareness.none.impressions", "before": "ok", "now": "rejected"} in out["changed"]
+    assert not any(c["id"] == "awareness.none.reach" for c in out["changed"])
+    n = len(fake.posts)
+    lab.matrix_export(reg)
+    assert len(fake.posts) == n  # read-only

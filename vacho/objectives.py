@@ -142,6 +142,14 @@ KEYWORDS = [
     ("OUTCOME_APP_PROMOTION", "app aplicacion instalaciones installs descargas"),
 ]
 
+# Refusals that say nothing about the combo: the page or account lacks a one-time setup. The combo is
+# recorded as "setup" (the guide says "requiere configuración") with the fix in plain words, not as rejected.
+SETUP_SUBCODES = {
+    1815089: "La página tiene que aceptar una vez las condiciones de anuncios para clientes potenciales de Meta "
+             "(facebook.com/ads/leadgen/tos, elige la página). Después vuelve a correr el laboratorio.",
+}
+
+
 STATUS_WORDS = {"ok": "arranca", "rejected": "rechazado", "setup": "requiere configuración", "skipped": "omitido",
                 None: "por validar"}
 
@@ -169,9 +177,31 @@ def lab_dir(configs) -> Path:
     return Path(configs.data_dir) / "lab"
 
 
-def lab_results(configs) -> dict[str, dict]:
-    """Latest lab answer per combo across every lab client on this PC."""
-    best: dict[str, dict] = {}
+TESTED = ("ok", "rejected", "setup")
+SOURCE_WORDS = {"vacho": "matriz de Vacho", "local": "tu laboratorio"}
+
+
+def _better(new: dict, old: dict | None) -> bool:
+    """A tested answer beats a skip (a skip only says this PC lacks a setting); among equals, the newest wins."""
+    if old is None:
+        return True
+    tn, to = new.get("status") in TESTED, old.get("status") in TESTED
+    return tn and not to or (tn == to and str(new.get("at") or "") > str(old.get("at") or ""))
+
+
+def _setup(r: dict) -> dict:
+    """Results saved before 0.45.2 recorded setup refusals as rejected: read them as setup."""
+    if r.get("status") == "rejected" and r.get("subcode") in SETUP_SUBCODES:
+        return {**r, "status": "setup", "fix": SETUP_SUBCODES[r["subcode"]]}
+    if r.get("status") == "setup" and not r.get("fix") and r.get("subcode") in SETUP_SUBCODES:
+        return {**r, "fix": SETUP_SUBCODES[r["subcode"]]}
+    return r
+
+
+def lab_results(configs, with_baseline: bool = True) -> dict[str, dict]:
+    """Best lab answer per combo: Vacho's shipped matrix, then every lab client on this PC (newer wins)."""
+    from .meta_matrix import baseline
+    best: dict[str, dict] = {cid: _setup(r) for cid, r in baseline().items()} if with_baseline else {}
     d = lab_dir(configs)
     for p in sorted(d.glob("*.json")) if d.exists() else []:
         try:
@@ -179,8 +209,10 @@ def lab_results(configs) -> dict[str, dict]:
         except (OSError, ValueError):
             continue
         for cid, r in (data.get("results") or {}).items():
-            if isinstance(r, dict) and r.get("at") and (cid not in best or r["at"] > best[cid]["at"]):
-                best[cid] = {**r, "lab_client": p.stem}
+            if isinstance(r, dict) and r.get("at"):
+                r = _setup({**r, "source": "local", "lab_client": p.stem})
+                if _better(r, best.get(cid)):
+                    best[cid] = r
     return best
 
 
@@ -194,6 +226,8 @@ def _row(c: dict, r: dict | None) -> dict:
     if r:
         out["tested"] = {k: r[k] for k in ("at", "mode", "api_version", "code", "subcode", "message",
                                            "missing", "stored", "step", "fix") if r.get(k) not in (None, "", [], {})}
+        if r.get("source") in SOURCE_WORDS:
+            out["tested"]["source"] = SOURCE_WORDS[r["source"]]
     return out
 
 
@@ -217,7 +251,9 @@ def guide(reg, goal: str | None = None, client: str | None = None, objective: st
         w = STATUS_WORDS[(results.get(c["id"]) or {}).get("status")]
         counts[w] = counts.get(w, 0) + 1
     out = {"objectives": objs, "counts": counts, "suggested": suggest(goal), "rule": RULE,
-           "source": "Seed from Meta's official SDK enums (v27); each combo is 'por validar' until the lab tries it."}
+           "source": "Seed from Meta's official SDK enums (v27). Each answer comes from Vacho's matrix (tried on Vacho's own "
+                     "test ad account, see vacho/meta_matrix.py) or from this PC's lab, whichever is newer; "
+                     "'por validar' means nobody tried it yet."}
     if client is not None or goal:
         try:
             from .context import read_context

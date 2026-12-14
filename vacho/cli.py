@@ -15,7 +15,7 @@
                                                    Meta: launch the month from the tracker (always paused)
     vacho objetivos [--client NAME] [--meta TEXT] [--objetivo leads]
                                                    Meta objectives guide (with the objectives lab's answers)
-    vacho lab [--client NAME] [--objetivo leads] [--crear] [--archivar] [--execute --reason TEXT]
+    vacho lab [--client NAME] [--objetivo leads] [--crear] [--archivar] [--matriz] [--execute --reason TEXT]
                                                    objectives lab on a TEST ad account (always paused)
     vacho update [--canal|--channel estable|beta] [--version X.Y.Z] [--dry-run]
                                                    plugin + terminal command + daily task, in one go
@@ -192,6 +192,8 @@ def run(argv: list[str]) -> int:
     lb.add_argument("--objetivo", action="append", default=[], help="Only this objective (repeat for several)")
     lb.add_argument("--crear", action="store_true", help="Create the ad sets PAUSED (default: Meta only validates them)")
     lb.add_argument("--archivar", action="store_true", help="Archive what the lab created")
+    lb.add_argument("--matriz", action="store_true",
+                    help="Print this PC's lab answers in the shape of Vacho's Meta matrix (no ids; nothing goes to Meta)")
     lb.add_argument("--execute", action="store_true", help="Run it (default: show the plan only)")
     lb.add_argument("--reason", default="", help="Required with --execute (goes to the changelog)")
     up = sub.add_parser("update", help="Update the plugin, the terminal command and the daily task in one go")
@@ -339,7 +341,9 @@ def run(argv: list[str]) -> int:
             return 0
         if a.cmd == "lab":
             from . import lab
-            if a.archivar:
+            if a.matriz:
+                _print(lab.matrix_export(reg))
+            elif a.archivar:
                 _print(lab.archive(reg, a.client, a.execute, confirm=a.execute, reason=a.reason))
             else:
                 _print(lab.run(reg, a.client, a.objetivo or None, "crear" if a.crear else "validar",

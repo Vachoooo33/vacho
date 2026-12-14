@@ -468,6 +468,8 @@ Guía completa: [docs/OBJETIVOS.md](OBJETIVOS.md). `meta_objectives_guide` (ataj
 
 Cada combinación dice si Meta la aceptó: el laboratorio (`meta_lab_run` / `meta_lab_archive`, terminal `vacho lab`) las prueba en una cuenta publicitaria de prueba marcada `META_LAB_ENABLED=true` en su propio perfil, que nunca gastó y no tiene medio de pago (se revisa en cada corrida). Todo en pausa, sin anuncios; por defecto Meta solo valida los conjuntos y no crea ninguno. Resultados en `data/lab/<cliente>.json`.
 
+Desde 0.46 la guía trae de fábrica la **matriz de Vacho**: lo que Meta respondió en la cuenta de prueba de Vacho (sin ids ni datos de clientes). `vacho lab --matriz` muestra qué cambió en tu laboratorio respecto a esa matriz.
+
 ## Lanzar el mes en Meta desde el tracker (0.22)
 
 El equipo y el cliente ya trabajan en un Google Sheet de piezas (el "tracker"): una fila por pieza con la campaña del mes ("AON DICIEMBRE"), el nombre del asset tal como se verá en Meta, el link de Drive, hasta 5 textos principales, la fecha de fin, el status y el preview. Vacho lo lee y lanza el mes.

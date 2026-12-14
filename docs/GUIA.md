@@ -520,6 +520,18 @@ Para activarlo en un cliente: `vacho google-auth` otra vez (0.22 pide editar She
 | Cambiar títulos o textos | `meta_update_ad_texts` / skill `editar-anuncios`: versión nueva en pausa (recomendado) o cambio de creativo en el mismo anuncio (vuelve a revisión). |
 | Errores | Cada falla queda en `logs/errors.jsonl` (sin secretos). `/vacho:errores` los resume y avisa si ya están arreglados en una versión más nueva. |
 
+## Parte diario por correo (0.48)
+
+Un correo corto al empezar el día con lo que hay que mirar hoy, en todos tus clientes. Lo arma Vacho en tu computadora con los datos de ayer, sin IA (0 tokens). Comando `vacho parte [--client] [--enviar] [--forzar]`: sin `--enviar` lo muestra y lo guarda en `reports/parte/<fecha>.md`.
+
+| Parte | Qué dice |
+|---|---|
+| Ojo hoy | Las alertas altas de salud, el costo por resultado de ayer disparado (1,5 × el promedio de 30 días, o sobre tu tope) y gasto sin resultados. |
+| Oportunidades | Últimos 7 días, dentro de cada plataforma: campañas 25% más baratas que el promedio (5+ resultados), candidatas a más presupuesto, y las que salen 50% más caras con 15%+ de la inversión, por revisar. |
+| Lo técnico | Ayer por plataforma (inversión, resultados, costo c/u contra su referencia) y el ritmo del mes contra el plan del portal, con la proyección. |
+
+Cómo se activa (en el `.env` de la carpeta de Vacho, nunca en `clients/`): `PARTE=correo`, `PARTE_PARA`, `PARTE_SMTP_USER` y `PARTE_SMTP_PASSWORD` (en Gmail o Google Workspace, una contraseña de aplicación: https://myaccount.google.com/apppasswords). Sale una vez al día tras el sync programado, de lunes a viernes; `PARTE_FINDE=true` lo manda también sábado y domingo. El tope de costo por resultado es editable por cliente con `PARTE_CPL_MAX` en `clients/<cliente>.env` (`12`, o `meta=2.5,google_ads=20`); vacío, usa el promedio de 30 días de cada plataforma. Nunca compara unidades de plataformas distintas.
+
 ## Alertas de salud (0.13)
 
 Después de cada `vacho sync` (también el programado), Vacho revisa el almacén local, sin llamar a ninguna API, y deja `reports/health/<cliente>/<fecha>.md` y `.json`. Tool `health_check`, comando `vacho health [--client]`.

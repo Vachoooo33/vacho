@@ -996,7 +996,7 @@ def _root_env() -> dict:
 
 
 CLI_COMMANDS = ("update", "lanzar", "sync", "atencion", "status", "export", "publish", "schedule", "google-auth", "freeroam", "backup",
-                "health", "notes", "informe", "presentacion", "contexto", "objetivos", "lab")
+                "health", "parte", "notes", "informe", "presentacion", "contexto", "objetivos", "lab")
 
 
 def main(argv: list[str] | None = None) -> None:

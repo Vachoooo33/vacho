@@ -9,6 +9,9 @@
     vacho backup [--to DIR] [--keep 8]             plans, changelog, reports (Sundays 23:00 via schedule)
     vacho freeroam [google-ads|meta] [--client NAME] [--execute]     ***** EXPERIMENTAL *****
     vacho health [--client NAME]                   alerts from the local store (also after every sync)
+    vacho parte [--client NAME] [--enviar] [--forzar]
+                                                   daily email: what to look at today (PARTE=correo sends it
+                                                   after the scheduled sync)
     vacho atencion [--client NAME] --from YYYY-MM-DD [--to YYYY-MM-DD]
                                                    Respond.io response times per agent (read-only report)
     vacho lanzar [--client NAME] [--mes YYYY-MM] [--execute --reason TEXT]
@@ -91,6 +94,29 @@ def _health(reg: Registry, client: str | None) -> dict:
             "messages": [a["message"] for a in h["alerts"]][:5], "report": h.get("saved_to")}
 
 
+def _daily_clients(reg) -> list[str | None]:
+    return _not_lab(reg, reg.configs.list_clients()) or [None]
+
+
+def _parte_after_sync(reg, log: str | None) -> None:
+    """Scheduled run (the daily task passes --freeroam): send the parte once a day if PARTE=correo.
+    Never fails the sync; the outcome goes to the terminal and the log."""
+    from .parte import mail_config, run as parte
+    if mail_config(reg.configs.base)["mode"] != "correo":
+        return
+    try:
+        out = parte(reg, _daily_clients(reg), send=True, scheduled=True)
+        out.pop("text", None)
+    except VachoError as exc:
+        out = {"parte": "error", "error": str(exc)}
+    _print(out)
+    if log:
+        Path(log).parent.mkdir(parents=True, exist_ok=True)
+        with Path(log).open("a", encoding="utf-8") as f:
+            f.write(json.dumps({"at": datetime.now().isoformat(timespec="seconds"), **out},
+                               ensure_ascii=False, default=str) + "\n")
+
+
 def _freeroam_line(x: dict) -> str:
     """One plain line per Free Roam change, for the terminal."""
     t, name = x.get("type"), x.get("campaign") or x.get("keyword") or x.get("text") or ""
@@ -153,6 +179,10 @@ def run(argv: list[str]) -> int:
     fr.add_argument("--execute", action="store_true", help="Apply the changes (default: preview only)")
     hc = sub.add_parser("health", help="Health alerts from the local store: tracking, spend, sync, GA4 vs Ads")
     hc.add_argument("--client")
+    pt = sub.add_parser("parte", help="Daily brief by email: alerts, opportunities, pacing (no AI, 0 tokens)")
+    pt.add_argument("--client")
+    pt.add_argument("--enviar", action="store_true", help="Send it now (PARTE_PARA, PARTE_SMTP_* in .env)")
+    pt.add_argument("--forzar", action="store_true", help="Send again even if today's was already sent")
     pb = sub.add_parser("publish", help="Send daily totals from the local store to the client portal")
     pb.add_argument("--client")
     pb.add_argument("--days", type=int, default=None, help="Days to send (default: VACHO_PUBLISH_DAYS, else 180)")
@@ -294,6 +324,7 @@ def run(argv: list[str]) -> int:
                     _log(Path(a.log), out)
             if a.freeroam:
                 ok = _freeroam(reg, None if not a.client else [a.client], True, a.log, once_per_day=True) and ok
+                _parte_after_sync(reg, a.log)
             return 0 if ok else 1
         if a.cmd == "backup":
             from .backup import make_backup
@@ -328,6 +359,12 @@ def run(argv: list[str]) -> int:
             outs = [check(reg, c) for c in ([a.client] if a.client else (_not_lab(reg, reg.configs.list_clients()) or [None]))]
             _print(outs[0] if len(outs) == 1 else outs)
             return 0 if all(o["ok"] for o in outs) else 1
+        if a.cmd == "parte":
+            from .parte import run as parte
+            out = parte(reg, [a.client] if a.client else _daily_clients(reg), send=a.enviar, force=a.forzar)
+            print(out.pop("text", ""))
+            _print(out)
+            return 0
         if a.cmd == "freeroam":
             plats = [a.plataforma.replace("-", "_")] if a.plataforma else None
             return 0 if _freeroam(reg, [a.client] if a.client else None, a.execute, None, platforms=plats) else 1

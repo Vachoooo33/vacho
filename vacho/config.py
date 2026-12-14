@@ -67,7 +67,10 @@ GLOBAL_KEYS = {"VACHO_TIMEZONE", "VACHO_ENABLE_WRITES", "VACHO_MAX_BUDGET_CHANGE
                "VACHO_DATA_DIR", "VACHO_BACKFILL_DAYS", "VACHO_SYNC_LOOKBACK_DAYS",
                "VACHO_PUBLISH_URL"}
 # Read only from the root .env (never clients/*.env, never the process environment).
-ROOT_ONLY_KEYS = {"VACHO_PUBLISH_KEY"}
+ROOT_ONLY_KEYS = {"VACHO_PUBLISH_KEY",
+                  # 0.48 parte diario: one email for every client, sent with the agency's account
+                  "PARTE", "PARTE_PARA", "PARTE_FINDE", "PARTE_SMTP_HOST", "PARTE_SMTP_PORT",
+                  "PARTE_SMTP_USER", "PARTE_SMTP_PASSWORD"}
 # Read only from clients/<name>.env: switching on writes is a decision per client account.
 CLIENT_ONLY_KEYS = {"GOOGLE_ADS_ENABLE_WRITES", "GOOGLE_ADS_MAX_DAILY_WRITES", "FREE_ROAM_ENABLED",
                     "META_LAUNCH_ENABLED", "TRACKER_WRITE", "META_LAB_ENABLED"}
@@ -154,6 +157,9 @@ class Settings:
     meta_launch_drive_folder: str = "Videos {Mes}"  # Drive folder with the pieces, named like the assets
     meta_launch_local_dir: str | None = None        # local folder with the pieces ({mes}, {Mes}, {AAAA}, {MM})
     changelog_path: str = "changelog/vacho_changes.csv"
+    # 0.48: parte diario. Cost per result ceiling per client: "12" or "meta=2.5,google_ads=20";
+    # empty = the platform's 30-day average
+    parte_cpl_max: str | None = None
 
     SECRET_FIELDS = ("meta_access_token", "meta_app_secret", "meta_write_access_token", "gads_developer_token",
                      "gads_client_secret", "gads_refresh_token", "respondio_api_token")
@@ -240,6 +246,7 @@ class Settings:
             meta_launch_drive_folder=(g("META_LAUNCH_DRIVE_FOLDER") or "Videos {Mes}").strip(),
             meta_launch_local_dir=(g("META_LAUNCH_LOCAL_DIR") or "").strip() or None,
             changelog_path=g("VACHO_CHANGELOG_PATH", "changelog/vacho_changes.csv"),
+            parte_cpl_max=(g("PARTE_CPL_MAX") or "").strip() or None,
         )
 
     # --- per-source validation -------------------------------------------

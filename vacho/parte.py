@@ -1,0 +1,356 @@
+"""Parte diario (0.48): one short email at the start of the day with what matters in every account.
+
+Reads ONLY the local store (and the portal's media plan, already cached by Free Roam): 0 tokens,
+no AI. Order, so it can be read in 30 seconds:
+
+1. «Ojo hoy»: the health check's high alerts (tracking broke, spend at 0, sync failed...).
+2. «Oportunidades»: last 7 days, per platform, campaigns clearly cheaper than the platform's average
+   (candidates for more budget) and those clearly costlier with real spend (to review).
+3. «Lo técnico»: yesterday per platform (spend, results, cost per result against its reference) and
+   the month's pacing against the portal plan.
+
+Cost per result reference, per platform: the average of the 30 days before yesterday, or the
+ceiling the user sets per client in PARTE_CPL_MAX ("12" for every platform, or
+"meta=2.5,google_ads=20"). A platform's units are never mixed with another's.
+
+Sending (root .env only; the password never in clients/*.env, chat or git):
+    PARTE=correo                 off by default
+    PARTE_PARA=a@x.com,b@x.com   recipients
+    PARTE_SMTP_USER=...          the account that sends (Gmail / Google Workspace: an app password)
+    PARTE_SMTP_PASSWORD=...
+    PARTE_SMTP_HOST=smtp.gmail.com  PARTE_SMTP_PORT=465 (465 SSL, 587 STARTTLS)
+    PARTE_FINDE=true             also on Saturday and Sunday (default: weekdays only)
+
+The scheduled sync sends it once per day after the last client syncs (and after Free Roam).
+`vacho parte` shows it without sending; `--enviar` sends it now.
+"""
+from __future__ import annotations
+
+import json
+import smtplib
+import ssl
+from calendar import monthrange
+from datetime import date, datetime, timedelta
+from email.message import EmailMessage
+from email.utils import formataddr
+from html import escape
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from .config import _bool
+from .errors import ConfigError
+
+NAMES = {"google_ads": "Google Ads", "meta": "Meta", "tiktok": "TikTok"}
+REF_DAYS = 30
+CHEAP, COSTLY = 0.75, 1.5      # opportunity / review thresholds against the platform's 7-day average
+SPIKE = 1.5                    # yesterday's cost per result over 1.5× the 30-day average = disparado
+MIN_RESULTS = 5                # a campaign needs 5+ results in 7 days to be called cheaper
+MIN_SHARE_CHEAP, MIN_SHARE_COSTLY = 0.05, 0.15
+PACE_BAND = 0.10               # ±10% = en línea, like the portal
+MONTHS = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"]
+DAYS = ["lun", "mar", "mié", "jue", "vie", "sáb", "dom"]
+
+
+# ------------------------------------------------------------------ reading the settings
+def cpl_ceilings(raw: str | None) -> dict[str, float]:
+    """"12" -> {"*": 12.0}; "meta=2.5,google_ads=20" -> per platform. Anything unreadable is ignored."""
+    out: dict[str, float] = {}
+    for part in (raw or "").split(","):
+        k, sep, v = part.partition("=")
+        key, val = (k.strip().lower().replace("-", "_"), v) if sep else ("*", k)
+        try:
+            n = float(val.strip().replace(",", "."))
+        except ValueError:
+            continue
+        if n > 0 and key:
+            out[key] = n
+    return out
+
+
+def mail_config(base: dict) -> dict:
+    """Root .env → sending settings. Never returns or prints the password itself."""
+    port = (base.get("PARTE_SMTP_PORT") or "465").strip()
+    return {"mode": (base.get("PARTE") or "off").strip().lower(),
+            "to": [x.strip() for x in (base.get("PARTE_PARA") or "").split(",") if "@" in x],
+            "host": (base.get("PARTE_SMTP_HOST") or "smtp.gmail.com").strip(),
+            "port": int(port) if port.isdigit() else 465,
+            "user": (base.get("PARTE_SMTP_USER") or "").strip(),
+            "password_set": bool((base.get("PARTE_SMTP_PASSWORD") or "").strip()),
+            "weekends": _bool(base.get("PARTE_FINDE"))}
+
+
+def due(cfg: dict, today: date) -> tuple[bool, str | None]:
+    """Whether the scheduled run should send today, and why not."""
+    if cfg["mode"] != "correo":
+        return False, "PARTE no está en «correo»"
+    if today.weekday() >= 5 and not cfg["weekends"]:
+        return False, "fin de semana (PARTE_FINDE=true para recibirlo también sábado y domingo)"
+    return True, None
+
+
+# ------------------------------------------------------------------ the numbers (pure)
+def _cpr(spend: float, results: float) -> float | None:
+    return spend / results if results > 0 else None
+
+
+def platform_block(rows: list[tuple], platform: str, y: date, ceiling: float | None,
+                   plan_amount: float | None, month_days: tuple[int, int]) -> dict:
+    """`rows`: (date, campaign, spend, results) campaign level for one platform, from y-37 (or the
+    1st of the month, whichever is earlier) to y. → yesterday, reference, alerts, pacing, campaigns."""
+    by_day: dict[date, list[float]] = {}
+    for d, _, sp, r in rows:
+        t = by_day.setdefault(d, [0.0, 0.0])
+        t[0] += sp or 0.0
+        t[1] += r or 0.0
+    sp_y, r_y = by_day.get(y, [0.0, 0.0])
+    ref_days = [y - timedelta(days=i) for i in range(1, REF_DAYS + 1)]
+    sp_ref = sum(by_day.get(d, [0, 0])[0] for d in ref_days)
+    r_ref = sum(by_day.get(d, [0, 0])[1] for d in ref_days)
+    avg = _cpr(sp_ref, r_ref)
+    ref, ref_kind = (ceiling, "tope") if ceiling else (avg, "promedio")
+    out = {"platform": platform, "name": NAMES.get(platform, platform), "spend": sp_y, "results": r_y,
+           "cpr": _cpr(sp_y, r_y), "ref": ref, "ref_kind": ref_kind, "alerts": [], "pace": None,
+           "opportunities": [], "reviews": []}
+    cpr_y = out["cpr"]
+    if ref:
+        if cpr_y is not None and cpr_y > (ref if ref_kind == "tope" else SPIKE * ref):
+            out["alerts"].append(("cpr_alto", cpr_y / ref))
+        elif cpr_y is None and sp_y >= 2 * ref:
+            out["alerts"].append(("sin_resultados", sp_y / ref))
+    # pacing: month to date against the plan, pro rata of the days gone
+    elapsed, length = month_days
+    if plan_amount:
+        mtd = sum(v[0] for d, v in by_day.items() if d.year == y.year and d.month == y.month and d <= y)
+        expected = plan_amount * elapsed / length
+        proj = mtd / elapsed * length if elapsed else 0.0
+        state = ("en_linea" if expected and abs(mtd - expected) <= PACE_BAND * expected
+                 else "arriba" if mtd > expected else "abajo")
+        out["pace"] = {"plan": plan_amount, "mtd": mtd, "expected": expected, "projection": proj,
+                       "state": state}
+    # campaigns, last 7 days against the platform's own 7-day average
+    week = {y - timedelta(days=i) for i in range(7)}
+    camps: dict[str, list[float]] = {}
+    for d, name, sp, r in rows:
+        if d in week:
+            c = camps.setdefault(name or "(sin nombre)", [0.0, 0.0])
+            c[0] += sp or 0.0
+            c[1] += r or 0.0
+    total_sp = sum(c[0] for c in camps.values())
+    avg7 = _cpr(total_sp, sum(c[1] for c in camps.values()))
+    if avg7 and total_sp and len([c for c in camps.values() if c[0] > 0]) >= 2:
+        for name, (sp, r) in sorted(camps.items(), key=lambda kv: -kv[1][0]):
+            share, cpr = sp / total_sp, _cpr(sp, r)
+            if cpr and r >= MIN_RESULTS and share >= MIN_SHARE_CHEAP and cpr <= CHEAP * avg7:
+                out["opportunities"].append({"campaign": name, "cpr": cpr, "avg": avg7, "share": share,
+                                             "results": r})
+            elif share >= MIN_SHARE_COSTLY and ((cpr and cpr >= COSTLY * avg7) or (not r and sp >= 2 * avg7)):
+                out["reviews"].append({"campaign": name, "cpr": cpr, "avg": avg7, "share": share,
+                                       "spend": sp})
+    out["opportunities"] = out["opportunities"][:2]
+    out["reviews"] = out["reviews"][:2]
+    return out
+
+
+# ------------------------------------------------------------------ reading the store
+def client_parte(reg, client: str | None, today: date | None = None) -> dict:
+    s = reg.settings(client)
+    today = today or datetime.now(ZoneInfo(s.timezone)).date()
+    y = today - timedelta(days=1)
+    start = min(y - timedelta(days=REF_DAYS + 7), y.replace(day=1))
+    ceilings = cpl_ceilings(s.parte_cpl_max)
+    month = y.strftime("%Y-%m")
+    plan = _plan(reg, s.client, month)
+    month_days = (y.day, monthrange(y.year, y.month)[1])
+    blocks, currency, last_day = [], None, None
+    store = reg.store
+    if store.exists:
+        with store.connect() as con:
+            last_day = con.execute("SELECT max(date) FROM fact_daily WHERE client = ? AND level = 'campaign'",
+                                   [s.client]).fetchone()[0]
+            plats = [p for (p,) in con.execute(
+                "SELECT DISTINCT platform FROM fact_daily WHERE client = ? AND level = 'campaign' AND date "
+                "BETWEEN ? AND ? AND spend > 0", [s.client, y - timedelta(days=6), y]).fetchall()]
+            for p in sorted(plats):
+                rows = con.execute(
+                    "SELECT date, campaign_name, SUM(spend), SUM(results) FROM fact_daily WHERE client = ? AND "
+                    "platform = ? AND level = 'campaign' AND date BETWEEN ? AND ? GROUP BY date, campaign_name",
+                    [s.client, p, start, y]).fetchall()
+                amount = ((plan or {}).get("platforms") or {}).get(p)
+                blocks.append(platform_block(rows, p, y, ceilings.get(p) or ceilings.get("*"), amount, month_days))
+            currency = (con.execute("SELECT any_value(currency) FROM fact_daily WHERE client = ? AND currency "
+                                    "IS NOT NULL", [s.client]).fetchone() or [None])[0]
+    try:
+        from .health import check
+        alerts = [a["message"] for a in check(reg, client, today=today, save=False)["alerts"]
+                  if a["severity"] == "alta"]
+    except Exception:  # noqa: BLE001 - the parte must not fail because health could not run
+        alerts = []
+    return {"client": s.client, "name": s.client_name or s.client, "date": today.isoformat(),
+            "yesterday": y.isoformat(), "currency": currency or (plan or {}).get("currency") or "",
+            "stale": bool(last_day and last_day < y) or not last_day,
+            "last_day": last_day.isoformat() if last_day else None,
+            "alerts": alerts[:3], "platforms": blocks}
+
+
+def _plan(reg, client: str, month: str) -> dict | None:
+    """The portal plan's last copy (Free Roam refreshes it every morning). No network call here."""
+    from .portal_plan import cached
+    data = cached(reg.configs.root, client) or {}
+    p = (data.get("months") or {}).get(month)
+    return {**p, "currency": data.get("currency")} if p else None
+
+
+# ------------------------------------------------------------------ words
+def _m(v: float | None, cur: str) -> str:
+    if v is None:
+        return "—"
+    sym = {"PEN": "S/ ", "USD": "US$ ", "EUR": "€", "GBP": "£", "MXN": "MX$ ", "COP": "COL$ "}.get(cur, "")
+    return f"{sym}{v:,.2f}" if sym else f"{v:,.2f} {cur}".strip()
+
+
+def _n(v: float) -> str:
+    return f"{v:,.0f}" if float(v).is_integer() else f"{v:,.1f}"
+
+
+def _pct(x: float) -> str:
+    return f"{abs(x - 1):.0%}"
+
+
+def _dearer(ratio: float) -> str:
+    """1.5 → «50% más caro»; 4.7 → «4,7 veces»: past 2× a percentage reads badly (371% más caro)."""
+    return f"{ratio:.1f}".replace(".", ",") + " veces" if ratio >= 2 else f"{_pct(ratio)} más caro"
+
+
+def lines(p: dict) -> dict:
+    """One client → {ojo, oportunidades, tecnico} as short plain sentences."""
+    cur, ojo, opp, tec = p["currency"], list(p["alerts"]), [], []
+    if p["stale"]:
+        ojo.insert(0, "Los datos llegan hasta " + (p["last_day"] or "ningún día")
+                   + ": el sync de hoy no trajo ayer. Corre `vacho sync` y luego `vacho parte --enviar`.")
+    for b in p["platforms"]:
+        nm = b["name"]
+        for kind, ratio in b["alerts"]:
+            if kind == "cpr_alto":
+                ref = "tu tope" if b["ref_kind"] == "tope" else "el promedio de 30 días"
+                more = _dearer(ratio).replace("más caro", "más")
+                ojo.append(f"{nm}: ayer cada resultado costó {_m(b['cpr'], cur)}, {more} {'que ' if 'más' in more else ''}"
+                           f"{ref} ({_m(b['ref'], cur)}).")
+            else:
+                ojo.append(f"{nm}: ayer gastó {_m(b['spend'], cur)} y no trajo resultados "
+                           f"(normalmente cada uno cuesta {_m(b['ref'], cur)}).")
+        for o in b["opportunities"]:
+            opp.append(f"{nm} · {o['campaign']}: cada resultado sale {_pct(o['cpr'] / o['avg'])} más barato que el "
+                       f"promedio ({_m(o['cpr'], cur)} vs {_m(o['avg'], cur)}, {_n(o['results'])} en 7 días). "
+                       "Candidata a más presupuesto.")
+        for r in b["reviews"]:
+            d = _dearer(r["cpr"] / r["avg"]) if r["cpr"] else ""
+            why = (f"cada resultado sale {d}{' el promedio' if 'veces' in d else ''} ({_m(r['cpr'], cur)} vs "
+                   f"{_m(r['avg'], cur)})" if r["cpr"] else f"gastó {_m(r['spend'], cur)} en 7 días sin resultados")
+            opp.append(f"{nm} · {r['campaign']}: por revisar, {why} y se lleva el {r['share']:.0%} de la inversión.")
+        cpr = f", {_m(b['cpr'], cur)} c/u" if b["cpr"] is not None else ""
+        ref = (f" (tope {_m(b['ref'], cur)})" if b["ref_kind"] == "tope" and b["ref"] else
+               f" (promedio 30 días {_m(b['ref'], cur)})" if b["ref"] else "")
+        tec.append(f"{nm}, ayer: {_m(b['spend'], cur)} · {_n(b['results'])} resultados{cpr}{ref}.")
+        if b["pace"]:
+            pc = b["pace"]
+            st = {"en_linea": "en línea", "arriba": "por encima", "abajo": "por debajo"}[pc["state"]]
+            tec.append(f"{nm}, ritmo del mes: {_m(pc['mtd'], cur)} de {_m(pc['plan'], cur)} ({st}; a este ritmo "
+                       f"cierra en {_m(pc['projection'], cur)}).")
+    return {"ojo": ojo, "oportunidades": opp, "tecnico": tec}
+
+
+def render(partes: list[dict], today: date) -> dict:
+    """→ {subject, text, html} for one email with every client."""
+    blocks = [(p, lines(p)) for p in partes]
+    n = sum(len(x["ojo"]) + len(x["oportunidades"]) for _, x in blocks)
+    when = f"{DAYS[today.weekday()]} {today.day} {MONTHS[today.month - 1]}"
+    subject = f"Vacho · parte del {when}" + (f" · {n} cosa{'s' if n != 1 else ''} para mirar" if n else " · todo en orden")
+    text, html = [f"Parte de Vacho · {when}", ""], []
+    for p, x in blocks:
+        text += [f"== {p['name']} ==", ""]
+        html.append(f'<h2 style="font:800 20px/1.2 \'Barlow Condensed\',Arial,sans-serif;text-transform:uppercase;'
+                    f'letter-spacing:.04em;margin:24px 0 8px;color:#0F0F0F">{escape(p["name"])}</h2>')
+        for key, title in (("ojo", "Ojo hoy"), ("oportunidades", "Oportunidades"), ("tecnico", "Lo técnico")):
+            items = x[key] or (["Nada raro: todo dentro de lo normal."] if key == "ojo" else
+                               ["Nada que destaque en los últimos 7 días."] if key == "oportunidades" else [])
+            if not items:
+                continue
+            text += [title.upper()] + [f"- {i}" for i in items] + [""]
+            color = "#4D6040" if key != "tecnico" else "#55584F"
+            html.append(f'<p style="font:600 11px/1.4 \'JetBrains Mono\',monospace;letter-spacing:.14em;'
+                        f'text-transform:uppercase;color:{color};margin:16px 0 6px">{title}</p><ul style="margin:0;'
+                        f'padding-left:18px">' + "".join(
+                            f'<li style="margin:0 0 6px;{"color:#55584F;font-size:13px" if key == "tecnico" else ""}">'
+                            f"{escape(i)}</li>" for i in items) + "</ul>")
+    foot = "Lo arma Vacho en tu computadora con los datos de ayer, sin IA. Para apagarlo: PARTE=off en el .env."
+    text += ["—", foot]
+    body = ('<div style="max-width:600px;margin:0 auto;padding:24px;background:#F2EFE8;color:#0F0F0F;'
+            'font:15px/1.5 Inter,Arial,sans-serif"><p style="font:600 11px/1.4 \'JetBrains Mono\',monospace;'
+            f'letter-spacing:.14em;text-transform:uppercase;color:#4D6040;margin:0">Parte de Vacho · {escape(when)}</p>'
+            + "".join(html) + f'<p style="margin:28px 0 0;font-size:12px;color:#55584F">{escape(foot)}</p></div>')
+    return {"subject": subject, "text": "\n".join(text) + "\n", "html": body}
+
+
+# ------------------------------------------------------------------ sending
+def send_mail(base: dict, msg: dict) -> dict:
+    cfg = mail_config(base)
+    missing = [k for k, ok in (("PARTE_PARA", cfg["to"]), ("PARTE_SMTP_USER", cfg["user"]),
+                               ("PARTE_SMTP_PASSWORD", cfg["password_set"])) if not ok]
+    if missing:
+        raise ConfigError(f"Falta {', '.join(missing)} en el .env de la carpeta de Vacho.",
+                          hint="Gmail o Google Workspace: crea una contraseña de aplicación en "
+                               "https://myaccount.google.com/apppasswords y ponla en PARTE_SMTP_PASSWORD.")
+    m = EmailMessage()
+    m["Subject"], m["From"], m["To"] = msg["subject"], formataddr(("Vacho", cfg["user"])), ", ".join(cfg["to"])
+    m.set_content(msg["text"])
+    m.add_alternative(msg["html"], subtype="html")
+    pw = base.get("PARTE_SMTP_PASSWORD", "").strip()
+    ctx = ssl.create_default_context()
+    try:
+        if cfg["port"] == 465:
+            with smtplib.SMTP_SSL(cfg["host"], 465, context=ctx, timeout=30) as s:
+                s.login(cfg["user"], pw)
+                s.send_message(m)
+        else:
+            with smtplib.SMTP(cfg["host"], cfg["port"], timeout=30) as s:
+                s.starttls(context=ctx)
+                s.login(cfg["user"], pw)
+                s.send_message(m)
+    except smtplib.SMTPAuthenticationError as exc:
+        raise ConfigError("El servidor de correo rechazó el usuario o la contraseña.",
+                          hint="En Gmail usa una contraseña de aplicación, no la de tu cuenta.") from exc
+    except (smtplib.SMTPException, OSError) as exc:
+        raise ConfigError(f"No pude enviar el parte: {type(exc).__name__}.") from exc
+    return {"sent_to": len(cfg["to"])}
+
+
+def _sent_path(root: Path, day: date) -> Path:
+    return Path(root) / "reports" / "parte" / f"{day.isoformat()}.json"
+
+
+def run(reg, clients: list[str], send: bool = False, force: bool = False, today: date | None = None,
+        scheduled: bool = False) -> dict:
+    """Build the parte for `clients`; save it in reports/parte/; send it if asked (once per day)."""
+    base = reg.configs.base
+    cfg = mail_config(base)
+    tz = reg.settings(clients[0] if clients else None).timezone
+    today = today or datetime.now(ZoneInfo(tz)).date()
+    if scheduled:
+        ok, why = due(cfg, today)
+        if not ok:
+            return {"parte": "no se envía", "why": why}
+    marker = _sent_path(reg.configs.root, today)
+    if send and marker.exists() and not force:
+        return {"parte": "ya se envió hoy", "file": str(marker.with_suffix(".md"))}
+    partes = [client_parte(reg, c, today) for c in clients]
+    msg = render(partes, today)
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    md = marker.with_suffix(".md")
+    md.write_text(msg["text"], encoding="utf-8-sig")
+    out = {"parte": "vista previa", "subject": msg["subject"], "file": str(md), "text": msg["text"]}
+    if send:
+        out.update(send_mail(base, msg), parte="enviado")
+        marker.write_text(json.dumps({"sent_at": datetime.now().isoformat(timespec="seconds"),
+                                      "subject": msg["subject"], "clients": [p["client"] for p in partes]},
+                                     ensure_ascii=False), encoding="utf-8")
+    return out

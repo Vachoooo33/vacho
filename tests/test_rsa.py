@@ -187,9 +187,19 @@ class Src:
 
     def _stream(self, q):
         self.queries.append(q)
+        if self.fail_metrics and "metrics." in q:
+            raise RuntimeError("metrics down")
+        if "action_items" in q:
+            item = NS(action_item_type=E("ADD_ASSET"),
+                      add_asset_details=NS(asset_field_type=E("HEADLINE"), asset_count=3))
+            return [NS(ad_group_ad=NS(ad=NS(id=88), action_items=[item]))]
+        if "keyword_view" in q:
+            kw = lambda t, imp, rel: NS(ad_group=NS(id=5), metrics=NS(impressions=imp, conversions=1.0),  # noqa: E731
+                                        ad_group_criterion=NS(keyword=NS(text=t),
+                                                              quality_info=NS(creative_quality_score=E(rel))))
+            return [kw("traumatologos lima", 900, "AVERAGE"), kw("especialista en columna", 400, "BELOW_AVERAGE"),
+                    kw("dolor de rodilla", 300, "ABOVE_AVERAGE")]
         if "metrics." in q:
-            if self.fail_metrics:
-                raise RuntimeError("metrics down")
             return [NS(ad_group_ad=NS(ad=NS(id=88)), metrics=NS(impressions=1000, clicks=50, conversions=3.0,
                                                                  cost_micros=25_000_000))]
         ad = NS(id=88, responsive_search_ad=NS(headlines=H, descriptions=D), final_urls=["https://x.pe"])
@@ -211,11 +221,22 @@ def test_review_rates_texts_and_advises():
     assert adv["replace_first"] == {"headlines": ["Dolor de Rodilla"], "descriptions": ["Agenda por WhatsApp."]}
     assert adv["duplicates"] == ["¡Cita hoy!"] and adv["free_slots"] == {"headlines": 10, "descriptions": 2}
     assert out["by_strength"] == {"Promedio": 1} and "not a result" in out["rule"]
+    assert adv["keywords_missing_in_headlines"] == ["especialista en columna"]  # plural and "en" ignored elsewhere
+    assert adv["low_ad_relevance"] == ["especialista en columna"]
+    assert ad["google_asks"] == [{"add": "HEADLINE", "count": 3}]
+    assert any("columna" in n for n in adv["notes"])
+
+
+def test_keyword_in_headlines_ignores_accents_plurals_and_small_words():
+    hs = [{"text": "Traumatólogo en Lima"}, {"text": "Médico de Columna"}]
+    assert rsa.in_headlines("traumatologos lima", hs) and rsa.in_headlines("medico columna", hs)
+    assert not rsa.in_headlines("especialista en columna", hs) and not rsa.in_headlines("de la", hs)
 
 
 def test_review_survives_missing_metrics_and_rejects_bad_ids():
     out = rsa.review(Src(fail_metrics=True))
     assert out["ads"][0]["last_30d"] is None and "metrics down" in out["metrics_error"]
+    assert "keywords_error" in out and out["ads"][0]["advice"]["keywords_missing_in_headlines"] == []
     with pytest.raises(InputError, match="numeric"):
         rsa.review(Src(), ad_group_id="5 OR 1=1")
 

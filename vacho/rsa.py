@@ -25,9 +25,11 @@ STRENGTH_WORDS = {"EXCELLENT": "Excelente", "GOOD": "Buena", "AVERAGE": "Promedi
                   "PENDING": "Pendiente", "NO_ADS": "Sin anuncios"}
 
 RULE = ("Ad strength is Google's guidance on variety, not a result. Replace only texts Google rates LOW, exact or "
-        "near duplicates, and fill free slots; keep BEST and GOOD ones. Use the client's context file and the "
-        "sector's ad policies. Show a before/after table, run the dry run (Google validates it, policies "
-        "included), and execute only after the user says yes. Judge the change in 2-3 weeks by CTR, conversions "
+        "near duplicates, and fill free slots; keep BEST and GOOD ones. Put the ad group's top keywords that no "
+        "headline uses into headlines. Use the client's context file and the sector's ad policies. Strength is "
+        "only computed after saving: the API cannot rate a draft. Execute exactly the texts the user approved; "
+        "any change, even one word, needs a new yes. Show a before/after table, run the dry run (Google "
+        "validates it, policies included), and execute only after the user says yes. Judge the change in 2-3 weeks by CTR, conversions "
         "and the business result, not by the strength label.")
 
 
@@ -57,6 +59,30 @@ def text_assets(seq) -> list[dict]:
             row["approval"] = approval
         out.append(row)
     return out
+
+
+_STOP = {"de", "del", "la", "el", "los", "las", "en", "para", "por", "y", "con", "a", "al", "un", "una", "mi", "tu",
+         "the", "of", "in", "for", "and", "to", "near", "me", "cerca"}
+
+
+def _words(text: str) -> list[str]:
+    out = []
+    for w in norm(text).split():
+        if w in _STOP:
+            continue
+        for end in ("es", "s"):  # plural ≈ singular ("traumatologos" = "traumatologo")
+            if len(w) > 4 and w.endswith(end):
+                w = w[: -len(end)]
+                break
+        out.append(w)
+    return out
+
+
+def in_headlines(keyword: str, headlines: list[dict]) -> bool:
+    """True if one headline holds every meaningful word of the keyword (accents, case, plurals and small words
+    ignored). Google rates an ad higher when its headlines use the ad group's keywords."""
+    need = set(_words(keyword))
+    return bool(need) and any(need <= set(_words(h["text"])) for h in headlines)
 
 
 def _dupes(texts: list[dict]) -> list[str]:
@@ -92,9 +118,21 @@ def advice(ad: dict) -> dict:
                                                                   "APPROVED_LIMITED")]
     if rejected:
         notes.append("Textos limitados o rechazados por políticas: reescríbelos sin la parte que la política marca.")
+    kw = ad.get("keywords") or {}
+    missing = [k["text"] for k in kw.get("top", []) if not k.get("in_headlines")]
+    if missing:
+        notes.append("Keywords con más impresiones del grupo que no aparecen en ningún título (Google lo pide para "
+                     "subir la fuerza y la relevancia): " + ", ".join(missing) + ".")
+    weak = [k["text"] for k in kw.get("top", []) if k.get("ad_relevance") == "BELOW_AVERAGE"]
+    if weak:
+        notes.append("Relevancia del anuncio «por debajo del promedio» en: " + ", ".join(weak)
+                     + ". Un título con esas palabras suele arreglarlo.")
+    for ask in ad.get("google_asks") or []:
+        notes.append(f"Google pide agregar {ask['count']} {ask['add'].lower()}.")
     return {"replace_first": {"headlines": low_h, "descriptions": low_d}, "duplicates": dup,
             "free_slots": {"headlines": H_LIMIT - len(h), "descriptions": D_LIMIT - len(d)},
-            "policy_issues": rejected, "notes": notes}
+            "policy_issues": rejected, "keywords_missing_in_headlines": missing, "low_ad_relevance": weak,
+            "notes": notes}
 
 
 def _id(value, what: str) -> int:
@@ -140,6 +178,35 @@ def review(src, campaign_id: str | None = None, ad_group_id: str | None = None, 
                 "conversions": round(float(m.conversions or 0), 2), "cost": round((m.cost_micros or 0) / 1e6, 2)}
     except Exception as exc:  # noqa: BLE001 — texts are still useful without the last-30-day numbers
         metrics = {"_error": {"message": str(exc)[:200]}}
+    asks: dict[str, list] = {}
+    try:  # what Google says is missing for a better strength ("add 3 headlines")
+        for r in src._stream("SELECT ad_group_ad.ad.id, ad_group_ad.action_items FROM ad_group_ad WHERE " + w):
+            items = [{"add": _name(i.add_asset_details.asset_field_type) or "ASSET",
+                      "count": int(i.add_asset_details.asset_count or 0)}
+                     for i in (r.ad_group_ad.action_items or []) if _name(i.action_item_type) == "ADD_ASSET"]
+            if items:
+                asks[str(r.ad_group_ad.ad.id)] = items
+    except Exception:  # noqa: BLE001 — optional extra
+        asks = {}
+    kws: dict[str, list] = {}
+    kw_where = ("campaign.advertising_channel_type = 'SEARCH' AND campaign.status != 'REMOVED' "
+                "AND ad_group.status != 'REMOVED' AND ad_group_criterion.status = 'ENABLED' "
+                "AND ad_group_criterion.negative = FALSE AND segments.date DURING LAST_30_DAYS")
+    if campaign_id:
+        kw_where += f" AND campaign.id = {_id(campaign_id, 'campaign_id')}"
+    if ad_group_id:
+        kw_where += f" AND ad_group.id = {_id(ad_group_id, 'ad_group_id')}"
+    try:
+        for r in src._stream("SELECT ad_group.id, ad_group_criterion.keyword.text, "
+                             "ad_group_criterion.quality_info.creative_quality_score, metrics.impressions, "
+                             "metrics.conversions FROM keyword_view WHERE " + kw_where):
+            kws.setdefault(str(r.ad_group.id), []).append({
+                "text": r.ad_group_criterion.keyword.text,
+                "ad_relevance": _name(r.ad_group_criterion.quality_info.creative_quality_score),
+                "impressions": int(r.metrics.impressions or 0),
+                "conversions": round(float(r.metrics.conversions or 0), 2)})
+    except Exception as exc:  # noqa: BLE001
+        kws = {"_error": [str(exc)[:200]]}
     ads = []
     for r in rows:
         aid = str(r.ad_group_ad.ad.id)
@@ -153,6 +220,11 @@ def review(src, campaign_id: str | None = None, ad_group_id: str | None = None, 
               "final_url": (list(r.ad_group_ad.ad.final_urls) or [None])[0],
               "headlines": text_assets(rsa.headlines), "descriptions": text_assets(rsa.descriptions),
               "last_30d": metrics.get(aid)}
+        if aid in asks:
+            ad["google_asks"] = asks[aid]
+        top = sorted(kws.get(ad["ad_group_id"], []), key=lambda k: -k["impressions"])[:8]
+        if top:
+            ad["keywords"] = {"top": [{**k, "in_headlines": in_headlines(k["text"], ad["headlines"])} for k in top]}
         ad["advice"] = advice(ad)
         ads.append(ad)
     ads.sort(key=lambda a: -((a.get("last_30d") or {}).get("impressions") or 0))
@@ -165,4 +237,6 @@ def review(src, campaign_id: str | None = None, ad_group_id: str | None = None, 
                                                                               "descriptions": MAX_D_CHANGES}}}
     if "_error" in metrics:
         out["metrics_error"] = metrics["_error"]["message"]
+    if "_error" in kws:
+        out["keywords_error"] = kws["_error"][0]
     return out

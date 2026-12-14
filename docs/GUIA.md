@@ -427,7 +427,7 @@ Con el mismo permiso de escritura de arriba (`GOOGLE_ADS_ENABLE_WRITES=true` en 
 
 | Tool | Qué hace |
 |---|---|
-| `google_ads_ad_texts` | Solo lectura. Cada anuncio de búsqueda adaptable (RSA) con sus títulos y descripciones, la calificación de Google de cada texto (Mejor, Bueno, Bajo, Aprendiendo), pines, aprobación, fuerza del anuncio, números de 30 días y qué conviene cambiar. No necesita el permiso de escritura. |
+| `google_ads_ad_texts` | Solo lectura. Cada anuncio de búsqueda adaptable (RSA) con sus títulos y descripciones, la calificación de Google de cada texto (Mejor, Bueno, Bajo, Aprendiendo), pines, aprobación, fuerza del anuncio, números de 30 días y qué conviene cambiar, incluidas las keywords con más impresiones del grupo que ningún título usa y las de relevancia del anuncio baja. No necesita el permiso de escritura. |
 | `google_ads_update_ad_texts` | Cambia los títulos y/o descripciones de un anuncio existente, en el mismo anuncio (conserva su historia). Se manda la lista completa que tendrá. |
 
 | Guardrail | Cómo funciona |
@@ -439,7 +439,7 @@ Con el mismo permiso de escritura de arriba (`GOOGLE_ADS_ENABLE_WRITES=true` en 
 | Lo que funciona | Los textos que Google califica «Mejor» o «Bueno» no se quitan salvo `replace_good=True`. |
 | Deshacer | El changelog guarda los textos anteriores y la respuesta trae `undo`; después de ejecutar se vuelve a leer el anuncio (`verified_after`). |
 
-La fuerza del anuncio es una guía de variedad de Google, no un resultado: el cambio se juzga en 2–3 semanas por CTR, conversiones y el resultado del negocio.
+La API no califica borradores: la fuerza se calcula después de guardar. La fuerza del anuncio es una guía de variedad de Google, no un resultado: el cambio se juzga en 2–3 semanas por CTR, conversiones y el resultado del negocio.
 
 **API primero.** Las instrucciones de Vacho le piden a Claude no controlar el navegador ni la pantalla cuando una herramienta de Vacho puede hacer lo mismo: por la API intercambia texto, gasta una fracción de los créditos y pasa por las protecciones (dry run, motivo, changelog, deshacer). Si no hay herramienta, Claude lo dice, avisa que controlar el navegador gasta muchos créditos (en planes Free y Pro se acaban rápido) y pregunta antes de empezar; nunca cambia una cuenta publicitaria en vivo desde el navegador sin aprobación de cada cambio.
 

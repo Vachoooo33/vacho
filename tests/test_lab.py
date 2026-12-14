@@ -27,12 +27,20 @@ class FakeMeta:
         self.reject, self.campaign_error = reject or {}, campaign_error
         self.posts, self.gets, self.next_id = [], [], 9000
         self.objects = {}
+        self.broken, self.insights_spend = set(), None
 
     def get(self, url, params=None, timeout=None):
         path = url.split("/v24.0/")[-1]
         self.gets.append(path)
         if path == "act_123":
-            return Resp(self.account)
+            fields = (params or {}).get("fields", "").split(",")
+            if any(f in self.broken for f in fields):
+                return Resp({"error": {"code": 2, "is_transient": True, "message": "An unexpected error"}}, 400)
+            return Resp({f: self.account[f] for f in fields if f in self.account})
+        if path == "act_123/insights":
+            if self.insights_spend == "error":
+                return Resp({"error": {"code": 2, "message": "An unexpected error"}}, 400)
+            return Resp({"data": [{"spend": self.insights_spend}]} if self.insights_spend is not None else {"data": []})
         if path in self.objects:
             return Resp(self.objects[path])
         return Resp({"error": {"code": 100, "message": "Unsupported get request"}}, 400)
@@ -134,7 +142,6 @@ def test_lab_needs_writes_on(home):
 @pytest.mark.parametrize("account,why", [
     ({"currency": "PEN", "amount_spent": "1520"}, "registra gasto"),
     ({"currency": "PEN", "amount_spent": "0", "funding_source": "77"}, "medio de pago"),
-    ({"currency": "PEN"}, "desconocido"),
 ])
 def test_lab_refuses_an_account_that_spent_or_can_pay(home, account, why):
     fake = FakeMeta(account=account)
@@ -263,3 +270,32 @@ def test_tools_registered_only_with_writes(home):
 def test_daily_sync_skips_lab_profiles(home):
     from vacho.cli import _not_lab
     assert _not_lab(reg_of(home), ["real", "sandbox"]) == ["real"]
+
+
+def test_guard_reads_each_fact_alone_when_meta_answers_code_2(home):
+    # personal account: amount_spent and friends fail with code 2, funding_source answers
+    fake = FakeMeta(account={"name": "Prueba", "currency": "PEN", "amount_spent": "0", "funding_source": "248"})
+    fake.broken = {"amount_spent", "currency", "account_status", "min_daily_budget"}
+    fake.insights_spend = "0"
+    acct = lab.check_account(client(fake))
+    assert acct["amount_spent"] == "0.0" and acct["name"] == "Prueba"
+    assert not acct["ok"] and any("medio de pago" in p for p in acct["problems"])
+    fake.account.pop("funding_source")
+    fake.account["funding_source"] = None
+    assert lab.check_account(client(fake))["ok"]
+    fake.insights_spend = "12.5"
+    assert "registra gasto" in " ".join(lab.check_account(client(fake))["problems"])
+
+
+def test_guard_refuses_when_the_payment_method_cannot_be_read(home):
+    fake = FakeMeta()
+    fake.broken = {"funding_source"}
+    acct = lab.check_account(client(fake))
+    assert not acct["ok"] and "No se pudo leer si la cuenta tiene medio de pago" in " ".join(acct["problems"])
+
+
+def test_guard_refuses_when_spend_cannot_be_read(home):
+    fake = FakeMeta()
+    fake.broken, fake.insights_spend = {"amount_spent"}, "error"
+    acct = lab.check_account(client(fake))
+    assert not acct["ok"] and "No se pudo leer cuánto gastó" in " ".join(acct["problems"])

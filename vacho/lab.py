@@ -100,17 +100,47 @@ class LabClient:
 
 
 # --- account guard ------------------------------------------------------------------------------------------
+def _field(lab: LabClient, fields: str) -> dict | None:
+    """One read; None if Meta refuses it. Meta answers some ad account fields with a bare code 2 ("unexpected
+    error") on personal accounts, so each fact is read on its own and an unreadable one counts as unknown."""
+    from .errors import VachoError
+    try:
+        return lab.get(lab.account, {"fields": fields}) or {}
+    except VachoError:
+        return None
+
+
+def _lifetime_spend(lab: LabClient) -> str | None:
+    from .errors import VachoError
+    try:
+        rows = (lab.get(f"{lab.account}/insights", {"date_preset": "maximum", "fields": "spend"}) or {}).get("data")
+    except VachoError:
+        return None
+    if rows is None:
+        return None
+    return str(sum(float(r.get("spend") or 0) for r in rows))
+
+
 def check_account(lab: LabClient) -> dict:
-    acc = lab.get(lab.account, {"fields": "name,currency,amount_spent,account_status,funding_source,"
-                                          "funding_source_details,min_daily_budget"}) or {}
-    spent = str(acc.get("amount_spent", "")).strip()
+    acc = _field(lab, "name,currency,account_status") or _field(lab, "name") or {}
+    for f in ("currency", "account_status", "min_daily_budget"):
+        if f not in acc:
+            acc.update(_field(lab, f) or {})
+    spent = _field(lab, "amount_spent")
+    spent = str(spent["amount_spent"]).strip() if spent and "amount_spent" in spent else _lifetime_spend(lab)
+    funding = _field(lab, "funding_source")
     problems = []
-    if spent not in ("0", "0.0", "0.00"):
-        problems.append(f"La cuenta registra gasto ({spent or 'desconocido'}): el laboratorio solo corre en una cuenta "
-                        "de prueba que nunca gastó.")
-    if acc.get("funding_source") or acc.get("funding_source_details"):
-        problems.append("La cuenta tiene un medio de pago: el laboratorio solo corre en una cuenta sin medio de pago.")
-    return {"name": acc.get("name"), "currency": acc.get("currency") or "USD", "amount_spent": spent or None,
+    if spent is None:
+        problems.append("No se pudo leer cuánto gastó la cuenta: el laboratorio no corre a ciegas.")
+    elif float(spent or 0) != 0:
+        problems.append(f"La cuenta registra gasto ({spent}): el laboratorio solo corre en una cuenta de prueba "
+                        "que nunca gastó.")
+    if funding is None:
+        problems.append("No se pudo leer si la cuenta tiene medio de pago: el laboratorio no corre a ciegas.")
+    elif funding.get("funding_source") or funding.get("funding_source_details"):
+        problems.append("La cuenta tiene un medio de pago: el laboratorio solo corre en una cuenta sin medio de pago "
+                        "(una cuenta sandbox de Meta, o quítale el medio de pago).")
+    return {"name": acc.get("name"), "currency": acc.get("currency") or "USD", "amount_spent": spent,
             "account_status": acc.get("account_status"), "min_daily_budget": acc.get("min_daily_budget"),
             "ok": not problems, "problems": problems}
 

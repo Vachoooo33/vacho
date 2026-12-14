@@ -1,12 +1,16 @@
 # Revisión automática de Vacho: en cada push y pull request corre los tests en Linux y en Windows
-# (donde vive la mayoría de usuarios) y valida el plugin de Claude Code. Un ✗ rojo avisa antes
-# de fusionar a main o de promover `estable`.
+# (donde vive la mayoría de usuarios), el analizador de código (ruff) y valida el plugin de Claude Code.
+# Un ✗ rojo avisa antes de fusionar a main o de promover `estable`. Cuando main pasa todo con una versión
+# nueva, crea su etiqueta (v0.44.2) para poder volver a ella con `vacho update --version`.
+# Los lunes prueba además con las versiones más nuevas de las librerías, sin los topes de pyproject.toml.
 name: Revisión
 
 on:
   push:
   pull_request:
   workflow_dispatch:
+  schedule:
+    - cron: "23 13 * * 1" # lunes 8:23 en Lima
 
 permissions:
   contents: read
@@ -14,6 +18,7 @@ permissions:
 jobs:
   tests:
     name: Tests · ${{ matrix.os }} · Python ${{ matrix.python }}
+    if: github.event_name != 'schedule'
     strategy:
       fail-fast: false
       matrix:
@@ -36,6 +41,7 @@ jobs:
 
   plugin:
     name: Plugin de Claude Code
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -46,3 +52,56 @@ jobs:
         run: |
           npm install -g @anthropic-ai/claude-code
           claude plugin validate .
+
+  codigo:
+    name: Analizador de código (ruff)
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: ruff (nombres sin definir, imports y variables que sobran)
+        run: |
+          python -m pip install "ruff>=0.6"
+          ruff check vacho tests
+
+  etiqueta:
+    name: Etiqueta de la versión
+    needs: [tests, plugin, codigo]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - name: Crear v<versión> si no existe
+        run: |
+          v=$(python3 -c "import re;print(re.search(r'__version__ = \"([0-9.]+)\"', open('vacho/__init__.py').read()).group(1))")
+          if git ls-remote --exit-code --tags origin "refs/tags/v$v" >/dev/null; then
+            echo "v$v ya existe"
+          else
+            git tag "v$v" "$GITHUB_SHA"
+            git push origin "v$v"
+            echo "Etiqueta v$v creada"
+          fi
+
+  nuevas:
+    name: Librerías más nuevas (sin topes)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Instalar Vacho y subir cada librería a lo más nuevo
+        run: |
+          python -m pip install -e ".[dev]"
+          python -m pip install --upgrade fastmcp requests python-dotenv google-analytics-data google-ads duckdb
+          python -m pip list | grep -iE "^(fastmcp|requests|python-dotenv|google-analytics-data|google-ads|duckdb) "
+      - name: Tests con lo más nuevo
+        run: python -m pytest -q
+      - name: ¿Hay una versión mayor nueva que ya pasa?
+        run: python3 .github/topes.py

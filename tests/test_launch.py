@@ -788,7 +788,6 @@ def test_new_adset_needs_brief_whatsapp(home):
 
 
 def test_create_creative_drops_or_renames_refused_features():
-    from vacho.errors import APIError
 
     class S:
         def __init__(self):

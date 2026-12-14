@@ -4,24 +4,27 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "vacho"
-version = "0.44.1"
+version = "0.44.2"
 description = "Vacho — fun way of running ads. Local-first MCP server to analyse Meta, GA4 and Google Ads from Claude."
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.11"
+# Topes en la versión mayor probada: `uv tool install` (instalador y `vacho update`) no usa uv.lock y baja
+# lo más nuevo del día; sin tope, una versión mayor nueva de una librería rompería instalaciones sin que
+# cambie nuestro código. La revisión semanal de GitHub prueba con lo más nuevo y avisa cuándo subir un tope.
 dependencies = [
-  "fastmcp>=2.10",
-  "requests>=2.31",
-  "python-dotenv>=1.0",
-  "google-analytics-data>=0.18",
-  "google-ads>=25.0",
-  "duckdb>=1.1",
+  "fastmcp>=4.2,<5",
+  "requests>=2.31,<3",
+  "python-dotenv>=1.0,<2",
+  "google-analytics-data>=0.18,<1",
+  "google-ads>=35.0,<36",  # cada versión mayor trae otra versión del API de Google Ads
+  "duckdb>=1.1,<3",
   # Windows has no system time-zone database; zoneinfo needs this package there.
   "tzdata; sys_platform == \"win32\"",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "responses>=0.25"]
+dev = ["pytest>=8", "responses>=0.25", "ruff>=0.6"]
 
 [project.scripts]
 vacho = "vacho.server:main"
@@ -31,3 +34,11 @@ include = ["vacho*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.ruff.lint]
+# Solo lo que suele ser un bug: nombres sin definir, imports o variables que sobran, errores de sintaxis
+select = ["F", "E9"]
+
+[tool.ruff.lint.per-file-ignores]
+# Las fixtures de pytest se importan y se vuelven a nombrar como parámetro: no es un error
+"tests/*" = ["F811"]

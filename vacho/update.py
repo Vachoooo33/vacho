@@ -1,10 +1,15 @@
 """`vacho update`: one command updates the Claude plugin, the terminal command and the daily task.
 
-    vacho update [--canal estable|beta] [--dry-run]
+    vacho update [--canal estable|beta] [--version X.Y.Z] [--dry-run]
 
 Channels (VACHO_CANAL in the root .env; without it, estable):
 - estable: branch `estable`, what already ran at least a week with real clients. What users get.
 - beta: branch `main`, where Vacho is developed live. Only for whoever develops it.
+
+Going back (0.44.2): `--version 0.43.1` installs that exact version from its tag (`v0.43.1`, one per
+version since 0.35.0; GitHub tags each new one when it reaches main). Only for this run: it does not change
+the channel, and the next plain `vacho update` goes back to the channel's latest. Not below 0.38.0, the
+first version with `vacho update` (an older one could not come back by itself).
 
 Steps, in order (each one says ok, error or what to do by hand):
 1. Plugin: `claude plugin marketplace update` + `claude plugin update`. If the marketplace follows
@@ -34,6 +39,7 @@ from .errors import InputError
 REPO = "Vachoooo33/vacho"
 CHANNELS = {"estable": "estable", "beta": "main"}
 DEFAULT_CHANNEL = "estable"
+MIN_VERSION = "0.38.0"  # first version with `vacho update`: going back further would leave no way back
 RAW = "https://raw.githubusercontent.com/" + REPO + "/{branch}/{path}"
 NOTE_RE = re.compile(r"^- \*\*(\d+\.\d+(?:\.\d+)?)[,:*]")
 
@@ -170,7 +176,8 @@ def windows_script(root: Path, uv: str, spec: str, vacho: str, at: str | None, w
 
 def update(root: Path, arg_channel: str | None = None, base: dict | None = None, dry_run: bool = False,
            run=_run, which=shutil.which, get=None, platform: str | None = None, popen=None,
-           schedule_time=None, pid: int | None = None, ppid: int | None = None) -> dict:
+           schedule_time=None, pid: int | None = None, ppid: int | None = None,
+           version: str | None = None) -> dict:
     import os
     from .google_auth import upsert_env
     from . import schedule
@@ -181,10 +188,28 @@ def update(root: Path, arg_channel: str | None = None, base: dict | None = None,
         raise InputError("Corre `vacho update` desde tu carpeta de Vacho (la que tiene .env y clients/).",
                          hint=f"Ahora estás en {root}.")
     ch = channel(base, arg_channel)
-    br = CHANNELS[ch]
-    latest = latest_version(br, get)
-    out = {"channel": ch, "branch": br, "installed": __version__, "latest": latest,
-           "notes": release_notes(br, __version__, latest, get), "dry_run": dry_run, "steps": []}
+    if version:
+        v = str(version).strip().lstrip("vV")
+        if not re.fullmatch(r"\d+\.\d+\.\d+", v):
+            raise InputError(f"Versión '{version}' no válida: escríbela como 0.43.1.")
+        if arg_channel:
+            raise InputError("Usa --version o --canal, no los dos.")
+        if vkey(v) < vkey(MIN_VERSION):
+            raise InputError(f"Solo se puede volver hasta la {MIN_VERSION}: las anteriores no tienen `vacho update` "
+                             "y no podrías regresar solo.")
+        br = f"v{v}"
+        latest = latest_version(br, get)
+        if latest is None:
+            raise InputError(f"No encontré la versión {v} en GitHub (o no hay internet).",
+                             hint=f"Las versiones están en https://github.com/{REPO}/tags")
+        out = {"channel": ch, "branch": br, "installed": __version__, "latest": latest, "pinned": v,
+               "notes": [], "dry_run": dry_run, "steps": [],
+               "back": "Es solo esta vez: para volver a lo último de tu canal, corre `vacho update`."}
+    else:
+        br = CHANNELS[ch]
+        latest = latest_version(br, get)
+        out = {"channel": ch, "branch": br, "installed": __version__, "latest": latest,
+               "notes": release_notes(br, __version__, latest, get), "dry_run": dry_run, "steps": []}
     if arg_channel and not dry_run:
         upsert_env(root / ".env", {"VACHO_CANAL": ch})
         out["saved_channel"] = True

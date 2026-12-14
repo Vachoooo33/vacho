@@ -1,10 +1,9 @@
 """0.28: boost of organic posts from the tracker's 'Boost orgánico' tab. Fake Google + fake Meta."""
-import json
 
 import pytest
 
 from vacho import boost as bo
-from vacho.errors import GuardrailError
+from vacho.errors import APIError, GuardrailError, InputError
 from tests.test_launch import FakeGoogle, home, reg  # noqa: F401
 
 HEAD = ["Mes", "Objetivo", "Número de conversión", "Fecha de añadido", "Tipo de Asset",
@@ -131,7 +130,7 @@ def test_per_post_one_adset_per_row_with_split_budget(home):
     m2 = BoostMeta()
     r2 = bo.run(reg(home), "cd", "2026-12", google=FakeGoogle(tab()), meta=m2, per_post=True, source_adset_id="800",
                 daily_budget=50, execute=True, confirm=True, reason="boost dic")
-    assert not any(c[0] in ("copy", "ad") for c in m2.calls)
+    assert not any(c[0] in ("copy", "ad") for c in m2.calls) and r2["created"] == []
 
 
 def test_post_not_found_reports_metas_error(home):
@@ -172,3 +171,105 @@ def test_per_post_with_lifetime_source_creates_with_daily_budget(home):
     assert not any(c[0] == "copy" for c in m.calls) and sum(1 for c in m.calls if c[0] == "create") == 4
     assert all(c[2] == 625 for c in m.calls if c[0] == "create")
     assert not any(c[0] == "budget" for c in m.calls)
+
+
+# ---- 0.44.2: guardas de la parte que gasta plata ------------------------------------------------------
+WRITES = ("copy", "rename", "budget", "creative", "ad", "create")
+
+
+def writes(m):
+    return [c for c in m.calls if c[0] in WRITES]
+
+
+def test_dry_run_never_writes_to_meta_or_the_tracker(home):
+    m, g = BoostMeta(), FakeGoogle(tab())
+    bo.run(reg(home), "cd", "2026-12", google=g, meta=m, daily_budget=25)
+    bo.run(reg(home), "cd", "2026-12", google=g, meta=m, per_post=True, source_adset_id="800", daily_budget=50)
+    assert writes(m) == [] and g.writes == []
+
+
+@pytest.mark.parametrize("kw, err", [
+    ({"month": "2026-13"}, InputError),
+    ({"month": "dic-2026"}, InputError),
+    ({"source_adset_id": "800", "target_adset_id": "880"}, InputError),
+    ({"execute": True, "confirm": False, "reason": "boost dic"}, GuardrailError),
+    ({"execute": True, "confirm": True, "reason": "   "}, GuardrailError),
+])
+def test_bad_or_unconfirmed_runs_stop_before_touching_meta(home, kw, err):
+    m, g = BoostMeta(), FakeGoogle(tab())
+    kw = {"month": "2026-12", **kw}
+    with pytest.raises(err):
+        bo.run(reg(home), "cd", google=g, meta=m, **kw)
+    assert m.calls == [] and g.writes == []
+
+
+def test_execute_stops_if_it_cannot_check_for_duplicates(home):
+    m = BoostMeta()
+    r = bo.run(reg(home), "cd", "2026-12", google=FakeGoogle(tab()), meta=m, execute=True, confirm=True,
+               reason="boost dic", daily_budget=25)
+    assert len(r["created"]) == 4
+    blind = BoostMeta()
+    read_all = blind.read.get_all
+
+    def get_all(path, params):
+        if path.endswith("/ads"):
+            raise APIError("timeout", platform="Meta")
+        return read_all(path, params)
+    blind.read.get_all = get_all
+    with pytest.raises(GuardrailError):
+        bo.run(reg(home), "cd", "2026-12", google=FakeGoogle(tab()), meta=blind, execute=True, confirm=True,
+               reason="boost dic")
+    assert writes(blind) == []
+
+
+def test_execute_logs_the_reason_and_never_writes_the_tracker(home):
+    g, m = FakeGoogle(tab()), BoostMeta()
+    bo.run(reg(home), "cd", "2026-12", google=g, meta=m, execute=True, confirm=True,
+           reason="boost diciembre revisado", daily_budget=25)
+    r = reg(home)
+    log = (r.configs.root / r.settings("cd").changelog_path).read_text(encoding="utf-8")
+    assert "boost diciembre revisado" in log and log.count("boost diciembre revisado") >= 4
+    assert g.writes == []
+
+
+@pytest.mark.parametrize("per_post", [False, True])
+def test_a_source_ad_set_from_another_account_is_refused(home, per_post):
+    class Foreign(BoostMeta):
+        def get(self, path, params=None):
+            if str((params or {}).get("fields", "")).startswith("id,name,account_id"):
+                return {"id": path, "name": "Otro cliente | Boost", "account_id": "999"}
+            return super().get(path, params)
+    m = Foreign()
+    with pytest.raises(GuardrailError):
+        bo.run(reg(home), "cd", "2026-12", google=FakeGoogle(tab()), meta=m, per_post=per_post,
+               source_adset_id="800", daily_budget=25, execute=True, confirm=True, reason="t")
+    assert writes(m) == []
+
+
+def test_per_post_rebuild_from_another_account_creates_nothing(home):
+    """If the copy has to be rebuilt and Meta reports another account, each row fails: nothing is created."""
+    class Rebuild(BoostMeta):
+        def get(self, path, params=None):
+            f = str((params or {}).get("fields", ""))
+            if f == "daily_budget,lifetime_budget":
+                return {"daily_budget": "0", "lifetime_budget": "30000"}
+            if f == bo.la.LaunchClient.RECREATE_FIELDS:
+                return {"account_id": "999", "campaign_id": "c9", "optimization_goal": "THRUPLAY"}
+            return super().get(path, params)
+
+        def create_adset_like(self, *a, **k):
+            self.calls.append(("create",))
+            return "870"
+    m = Rebuild()
+    r = bo.run(reg(home), "cd", "2026-12", google=FakeGoogle(tab()), meta=m, per_post=True, source_adset_id="800",
+               daily_budget=25, execute=True, confirm=True, reason="t")
+    assert writes(m) == [] and r["created"] == []
+    assert all(c["result"].startswith("falló") for c in r["rows"] if c.get("adset_name"))
+
+
+def test_month_rows_needs_its_header_and_columns():
+    with pytest.raises(InputError):
+        bo.month_rows([["Equipo"], ["sin cabecera"]], "2026-12")
+    with pytest.raises(InputError):
+        bo.month_rows([["Mes", "Objetivo", "Link post"]], "2026-12")
+    assert bo.month_rows([HEAD], "2026-12") == []

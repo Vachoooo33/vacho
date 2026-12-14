@@ -117,7 +117,7 @@ def test_check_on_empty_store_is_ok(reg):
 
 
 def test_backfill_of_old_dates_is_not_stale_data():
-    from datetime import date, timedelta
+    from datetime import date
     from vacho import health as h
     y = date(2026, 12, 9)
     alerts = []  # newest first: a backfill up to June ran after the daily sync up to yesterday

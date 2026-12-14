@@ -13,7 +13,7 @@
                                                    Respond.io response times per agent (read-only report)
     vacho lanzar [--client NAME] [--mes YYYY-MM] [--execute --reason TEXT]
                                                    Meta: launch the month from the tracker (always paused)
-    vacho update [--canal|--channel estable|beta] [--dry-run]
+    vacho update [--canal|--channel estable|beta] [--version X.Y.Z] [--dry-run]
                                                    plugin + terminal command + daily task, in one go
     vacho google-auth [--oauth-file secrets/google-oauth-client.json] [--mcc 123-456-7890]
 
@@ -167,6 +167,8 @@ def run(argv: list[str]) -> int:
     up = sub.add_parser("update", help="Update the plugin, the terminal command and the daily task in one go")
     up.add_argument("--canal", "--channel", dest="canal", choices=["estable", "stable", "beta"], default=None,
                     help="estable/stable (default) or beta (main); saved as VACHO_CANAL in the root .env")
+    up.add_argument("--version", dest="to_version", metavar="X.Y.Z", default=None,
+                    help="Go back to (or install) this exact version, e.g. 0.43.1; only this run (from 0.38.0)")
     up.add_argument("--dry-run", action="store_true", help="Show what would run, change nothing")
     ga = sub.add_parser("google-auth", help="Authorise Google (Ads, GA4, Sheets) once (saves to .env, prints no secret)")
     ga.add_argument("--oauth-file", default="secrets/google-oauth-client.json")
@@ -183,7 +185,7 @@ def run(argv: list[str]) -> int:
             return 0
         if a.cmd == "update":
             from .update import update
-            out = update(reg.configs.root, a.canal, reg.configs.base, dry_run=a.dry_run)
+            out = update(reg.configs.root, a.canal, reg.configs.base, dry_run=a.dry_run, version=a.to_version)
             _print(out)
             return 0 if all(st.get("ok") is not False for st in out["steps"]) else 1
         if a.cmd == "schedule":

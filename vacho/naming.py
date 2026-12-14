@@ -173,7 +173,7 @@ def check(name: str, template: str | None = None) -> list[str]:
 def propose_fix(name: str, created_month: str | None) -> str:
     fixed = re.sub(r"\s{2,}", " ", COPY_RX.sub("", name).strip())
     if created_month and len(month_words(fixed)) > 1:
-        y, m = created_month[:4], int(created_month[5:7])
+        m = int(created_month[5:7])
         fixed = FULL_RX.sub(lambda x: _case(x.group(1), MONTHS[m - 1]), fixed)
         fixed = SHORT_RX.sub(lambda x: _case(x.group(1), SHORT[m - 1]) if x.group(1).isupper() else x.group(1),
                              fixed)

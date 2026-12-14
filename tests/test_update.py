@@ -212,3 +212,50 @@ def test_notes_from_the_real_roadmap():
 def test_channel_accepts_english_spelling():
     assert up.channel({}, "stable") == "estable"
     assert up.channel({"VACHO_CANAL": "Stable"}) == "estable"
+
+
+# ---- 0.44.2: volver a una versión -------------------------------------------------------------------
+def test_version_goes_back_to_that_tag_without_changing_the_channel(root):
+    seen = []
+
+    def get(url, timeout):
+        seen.append(url)
+        return R(version="0.43.0") if url.endswith("plugin.json") else R(text=ROADMAP)
+    run = Runner([{"name": "vacho", "ref": "estable"}], [{"id": "vacho@vacho"}])
+    out = up.update(root, None, {"VACHO_CANAL": "beta"}, run=run, which=which, get=get, platform="linux",
+                    schedule_time=lambda: "07:00", version="v0.43.0")
+    cmds = [" ".join(c[1:]) for c in run.calls]
+    assert any("/v0.43.0/.claude-plugin/plugin.json" in u for u in seen)
+    assert out["pinned"] == "0.43.0" and out["branch"] == "v0.43.0" and out["channel"] == "beta"
+    assert "plugin marketplace add Vachoooo33/vacho#v0.43.0" in cmds
+    assert "tool install --force git+https://github.com/Vachoooo33/vacho@v0.43.0" in cmds
+    assert "schedule install --at 07:00" in cmds and "vacho update" in out["back"]
+    assert "VACHO_CANAL" not in (root / ".env").read_text()  # only this run
+
+
+@pytest.mark.parametrize("version, msg", [("0.43", "no válida"), ("latest", "no válida"),
+                                          ("0.37.1", "0.38.0"), ("0.99.9", "No encontré")])
+def test_version_refuses_bad_old_or_missing_versions(root, version, msg):
+    def get(url, timeout):
+        return R(status=404) if "/v0.99.9/" in url else R(version="0.43.0")
+    run = Runner([], [])
+    with pytest.raises(InputError, match=msg):
+        up.update(root, None, {}, run=run, which=which, get=get, platform="linux", version=version)
+    assert run.calls == []
+
+
+def test_version_and_channel_together_are_refused(root):
+    with pytest.raises(InputError, match="no los dos"):
+        up.update(root, "beta", {}, run=Runner([], []), which=which, get=fake_get(), platform="linux",
+                  version="0.43.0")
+
+
+def test_cli_accepts_update_version(monkeypatch, tmp_path):
+    from vacho import cli
+    got = {}
+    monkeypatch.setattr(up, "update", lambda *a, **k: got.update(k) or {"steps": []})
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("VACHO_HOME", str(tmp_path))
+    (tmp_path / ".env").write_text("")
+    cli.run(["update", "--version", "0.43.1", "--dry-run"])
+    assert got.get("version") == "0.43.1" and got.get("dry_run") is True

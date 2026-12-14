@@ -735,7 +735,7 @@ def _own_adset(meta, s, adset_id: str) -> dict:
 
 def _find_adsets(meta, s, month: str) -> tuple[dict | None, dict | None]:
     """→ (last month's ad set to copy, this month's ad set if it already exists)."""
-    y, m = int(month[:4]), int(month[5:7])
+    m = int(month[5:7])
     prev = MONTHS_ES[(m - 2) % 12]
     sets = _account_adsets(meta, s)
     src = next((a for a in sets if prev in _plain(a.get("name"))), None)
@@ -1032,7 +1032,6 @@ def run(reg, client: str | None = None, month: str | None = None, execute: bool 
     sp = state_path(reg.configs.root, s.client, month)
     st = _load_state(sp)
     base = dict(client=s.client, platform="meta", reason=reason.strip())
-    y, m = int(month[:4]), int(month[5:7])
     old = report.get("adset_replaced")
     if old and st.get("adset") == old["id"]:
         st.setdefault("replaced", []).append(old["id"])

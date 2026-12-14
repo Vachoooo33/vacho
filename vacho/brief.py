@@ -19,7 +19,6 @@ import json
 import re
 from datetime import date, datetime
 from pathlib import Path
-from typing import Any
 from zoneinfo import ZoneInfo
 
 from .errors import GuardrailError, InputError, VachoError

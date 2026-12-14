@@ -25,7 +25,8 @@ RESULTS: dict[str, dict] = {
     "leads.on_ad.lead_generation": {"status": "setup", "code": 100, "subcode": 1815089},
     "leads.on_ad.quality_lead": {"status": "setup", "code": 100, "subcode": 1815089},
 }
-DEFAULTS = {"at": UPDATED, "mode": "validar"}
+API_VERSION = "v24.0"
+DEFAULTS = {"at": UPDATED, "mode": "validar", "api_version": API_VERSION}
 
 
 def baseline() -> dict[str, dict]:

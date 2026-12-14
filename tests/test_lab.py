@@ -299,3 +299,13 @@ def test_guard_refuses_when_spend_cannot_be_read(home):
     fake.broken, fake.insights_spend = {"amount_spent"}, "error"
     acct = lab.check_account(client(fake))
     assert not acct["ok"] and "No se pudo leer cuánto gastó" in " ".join(acct["problems"])
+
+
+def test_guard_shows_metas_reason_when_nothing_can_be_read(home):
+    class NoAccess(FakeMeta):
+        def get(self, url, params=None, timeout=None):
+            return Resp({"error": {"code": 100, "message": "Unsupported get request. Object with ID "
+                                   "'act_123' does not exist (token EAAabcdefghijklmnopqrstuv)"}}, 400)
+    plan = lab.run(reg_of(home), "sandbox", meta=client(NoAccess()))
+    errs = plan["account"]["meta_errors"]
+    assert not plan["account"]["ok"] and "does not exist" in errs[0] and "EAAabc" not in errs[0]

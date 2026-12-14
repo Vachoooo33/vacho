@@ -100,21 +100,32 @@ class LabClient:
 
 
 # --- account guard ------------------------------------------------------------------------------------------
-def _field(lab: LabClient, fields: str) -> dict | None:
+def _note(errors: list | None, exc: Exception) -> None:
+    if errors is not None:
+        from .errlog import clean
+        msg = clean(str(exc))[:240]
+        if msg not in errors:
+            errors.append(msg)
+
+
+def _field(lab: LabClient, fields: str, errors: list | None = None) -> dict | None:
     """One read; None if Meta refuses it. Meta answers some ad account fields with a bare code 2 ("unexpected
-    error") on personal accounts, so each fact is read on its own and an unreadable one counts as unknown."""
+    error") on personal accounts, so each fact is read on its own and an unreadable one counts as unknown.
+    Meta's message (tokens masked) goes to `errors` so the user sees why."""
     from .errors import VachoError
     try:
         return lab.get(lab.account, {"fields": fields}) or {}
-    except VachoError:
+    except VachoError as exc:
+        _note(errors, exc)
         return None
 
 
-def _lifetime_spend(lab: LabClient) -> str | None:
+def _lifetime_spend(lab: LabClient, errors: list | None = None) -> str | None:
     from .errors import VachoError
     try:
         rows = (lab.get(f"{lab.account}/insights", {"date_preset": "maximum", "fields": "spend"}) or {}).get("data")
-    except VachoError:
+    except VachoError as exc:
+        _note(errors, exc)
         return None
     if rows is None:
         return None
@@ -122,13 +133,15 @@ def _lifetime_spend(lab: LabClient) -> str | None:
 
 
 def check_account(lab: LabClient) -> dict:
-    acc = _field(lab, "name,currency,account_status") or _field(lab, "name") or {}
+    errors: list[str] = []
+    acc = _field(lab, "name,currency,account_status", errors) or _field(lab, "name", errors) or {}
     for f in ("currency", "account_status", "min_daily_budget"):
         if f not in acc:
             acc.update(_field(lab, f) or {})
     spent = _field(lab, "amount_spent")
-    spent = str(spent["amount_spent"]).strip() if spent and "amount_spent" in spent else _lifetime_spend(lab)
-    funding = _field(lab, "funding_source")
+    spent = (str(spent["amount_spent"]).strip() if spent and "amount_spent" in spent
+             else _lifetime_spend(lab, errors))
+    funding = _field(lab, "funding_source", errors)
     problems = []
     if spent is None:
         problems.append("No se pudo leer cuánto gastó la cuenta: el laboratorio no corre a ciegas.")
@@ -142,7 +155,7 @@ def check_account(lab: LabClient) -> dict:
                         "(una cuenta sandbox de Meta, o quítale el medio de pago).")
     return {"name": acc.get("name"), "currency": acc.get("currency") or "USD", "amount_spent": spent,
             "account_status": acc.get("account_status"), "min_daily_budget": acc.get("min_daily_budget"),
-            "ok": not problems, "problems": problems}
+            "ok": not problems, "problems": problems, **({"meta_errors": errors[:4]} if errors else {})}
 
 
 def _guard(acct: dict) -> None:
@@ -261,7 +274,7 @@ def run(reg, client: str | None = None, objectives: list[str] | None = None, mod
     testable = [c for c, p in zip(combos, plan) if p["action"] != "omitir"]
     objs = sorted({c["objective"] for c in testable})
     report = {"client": s.client, "account": {k: acct[k] for k in ("name", "currency", "amount_spent", "ok",
-                                                                   "problems")},
+                                                                   "problems", "meta_errors") if k in acct},
               "mode": mode, "plan": plan,
               "summary": {"to_test": len(testable), "skipped": len(plan) - len(testable),
                           "campaigns_needed": len(objs)},

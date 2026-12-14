@@ -201,7 +201,7 @@ def test_validate_run_records_ok_rejected_and_skipped(home):
     st = {c["id"]: c["status"] for c in g["objectives"][0]["combos"]}
     assert st["leads.whatsapp.conversations"] == "arranca"
     assert st["leads.whatsapp.messaging_appointment_conversion"] == "rechazado"
-    assert st["leads.website.offsite_conversions"] == "omitido"
+    assert st["leads.website.offsite_conversions"] == "arranca"  # a local skip does not hide the matrix answer
     rows = list(csv.DictReader((home / "changelog/vacho_changes.csv").open(encoding="utf-8")))
     assert [r["action"] for r in rows] == ["lab_create"] and rows[0]["reason"] == "probar leads"
 
@@ -343,6 +343,22 @@ def test_matrix_ids_are_seeds_and_hold_no_ids():
     assert all(r["status"] in ("ok", "rejected", "setup") for r in meta_matrix.RESULTS.values())
     import re
     assert not re.search(r"\d{8,}", json.dumps(meta_matrix.RESULTS).replace("1815089", ""))
+
+
+def test_every_setup_in_the_matrix_has_a_fix():
+    from vacho import meta_matrix
+    for cid, r in meta_matrix.RESULTS.items():
+        if r["status"] == "setup":
+            assert r["subcode"] in objectives.SETUP_SUBCODES, cid
+
+
+def test_whatsapp_personal_and_value_on_new_business_read_as_setup(home):
+    g = objectives.guide(reg_of(home), objective="sales")
+    combos = {c["id"]: c for c in g["objectives"][0]["combos"]}
+    wa, value = combos["sales.whatsapp.conversations"], combos["sales.website.value"]
+    assert wa["status"] == "requiere configuración" and "WhatsApp Business" in wa["tested"]["fix"]
+    assert value["status"] == "requiere configuración" and "verificas el negocio" in value["tested"]["fix"]
+    assert combos["sales.website.offsite_conversions"]["status"] == "arranca"
 
 
 def test_guide_starts_from_the_matrix_and_names_the_source(home):

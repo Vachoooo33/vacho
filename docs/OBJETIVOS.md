@@ -76,6 +76,14 @@ Solo guarda datos de Meta: la combinación, la respuesta, la fecha, la versión 
 
 Para actualizarla: `vacho lab --matriz` imprime las respuestas de tu PC con esa misma forma, sin ids, y lista qué cambió respecto a la matriz de tu versión. No toca Meta.
 
+### Ajustes de una sola vez que encontró el laboratorio
+
+| Lo que dice Meta | Arreglo |
+|---|---|
+| Condiciones de anuncios para clientes potenciales no aceptadas (subcódigo 1815089) | La página acepta las condiciones en facebook.com/ads/leadgen/tos |
+| El WhatsApp de la página es una cuenta personal (2446885) | Vincular a la página un número de WhatsApp Business (app o plataforma) |
+| Optimizar por valor no disponible en un portafolio nuevo (2446146) | Esperar unas semanas sin problemas de políticas o verificar el negocio |
+
 ### Qué dice y qué no
 
 El laboratorio dice qué **acepta** Meta con esta versión de la API, no qué **rinde**. Lo que rinde se prueba con presupuesto real, en un cliente real, con su KPI de negocio.

@@ -24,6 +24,24 @@ RESULTS: dict[str, dict] = {
     "leads.messenger.lead_generation": {"status": "ok"},
     "leads.on_ad.lead_generation": {"status": "setup", "code": 100, "subcode": 1815089},
     "leads.on_ad.quality_lead": {"status": "setup", "code": 100, "subcode": 1815089},
+    # 2026-12-14, second run: pixel, link and a personal WhatsApp number linked to the page
+    "traffic.website.link_clicks": {"status": "ok"},
+    "traffic.website.landing_page_views": {"status": "ok"},
+    "leads.website.offsite_conversions": {"status": "ok"},
+    "sales.website.offsite_conversions": {"status": "ok"},
+    "traffic.whatsapp.link_clicks": {"status": "setup", "code": 100, "subcode": 2446885},
+    "engagement.whatsapp.conversations": {"status": "setup", "code": 100, "subcode": 2446885},
+    "leads.whatsapp.conversations": {"status": "setup", "code": 100, "subcode": 2446885},
+    "sales.whatsapp.conversations": {"status": "setup", "code": 100, "subcode": 2446885},
+    "sales.website.value": {"status": "setup", "code": 100, "subcode": 2446146},
+    "leads.whatsapp.messaging_appointment_conversion": {
+        "status": "rejected", "code": 100, "subcode": 2490408,
+        "message": "El objetivo de rendimiento no está disponible con este objetivo de campaña (probado con un "
+                   "WhatsApp personal: falta repetirlo con WhatsApp Business)."},
+    "sales.whatsapp.messaging_purchase_conversion": {
+        "status": "rejected", "code": 100, "subcode": 2490408,
+        "message": "El objetivo de rendimiento no está disponible con este objetivo de campaña (probado con un "
+                   "WhatsApp personal: falta repetirlo con WhatsApp Business)."},
 }
 API_VERSION = "v24.0"
 DEFAULTS = {"at": UPDATED, "mode": "validar", "api_version": API_VERSION}

@@ -147,6 +147,12 @@ KEYWORDS = [
 SETUP_SUBCODES = {
     1815089: "La página tiene que aceptar una vez las condiciones de anuncios para clientes potenciales de Meta "
              "(facebook.com/ads/leadgen/tos, elige la página). Después vuelve a correr el laboratorio.",
+    2446885: "El número de WhatsApp vinculado a la página es de WhatsApp personal: Meta pide una cuenta de WhatsApp "
+             "Business. Vincula a la página un número que use WhatsApp Business (app o plataforma) y vuelve a correr "
+             "el laboratorio.",
+    2446146: "Optimizar por valor no está disponible en portafolios nuevos: Meta lo habilita tras unas semanas sin "
+             "problemas de políticas, o antes si verificas el negocio (Configuración del negocio → Centro de "
+             "seguridad → Verificación).",
 }
 
 

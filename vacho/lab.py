@@ -132,16 +132,53 @@ def _lifetime_spend(lab: LabClient, errors: list | None = None) -> str | None:
     return str(sum(float(r.get("spend") or 0) for r in rows))
 
 
-def check_account(lab: LabClient) -> dict:
+def minor(amount: float, currency: str | None) -> int:
+    """Account currency → Meta's minor units (cents, or the unit itself for JPY, CLP...)."""
+    return int(round(amount * (1 if currency in OFFSET_1 else 100)))
+
+
+def major(value, currency: str | None) -> float:
+    return float(value or 0) / (1 if currency in OFFSET_1 else 100)
+
+
+def spend_limit(lab: LabClient, acc: dict, cap: float | None, errors: list | None = None,
+                stopping: bool = False) -> dict | None:
+    """0.50, live test: the account's own Meta spending limit (spend_cap, minor units) must be set and leave at
+    most `cap` (META_LAB_LIVE_CAP, account currency) to spend. → {cap, spent, left} in the account currency when
+    that holds, None otherwise (or when there is no cap in the profile). `stopping` (archiving) also accepts a
+    limit already used up: stopping is always allowed."""
+    if not cap:
+        return None
+    got = _field(lab, "spend_cap,amount_spent", errors) or {}
+    try:
+        sc, sp = int(str(got.get("spend_cap") or "0")), int(str(got.get("amount_spent") or "0"))
+    except ValueError:
+        return None
+    left = sc - sp
+    if sc <= 0 or left > minor(cap, acc.get("currency")) or (left <= 0 and not stopping):
+        return None
+    cur = acc.get("currency")
+    return {"cap": major(sc, cur), "spent": major(sp, cur), "left": major(left, cur), "left_minor": left}
+
+
+def check_account(lab: LabClient, cap: float | None = None, stopping: bool = False) -> dict:
+    """A lab account either never spent and has no payment method, or (0.50, for the live test) has a Meta
+    spending limit that leaves at most META_LAB_LIVE_CAP to spend."""
     errors: list[str] = []
     acc = _field(lab, "name,currency,account_status", errors) or _field(lab, "name", errors) or {}
     for f in ("currency", "account_status", "min_daily_budget"):
         if f not in acc:
             acc.update(_field(lab, f) or {})
+    limit = spend_limit(lab, acc, cap, errors, stopping)
     spent = _field(lab, "amount_spent")
     spent = (str(spent["amount_spent"]).strip() if spent and "amount_spent" in spent
              else _lifetime_spend(lab, errors))
     funding = _field(lab, "funding_source", errors)
+    if limit:
+        return {"name": acc.get("name"), "currency": acc.get("currency"), "amount_spent": spent,
+                "account_status": acc.get("account_status"), "min_daily_budget": acc.get("min_daily_budget"),
+                "has_payment": bool(funding and (funding.get("funding_source") or funding.get("funding_source_details"))),
+                "spend_limit": limit, "ok": True, "problems": [], **({"meta_errors": errors[:4]} if errors else {})}
     problems = []
     if spent is None:
         problems.append("No se pudo leer cuánto gastó la cuenta: el laboratorio no corre a ciegas.")
@@ -152,7 +189,8 @@ def check_account(lab: LabClient) -> dict:
         problems.append("No se pudo leer si la cuenta tiene medio de pago: el laboratorio no corre a ciegas.")
     elif funding.get("funding_source") or funding.get("funding_source_details"):
         problems.append("La cuenta tiene un medio de pago: el laboratorio solo corre en una cuenta sin medio de pago "
-                        "(una cuenta sandbox de Meta, o quítale el medio de pago).")
+                        "o, para la prueba en vivo, con un límite de gasto de Meta que deje como máximo "
+                        "META_LAB_LIVE_CAP por gastar.")
     return {"name": acc.get("name"), "currency": acc.get("currency"), "amount_spent": spent,
             "account_status": acc.get("account_status"), "min_daily_budget": acc.get("min_daily_budget"),
             "ok": not problems, "problems": problems, **({"meta_errors": errors[:4]} if errors else {})}
@@ -260,7 +298,7 @@ def run(reg, client: str | None = None, objectives: list[str] | None = None, mod
         raise InputError(f"mode must be one of {', '.join(MODES)}.")
     combos = _pick(objectives)
     lab = _client(s, meta)
-    acct = check_account(lab)
+    acct = check_account(lab, s.meta_lab_live_cap)
     now = datetime.now(ZoneInfo(s.timezone))
     start = (datetime.combine((today or now.date()) + timedelta(days=1), datetime.min.time())
              .replace(tzinfo=ZoneInfo(s.timezone)).isoformat())
@@ -389,7 +427,7 @@ def archive(reg, client: str | None = None, execute: bool = False, confirm: bool
     s.require_meta_lab()
     data = load(reg.configs, s.client)
     todo = [x for x in data.get("created", []) if not x.get("archived")]
-    todo.sort(key=lambda x: 0 if x["type"] == "adset" else 1)
+    todo.sort(key=lambda x: {"ad": 0, "adset": 1}.get(x["type"], 2))
     out = {"client": s.client, "to_archive": [{"id": x["id"], "type": x["type"]} for x in todo]}
     if not todo:
         out["note"] = "Nada que archivar: el laboratorio no tiene objetos activos creados por él."
@@ -401,7 +439,7 @@ def archive(reg, client: str | None = None, execute: bool = False, confirm: bool
     if not confirm or not (reason or "").strip():
         raise GuardrailError("Executing needs confirm=True and a reason (it goes to the changelog).")
     lab = _client(s, meta)
-    _guard(check_account(lab))
+    _guard(check_account(lab, s.meta_lab_live_cap, stopping=True))
     log = _changelog(reg, s)
     done, failed = [], []
     for x in todo:
@@ -413,7 +451,7 @@ def archive(reg, client: str | None = None, execute: bool = False, confirm: bool
         x["archived"] = datetime.now(ZoneInfo(s.timezone)).isoformat(timespec="seconds")
         done.append(x["id"])
         log.append(client=s.client, platform="Meta", entity_type=x["type"], entity_id=x["id"], entity_name="",
-                   action="lab_archive", field="status", before="PAUSED", after="ARCHIVED", reason=reason, status="ok")
+                   action="lab_archive", field="status", before=x.get("status", "PAUSED"), after="ARCHIVED", reason=reason, status="ok")
         if x["type"] == "campaign":
             data["campaigns"] = {k: v for k, v in data.get("campaigns", {}).items() if v != x["id"]}
     save(reg.configs, s.client, data)
@@ -444,9 +482,19 @@ def matrix_export(reg) -> dict:
         if r.get("status") == "rejected" and r.get("message"):
             row["message"] = _scrub(r["message"])
         rows[cid] = row
+    live = {}
+    d = lab_dir(reg.configs)
+    for p in sorted(d.glob("*.json")) if d.exists() else []:
+        try:
+            got = json.loads(p.read_text(encoding="utf-8")).get("live_results") or {}
+        except (OSError, ValueError, AttributeError):
+            continue
+        for cid, r in got.items():
+            if isinstance(r, dict) and r.get("verdict") and str(r.get("at", "")) >= str(live.get(cid, {}).get("at", "")):
+                live[cid] = {k: r[k] for k in ("verdict", "at", "code", "subcode") if r.get(k) not in (None, "")}
     changed = [{"id": cid, "before": (RESULTS.get(cid) or {}).get("status", "por validar"), "now": row["status"]}
                for cid, row in rows.items() if (RESULTS.get(cid) or {}).get("status") != row["status"]]
-    return {"shipped_matrix": UPDATED, "results": rows, "changed": changed,
+    return {"shipped_matrix": UPDATED, "results": rows, "changed": changed, **({"live": live} if live else {}),
             "next": ("Nada cambió respecto a la matriz de esta versión." if not changed else
                      "Estas respuestas difieren de la matriz de Vacho: pégalas en el chat para actualizar "
                      "vacho/meta_matrix.py.")}

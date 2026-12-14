@@ -57,6 +57,15 @@ def _bool(v: str | None) -> bool:
     return (v or "").strip().lower() in {"1", "true", "yes", "on"}
 
 
+def _money(v: str | None) -> float | None:
+    """A positive amount like "50" or "50,5"; anything else is None (= not set)."""
+    try:
+        x = float((v or "").strip().replace(",", "."))
+    except ValueError:
+        return None
+    return x if x > 0 else None
+
+
 def _csv(v: str | None) -> list[str]:
     return [x.strip() for x in (v or "").split(",") if x.strip()]
 
@@ -73,7 +82,7 @@ ROOT_ONLY_KEYS = {"VACHO_PUBLISH_KEY",
                   "PARTE_SMTP_USER", "PARTE_SMTP_PASSWORD"}
 # Read only from clients/<name>.env: switching on writes is a decision per client account.
 CLIENT_ONLY_KEYS = {"GOOGLE_ADS_ENABLE_WRITES", "GOOGLE_ADS_MAX_DAILY_WRITES", "FREE_ROAM_ENABLED",
-                    "META_LAUNCH_ENABLED", "TRACKER_WRITE", "META_LAB_ENABLED"}
+                    "META_LAUNCH_ENABLED", "TRACKER_WRITE", "META_LAB_ENABLED", "META_LAB_LIVE_CAP"}
 
 
 def _old_col(k: str) -> str:
@@ -149,6 +158,7 @@ class Settings:
     meta_lab_link: str | None = None       # a landing URL for website destinations
     meta_lab_app_id: str | None = None
     meta_lab_app_url: str | None = None    # store URL of that app
+    meta_lab_live_cap: float | None = None  # 0.50: most the live test may spend, in the account currency
     meta_page_id: str | None = None
     meta_ig_user_id: str | None = None
     meta_launch_campaign_id: str | None = None  # where the monthly ad sets live (optional)
@@ -238,6 +248,7 @@ class Settings:
             meta_lab_link=(g("META_LAB_LINK") or "").strip() or None,
             meta_lab_app_id=(g("META_LAB_APP_ID") or "").strip() or None,
             meta_lab_app_url=(g("META_LAB_APP_URL") or "").strip() or None,
+            meta_lab_live_cap=_money(g("META_LAB_LIVE_CAP")),
             meta_page_id=(g("META_PAGE_ID") or "").strip() or None,
             meta_ig_user_id=(g("META_IG_USER_ID") or "").strip() or None,
             meta_launch_campaign_id=(g("META_LAUNCH_CAMPAIGN_ID") or "").strip() or None,

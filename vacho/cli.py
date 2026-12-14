@@ -20,6 +20,8 @@
                                                    Meta objectives guide (with the objectives lab's answers)
     vacho lab [--client NAME] [--objetivo leads] [--crear] [--archivar] [--matriz] [--execute --reason TEXT]
                                                    objectives lab on a TEST ad account (always paused)
+    vacho lab --en-vivo [--combo ID] [--estado] [--execute --reason TEXT]
+                                                   live test: a few real ads for 24 h under a Meta spending limit
     vacho update [--canal|--channel estable|beta] [--version X.Y.Z] [--dry-run]
                                                    plugin + terminal command + daily task, in one go
     vacho google-auth [--oauth-file secrets/google-oauth-client.json] [--mcc 123-456-7890]
@@ -248,6 +250,11 @@ def run(argv: list[str]) -> int:
     lb.add_argument("--archivar", action="store_true", help="Archive what the lab created")
     lb.add_argument("--matriz", action="store_true",
                     help="Print this PC's lab answers in the shape of Vacho's Meta matrix (no ids; nothing goes to Meta)")
+    lb.add_argument("--en-vivo", dest="en_vivo", action="store_true",
+                    help="Live test: real ads for 24 h on the lab account, under its Meta spending limit "
+                         "(META_LAB_LIVE_CAP)")
+    lb.add_argument("--combo", action="append", default=[], help="With --en-vivo: only this combo (repeat)")
+    lb.add_argument("--estado", action="store_true", help="With --en-vivo: review, delivery and results (read-only)")
     lb.add_argument("--execute", action="store_true", help="Run it (default: show the plan only)")
     lb.add_argument("--reason", default="", help="Required with --execute (goes to the changelog)")
     up = sub.add_parser("update", help="Update the plugin, the terminal command and the daily task in one go")
@@ -412,7 +419,12 @@ def run(argv: list[str]) -> int:
             return 0
         if a.cmd == "lab":
             from . import lab
-            if a.matriz:
+            if a.en_vivo:
+                from . import lab_live
+                _print(lab_live.status(reg, a.client) if a.estado else
+                       lab_live.run(reg, a.client, a.combo or None, execute=a.execute, confirm=a.execute,
+                                    reason=a.reason))
+            elif a.matriz:
                 _print(lab.matrix_export(reg))
             elif a.archivar:
                 _print(lab.archive(reg, a.client, a.execute, confirm=a.execute, reason=a.reason))

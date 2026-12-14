@@ -1,7 +1,7 @@
 {
   "name": "vacho",
   "displayName": "Vacho",
-  "version": "0.49.0",
+  "version": "0.50.0",
   "description": "Fun way of running ads: local-first connector for Meta Ads, Google Ads and GA4. Syncs your daily raw data (campaign, ad set and ad level) into a DuckDB file on your PC and lets Claude analyse it.",
   "author": { "name": "CROWBAR", "url": "https://crowbar.pe" },
   "homepage": "https://github.com/Vachoooo33/vacho",

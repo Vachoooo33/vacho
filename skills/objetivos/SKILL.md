@@ -22,7 +22,9 @@ Argumentos: `$ARGUMENTS` (la meta del negocio, en sus palabras). Cliente: si hay
 
 ## Laboratorio de objetivos (solo cuenta de prueba)
 
-Prueba en Meta cada combinación y guarda lo que responde. Corre solo con un cliente marcado `META_LAB_ENABLED=true` en su propio perfil, cuya cuenta nunca gastó y no tiene medio de pago (Vacho lo revisa cada vez y se niega si no).
+Prueba en Meta cada combinación y guarda lo que responde. Corre solo con un cliente marcado `META_LAB_ENABLED=true` en su propio perfil, cuya cuenta nunca gastó y no tiene medio de pago, o que tiene un límite de gasto de Meta que deja como máximo `META_LAB_LIVE_CAP` (Vacho lo revisa cada vez y se niega si no).
+
+**Prueba en vivo (0.50):** `meta_lab_live` publica 4 anuncios reales por 24 h y gasta dinero. Muestra siempre primero el plan con el máximo total, y ejecútalo solo después de un «sí» explícito. Al día siguiente, `meta_lab_live_status` dice si cada anuncio pasó la revisión, si entregó y qué resultados contó. Para apagarlo antes, `meta_lab_archive`.
 
 1. `meta_lab_run(objectives=[…])` sin ejecutar: muestra el plan, la guarda de la cuenta y qué combinaciones se omiten por falta de un dato (`META_LAB_WHATSAPP`, `META_LAB_PIXEL_ID`, `META_LAB_LINK`…). Explícalo en 3–5 líneas.
 2. Modo `validar` (por defecto): Meta revisa cada conjunto y no crea ninguno; deja una campaña PAUSADA y vacía por objetivo, que se reutiliza. Modo `crear`: crea los conjuntos PAUSADOS, sin anuncios, y lee lo que Meta guardó. Nada se activa nunca.

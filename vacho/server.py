@@ -871,7 +871,8 @@ def _register_lab(mcp: FastMCP, reg: Registry) -> None:
                      reason: Reason = "", client: Client = None, dry_run: bool = True, confirm: bool = False) -> dict:
         """Objectives lab (0.45): try each objective × destination × optimization of the guide on a TEST ad
         account and record what Meta answers. Only for a client with META_LAB_ENABLED=true whose ad account
-        never spent and has no payment method (checked every time). dry_run=True (default) shows the plan and
+        never spent and has no payment method, or whose Meta spending limit leaves at most META_LAB_LIVE_CAP
+        (checked every time). dry_run=True (default) shows the plan and
         which combos are skipped for a missing prerequisite. Executing (dry_run=False, confirm=True, reason)
         creates one PAUSED campaign per objective and validates (or creates PAUSED) the ad sets; nothing is
         ever activated and there are no ads. Show the plan and get a yes before executing."""
@@ -887,6 +888,30 @@ def _register_lab(mcp: FastMCP, reg: Registry) -> None:
         dry_run=False, confirm=True and a reason after the user says yes."""
         from . import lab
         return lab.archive(reg, client, execute=not dry_run, confirm=confirm, reason=reason)
+
+
+    @mcp.tool(annotations=WRITE)
+    @_clear_errors
+    def meta_lab_live(combos: Annotated[list[str] | None, Field(default=None, max_length=4, description=(
+                          "Combo ids from the live test list; default all of them"))] = None,
+                      reason: Reason = "", client: Client = None, dry_run: bool = True,
+                      confirm: bool = False) -> dict:
+        """Live test of the objectives lab (0.50): real ads for 24 h on the lab ad account (one campaign, ad set
+        and ad per combo: reach, website traffic, Messenger conversations, website leads), to confirm review,
+        delivery and results. Needs META_LAB_LIVE_CAP in the lab profile and the account's Meta spending limit
+        leaving at most that much; lifetime budgets that fit in it; one live test at a time. This SPENDS MONEY:
+        show the plan (dry_run=True, default), say the maximum total, and run with dry_run=False, confirm=True
+        and a reason only after the user says yes."""
+        from . import lab_live
+        return lab_live.run(reg, client, combos, execute=not dry_run, confirm=confirm, reason=reason)
+
+    @mcp.tool(annotations=READ)
+    @_clear_errors
+    def meta_lab_live_status(client: Client = None) -> dict:
+        """Read-only: the last live test of the lab: Meta's review, delivery (impressions, reach, clicks, spend)
+        and results per combo, with a verdict (entregó, rechazado en revisión, en revisión, sin entrega)."""
+        from . import lab_live
+        return lab_live.status(reg, client)
 
 
 def _register_free_roam(mcp: FastMCP, reg: Registry) -> None:

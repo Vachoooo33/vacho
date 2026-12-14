@@ -29,8 +29,8 @@ Prueba en Meta cada combinación sobre una **cuenta publicitaria de prueba** y g
 ### Guardas
 
 - Solo corre en un cliente con `META_LAB_ENABLED=true` en **su propio** perfil (`clients/<lab>.env`); en el `.env` raíz no vale.
-- Antes de cada corrida lee la cuenta: si gastó alguna vez (`amount_spent` distinto de 0) o tiene medio de pago, se niega.
-- Todo se crea **PAUSADO**. No crea anuncios ni creativos, no activa, no borra.
+- Antes de cada corrida lee la cuenta: si gastó alguna vez (`amount_spent` distinto de 0) o tiene medio de pago, se niega. Excepción (0.50): con `META_LAB_LIVE_CAP` en el perfil, también corre en una cuenta con tarjeta cuyo **límite de gasto de Meta** deje como máximo esa cifra por gastar.
+- Todo se crea **PAUSADO**. No crea anuncios ni creativos, no activa, no borra (salvo la prueba en vivo, abajo).
 - Modo `validar` (por defecto): Meta revisa cada conjunto y no crea ninguno (`execution_options=validate_only`). Deja una campaña pausada y vacía por objetivo, que la siguiente corrida reutiliza.
 - Modo `crear`: crea los conjuntos pausados y lee lo que Meta guardó (si cambió la optimización, lo anota).
 - Siempre primero el plan (dry run); ejecutar pide confirmación y un motivo, que van al changelog.
@@ -67,6 +67,34 @@ Probado el 2026-12-14. Las **cuentas sandbox** de Meta (Marketing API → Herram
 6. En el `.env` raíz, `VACHO_ENABLE_WRITES=true`.
 7. `vacho lab --client lab_meta`: la guarda tiene que decir `"ok": true` (nombre, moneda, gasto 0, sin medio de pago).
 8. Para los formularios instantáneos, la página tiene que aceptar una vez las condiciones de anuncios para clientes potenciales (facebook.com/ads/leadgen/tos). Si no, el laboratorio los marca «requiere configuración».
+
+### Prueba en vivo (0.50)
+
+`validar` confirma que Meta acepta la configuración; la prueba en vivo confirma lo que falta: que el anuncio pase la revisión, que salga al aire, que los resultados se cuenten y que Vacho los lea. Corre 4 combinaciones, una por familia: alcance, tráfico web, conversación por Messenger y leads web (estos dos últimos necesitan `META_LAB_LINK` y `META_LAB_PIXEL_ID`).
+
+Gasta dinero de verdad, por eso tiene sus propias guardas:
+
+- `META_LAB_LIVE_CAP` en `clients/<lab>.env`: lo máximo que puede gastar, en la moneda de la cuenta (p. ej. `50`).
+- La cuenta necesita medio de pago y un **límite de gasto de la cuenta** en Meta (Facturación → Límite de gasto de la cuenta) que deje como máximo esa cifra. Lo cobra Meta: aunque Vacho fallara, no se pasa.
+- Cada conjunto lleva **presupuesto total** y se apaga solo a las 24 h; la suma de los presupuestos tiene que caber en lo que deja el límite.
+- Arma todo en pausa (campaña, conjunto, imagen, creativo y anuncio) y solo enciende las combinaciones completas, con los ids que creó esa corrida. Una prueba a la vez.
+- Imagen: la primera de la biblioteca de la cuenta o, si no hay, un cuadrado liso con los colores de la marca, sin texto.
+- `--estado` lee la revisión, la entrega (impresiones, alcance, clics, gasto) y los resultados, y deja el veredicto por combinación: `entregó`, `rechazado en revisión`, `en revisión` o `sin entrega`. `vacho lab --matriz` lo incluye (solo el veredicto y la fecha).
+- `vacho lab --archivar` archiva también los anuncios (primero los anuncios, luego conjuntos y campañas), aunque el límite ya se haya usado.
+
+Usa una tarjeta con saldo: si un cobro falla, Meta deja la cuenta con deuda y puede restringirla, y eso puede alcanzar al portafolio.
+
+```bash
+vacho lab --client lab_meta --en-vivo
+```
+
+```bash
+vacho lab --client lab_meta --en-vivo --execute --reason "Prueba en vivo"
+```
+
+```bash
+vacho lab --client lab_meta --en-vivo --estado
+```
 
 ### Matriz de Vacho (0.46)
 

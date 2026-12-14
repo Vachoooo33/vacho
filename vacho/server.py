@@ -55,6 +55,8 @@ Any kind of business (clinic, shop, school…): call the steps by stage_names, n
 audit_google_ads is a read-only account audit: ask the user its scope first (whole account,
 campaign types or one campaign; campaign by campaign or not), the period and the goal.
 publish_report sends daily totals to the client portal; it defaults to dry_run=True.
+Objectives (0.45): to choose a Meta objective for a business goal, meta_objectives_guide (skill
+/vacho:objetivos); combos marked 'por validar' are not confirmed by the objectives lab yet.
 Client context (0.44): before recommending messages, conversations, flows or how the team answers,
 call get_client_context and follow its `rule` (who answers first: person, bot or AI agent; its rules;
 existing flows). Never assume there is no bot or automation; ask if the file does not say.
@@ -230,6 +232,7 @@ def build_server(registry: Registry | None = None) -> FastMCP:
         _register_launch(mcp, reg)
         _register_gads_writes(mcp, reg)
         _register_free_roam(mcp, reg)
+        _register_lab(mcp, reg)
         log.warning("%s: WRITE TOOLS ENABLED (VACHO_ENABLE_WRITES=true)", APP_NAME)
     return mcp
 
@@ -448,6 +451,25 @@ def _register_notes(mcp: FastMCP, reg: Registry) -> None:
         portal after the next publish). Call it ONLY with lines the user approved in this
         conversation, word for word. If one line is bad, nothing is saved. Then offer to publish."""
         return notes.add_notes(reg, client, lines)
+
+    @mcp.tool(annotations=STORE)
+    @_clear_errors
+    def meta_objectives_guide(goal: Annotated[str | None, Field(
+                                  default=None, max_length=300,
+                                  description="The business goal in plain words, e.g. 'more WhatsApp inquiries "
+                                              "that turn into sales'")] = None,
+                              objective: Annotated[str | None, Field(
+                                  default=None, max_length=40,
+                                  description="Only this objective, e.g. OUTCOME_LEADS or leads")] = None,
+                              client: Client = None) -> dict:
+        """Meta objectives guide (0.45): the 6 campaign objectives, what each is for, their destinations and
+        optimizations (with what each needs: page, WhatsApp, pixel, link, app), the KPI that says it worked
+        vs the diagnostic ones, and what the business must confirm. Each combo carries the objectives lab's
+        latest answer from Meta ('arranca', 'rechazado' with the error code, 'omitido') or 'por validar'.
+        With goal (and the client's context file) recommend ONE objective + destination + optimization and
+        its success KPI, and say if it is still 'por validar'. Follow `rule`."""
+        from . import objectives
+        return objectives.guide(reg, goal, client, objective)
 
     @mcp.tool(annotations=STORE)
     @_clear_errors
@@ -755,6 +777,38 @@ def _register_writes(mcp: FastMCP, reg: Registry) -> None:
 KW = Annotated[list[str], Field(min_length=1, max_length=20, description="1-20 keyword texts, no brackets.")]
 
 
+LabObjectives = Annotated[list[str] | None, Field(
+    default=None, max_length=6, description="Objectives to try, e.g. ['OUTCOME_LEADS'] or ['leads']; default all")]
+
+
+def _register_lab(mcp: FastMCP, reg: Registry) -> None:
+    @mcp.tool(annotations=WRITE)
+    @_clear_errors
+    def meta_lab_run(objectives: LabObjectives = None,
+                     mode: Annotated[str, Field(pattern="^(validar|crear)$", description=(
+                         "validar (default): Meta checks each ad set and creates none; crear: creates them PAUSED "
+                         "and reads back what Meta stored"))] = "validar",
+                     reason: Reason = "", client: Client = None, dry_run: bool = True, confirm: bool = False) -> dict:
+        """Objectives lab (0.45): try each objective × destination × optimization of the guide on a TEST ad
+        account and record what Meta answers. Only for a client with META_LAB_ENABLED=true whose ad account
+        never spent and has no payment method (checked every time). dry_run=True (default) shows the plan and
+        which combos are skipped for a missing prerequisite. Executing (dry_run=False, confirm=True, reason)
+        creates one PAUSED campaign per objective and validates (or creates PAUSED) the ad sets; nothing is
+        ever activated and there are no ads. Show the plan and get a yes before executing."""
+        from . import lab
+        return lab.run(reg, client, objectives, mode, execute=not dry_run, confirm=confirm, reason=reason)
+
+    @mcp.tool(annotations=WRITE)
+    @_clear_errors
+    def meta_lab_archive(reason: Reason = "", client: Client = None, dry_run: bool = True,
+                         confirm: bool = False) -> dict:
+        """Archive the campaigns and ad sets the objectives lab created (only those, listed in its file; ad sets
+        first). Same lab-client and account checks. dry_run=True (default) lists them; archive with
+        dry_run=False, confirm=True and a reason after the user says yes."""
+        from . import lab
+        return lab.archive(reg, client, execute=not dry_run, confirm=confirm, reason=reason)
+
+
 def _register_free_roam(mcp: FastMCP, reg: Registry) -> None:
     """Free Roam ***** EXPERIMENTAL *****: budget + keywords inside the monthly media plan."""
 
@@ -894,7 +948,7 @@ def _root_env() -> dict:
 
 
 CLI_COMMANDS = ("update", "lanzar", "sync", "atencion", "status", "export", "publish", "schedule", "google-auth", "freeroam", "backup",
-                "health", "notes", "informe", "presentacion", "contexto")
+                "health", "notes", "informe", "presentacion", "contexto", "objetivos", "lab")
 
 
 def main(argv: list[str] | None = None) -> None:

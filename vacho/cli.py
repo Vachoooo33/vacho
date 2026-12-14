@@ -13,6 +13,10 @@
                                                    Respond.io response times per agent (read-only report)
     vacho lanzar [--client NAME] [--mes YYYY-MM] [--execute --reason TEXT]
                                                    Meta: launch the month from the tracker (always paused)
+    vacho objetivos [--client NAME] [--meta TEXT] [--objetivo leads]
+                                                   Meta objectives guide (with the objectives lab's answers)
+    vacho lab [--client NAME] [--objetivo leads] [--crear] [--archivar] [--execute --reason TEXT]
+                                                   objectives lab on a TEST ad account (always paused)
     vacho update [--canal|--channel estable|beta] [--version X.Y.Z] [--dry-run]
                                                    plugin + terminal command + daily task, in one go
     vacho google-auth [--oauth-file secrets/google-oauth-client.json] [--mcc 123-456-7890]
@@ -164,6 +168,18 @@ def run(argv: list[str]) -> int:
     la.add_argument("--mes", help="YYYY-MM (default: this month)")
     la.add_argument("--execute", action="store_true", help="Create in Meta (default: check and plan only)")
     la.add_argument("--reason", default="", help="Required with --execute (goes to the changelog)")
+    ob = sub.add_parser("objetivos", help="Meta objectives guide: objective, destination, optimization and KPI "
+                                          "(with the objectives lab's answers)")
+    ob.add_argument("--client")
+    ob.add_argument("--meta", help="The business goal in plain words, to suggest objectives")
+    ob.add_argument("--objetivo", help="Only this objective, e.g. OUTCOME_LEADS or leads")
+    lb = sub.add_parser("lab", help="Objectives lab: try the guide's combos on a TEST ad account (paused, dry run first)")
+    lb.add_argument("--client")
+    lb.add_argument("--objetivo", action="append", default=[], help="Only this objective (repeat for several)")
+    lb.add_argument("--crear", action="store_true", help="Create the ad sets PAUSED (default: Meta only validates them)")
+    lb.add_argument("--archivar", action="store_true", help="Archive what the lab created")
+    lb.add_argument("--execute", action="store_true", help="Run it (default: show the plan only)")
+    lb.add_argument("--reason", default="", help="Required with --execute (goes to the changelog)")
     up = sub.add_parser("update", help="Update the plugin, the terminal command and the daily task in one go")
     up.add_argument("--canal", "--channel", dest="canal", choices=["estable", "stable", "beta"], default=None,
                     help="estable/stable (default) or beta (main); saved as VACHO_CANAL in the root .env")
@@ -302,6 +318,18 @@ def run(argv: list[str]) -> int:
                 _print(notes.list_notes(reg, a.client))
             else:
                 _print(notes.add_notes(reg, a.client, a.line))
+            return 0
+        if a.cmd == "objetivos":
+            from . import objectives
+            _print(objectives.guide(reg, a.meta, a.client, a.objetivo))
+            return 0
+        if a.cmd == "lab":
+            from . import lab
+            if a.archivar:
+                _print(lab.archive(reg, a.client, a.execute, confirm=a.execute, reason=a.reason))
+            else:
+                _print(lab.run(reg, a.client, a.objetivo or None, "crear" if a.crear else "validar",
+                               execute=a.execute, confirm=a.execute, reason=a.reason))
             return 0
         if a.cmd == "lanzar":
             from .launch import run as lanzar

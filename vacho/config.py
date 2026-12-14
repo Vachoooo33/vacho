@@ -70,7 +70,7 @@ GLOBAL_KEYS = {"VACHO_TIMEZONE", "VACHO_ENABLE_WRITES", "VACHO_MAX_BUDGET_CHANGE
 ROOT_ONLY_KEYS = {"VACHO_PUBLISH_KEY"}
 # Read only from clients/<name>.env: switching on writes is a decision per client account.
 CLIENT_ONLY_KEYS = {"GOOGLE_ADS_ENABLE_WRITES", "GOOGLE_ADS_MAX_DAILY_WRITES", "FREE_ROAM_ENABLED",
-                    "META_LAUNCH_ENABLED", "TRACKER_WRITE"}
+                    "META_LAUNCH_ENABLED", "TRACKER_WRITE", "META_LAB_ENABLED"}
 
 
 def _old_col(k: str) -> str:
@@ -138,6 +138,14 @@ class Settings:
     tracker_tab: str = "Meta Ads"
     tracker_write: bool = False        # per client: TRACKER_WRITE=true lets Vacho fill its own columns
     meta_launch: bool = False          # per client: META_LAUNCH_ENABLED=true
+    # 0.45: objectives lab, only on a test ad account (sandbox) marked META_LAB_ENABLED=true
+    meta_lab: bool = False
+    meta_lab_country: str = "PE"
+    meta_lab_pixel_id: str | None = None
+    meta_lab_whatsapp: str | None = None   # business WhatsApp number linked to the Page, digits only
+    meta_lab_link: str | None = None       # a landing URL for website destinations
+    meta_lab_app_id: str | None = None
+    meta_lab_app_url: str | None = None    # store URL of that app
     meta_page_id: str | None = None
     meta_ig_user_id: str | None = None
     meta_launch_campaign_id: str | None = None  # where the monthly ad sets live (optional)
@@ -217,6 +225,13 @@ class Settings:
             tracker_tab=(g("TRACKER_TAB") or "Meta Ads").strip(),
             tracker_write=_bool(g("TRACKER_WRITE")),
             meta_launch=_bool(g("META_LAUNCH_ENABLED")),
+            meta_lab=_bool(g("META_LAB_ENABLED")),
+            meta_lab_country=((g("META_LAB_COUNTRY") or "PE").strip().upper()[:2] or "PE"),
+            meta_lab_pixel_id=(g("META_LAB_PIXEL_ID") or "").strip() or None,
+            meta_lab_whatsapp=re.sub(r"\D", "", g("META_LAB_WHATSAPP") or "") or None,
+            meta_lab_link=(g("META_LAB_LINK") or "").strip() or None,
+            meta_lab_app_id=(g("META_LAB_APP_ID") or "").strip() or None,
+            meta_lab_app_url=(g("META_LAB_APP_URL") or "").strip() or None,
             meta_page_id=(g("META_PAGE_ID") or "").strip() or None,
             meta_ig_user_id=(g("META_IG_USER_ID") or "").strip() or None,
             meta_launch_campaign_id=(g("META_LAUNCH_CAMPAIGN_ID") or "").strip() or None,
@@ -306,6 +321,14 @@ class Settings:
         if not self.meta_launch:
             raise ConfigError(f"Meta launch is off for '{self.client}'.", platform="Meta",
                               hint=f"Add META_LAUNCH_ENABLED=true to clients/{self.client}.env.")
+        self._require("Meta", {"META_PAGE_ID": self.meta_page_id})
+
+    def require_meta_lab(self) -> None:
+        self.require_meta_writes()
+        if not self.meta_lab:
+            raise ConfigError(f"'{self.client}' is not a lab client.", platform="Meta",
+                              hint=f"The objectives lab only runs on a test ad account without payment method. "
+                                   f"Add META_LAB_ENABLED=true to clients/{self.client}.env only for that account.")
         self._require("Meta", {"META_PAGE_ID": self.meta_page_id})
 
     def require_meta_writes(self) -> None:

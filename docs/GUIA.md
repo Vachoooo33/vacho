@@ -462,6 +462,12 @@ Guía con ejemplos: [docs/CONTEXTO.md](CONTEXTO.md). Los datos de anuncios y del
 - `save_client_context` cambia solo las secciones que le pasas y deja la versión anterior como `.bak`. Rechaza textos que parecen credenciales. No pongas datos personales de clientes finales.
 - Las skills de lanzar el mes, informe comercial y costo real llaman a `get_client_context` antes de recomendar mensajes, flujos o atención: dicen qué sabe la ficha y qué no, y preguntan si falta quién responde, sus reglas o los flujos.
 
+## Guía de objetivos y laboratorio (0.45)
+
+Guía completa: [docs/OBJETIVOS.md](OBJETIVOS.md). `meta_objectives_guide` (atajo `/vacho:objetivos`, terminal `vacho objetivos`) da los 6 objetivos de Meta con sus destinos y optimizaciones, qué necesita cada uno, el KPI de éxito, el de diagnóstico y lo que tiene que confirmar el negocio, y recomienda una combinación para la meta del cliente leyendo su ficha de contexto.
+
+Cada combinación dice si Meta la aceptó: el laboratorio (`meta_lab_run` / `meta_lab_archive`, terminal `vacho lab`) las prueba en una cuenta publicitaria de prueba marcada `META_LAB_ENABLED=true` en su propio perfil, que nunca gastó y no tiene medio de pago (se revisa en cada corrida). Todo en pausa, sin anuncios; por defecto Meta solo valida los conjuntos y no crea ninguno. Resultados en `data/lab/<cliente>.json`.
+
 ## Lanzar el mes en Meta desde el tracker (0.22)
 
 El equipo y el cliente ya trabajan en un Google Sheet de piezas (el "tracker"): una fila por pieza con la campaña del mes ("AON DICIEMBRE"), el nombre del asset tal como se verá en Meta, el link de Drive, hasta 5 textos principales, la fecha de fin, el status y el preview. Vacho lo lee y lanza el mes.

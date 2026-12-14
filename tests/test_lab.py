@@ -1,0 +1,260 @@
+"""0.45: Meta objectives guide + objectives lab. Fake Meta session, no network."""
+import asyncio
+import csv
+import json
+
+import pytest
+
+from vacho import lab, objectives
+from vacho.config import ClientConfigs
+from vacho.errors import ConfigError, GuardrailError, InputError
+from vacho.registry import Registry
+
+
+class Resp:
+    def __init__(self, data=None, status=200):
+        self._d, self.status_code, self.text, self.headers = data, status, json.dumps(data), {}
+
+    def json(self):
+        return self._d
+
+
+class FakeMeta:
+    """Answers like Graph: the account, campaigns, ad sets (validate_only → success), reject rules by optimization."""
+
+    def __init__(self, account=None, reject=None, campaign_error=None):
+        self.account = account or {"name": "Sandbox", "currency": "PEN", "amount_spent": "0", "account_status": 1}
+        self.reject, self.campaign_error = reject or {}, campaign_error
+        self.posts, self.gets, self.next_id = [], [], 9000
+        self.objects = {}
+
+    def get(self, url, params=None, timeout=None):
+        path = url.split("/v24.0/")[-1]
+        self.gets.append(path)
+        if path == "act_123":
+            return Resp(self.account)
+        if path in self.objects:
+            return Resp(self.objects[path])
+        return Resp({"error": {"code": 100, "message": "Unsupported get request"}}, 400)
+
+    def post(self, url, data=None, files=None, timeout=None):
+        path = url.split("/v24.0/")[-1]
+        self.posts.append((path, data))
+        if path.endswith("/campaigns"):
+            if self.campaign_error:
+                return Resp({"error": {"code": 100, "error_subcode": 4834011, "message": self.campaign_error}}, 400)
+            self.next_id += 1
+            self.objects[str(self.next_id)] = {"effective_status": "PAUSED", "objective": data["objective"]}
+            return Resp({"id": str(self.next_id)})
+        if path.endswith("/adsets"):
+            opt = data["optimization_goal"]
+            if opt in self.reject:
+                return Resp({"error": {"code": 100, "error_subcode": self.reject[opt],
+                                       "error_user_title": "Invalid optimization",
+                                       "error_user_msg": f"{opt} not allowed here"}}, 400)
+            if "validate_only" in data.get("execution_options", ""):
+                return Resp({"success": True})
+            self.next_id += 1
+            self.objects[str(self.next_id)] = {"optimization_goal": opt, "billing_event": "IMPRESSIONS",
+                                               "effective_status": "PAUSED"}
+            return Resp({"id": str(self.next_id)})
+        if path.isdigit():
+            self.objects.setdefault(path, {})["effective_status"] = data["status"]
+            return Resp({"success": True})
+        raise AssertionError(f"unexpected POST {path}")
+
+
+LAB_ENV = ("META_ACCESS_TOKEN=r\nMETA_WRITE_ACCESS_TOKEN=w\nMETA_AD_ACCOUNT_ID=123\nMETA_PAGE_ID=555\n"
+           "META_LAB_ENABLED=true\nMETA_LAB_WHATSAPP=+51 999 000 111\n")
+
+
+@pytest.fixture
+def home(tmp_path):
+    (tmp_path / "clients").mkdir()
+    (tmp_path / ".env").write_text("VACHO_ENABLE_WRITES=true\n")
+    (tmp_path / "clients/sandbox.env").write_text(LAB_ENV)
+    (tmp_path / "clients/real.env").write_text(LAB_ENV.replace("META_LAB_ENABLED=true\n", ""))
+    return tmp_path
+
+
+def client(fake):
+    return lab.LabClient("w", None, "v24.0", "act_123", session=fake, sleep=lambda x: None)
+
+
+def reg_of(home):
+    return Registry(ClientConfigs(home))
+
+
+# --- guide --------------------------------------------------------------------------------------------------
+def test_seeds_use_only_values_from_metas_sdk():
+    assert set(objectives.OBJECTIVES) == objectives.OBJECTIVE_VALUES
+    for c in objectives.SEEDS:
+        assert c["objective"] in objectives.OBJECTIVE_VALUES
+        assert c["destination"] is None or c["destination"] in objectives.DESTINATION_VALUES
+        assert c["optimization"] in objectives.OPTIMIZATION_VALUES
+        assert set(c["needs"]) <= set(objectives.NEEDS)
+    assert len(objectives.SEED_IDS) == len(objectives.SEEDS)  # ids are unique
+    assert {c["objective"] for c in objectives.SEEDS} == objectives.OBJECTIVE_VALUES
+
+
+def test_guide_is_business_agnostic_and_starts_por_validar(home):
+    g = objectives.guide(reg_of(home))
+    assert g["counts"] == {"por validar": len(objectives.SEEDS)}
+    text = json.dumps(g, ensure_ascii=False).lower()
+    for word in ("paciente", "clínica", "clinica", "doctor", "cita médica"):
+        assert word not in text
+    assert "platform metric from the business metric" in g["rule"]
+    for o in g["objectives"]:
+        assert o["success"] and o["diagnostic"] and o["business"]
+
+
+def test_guide_suggests_from_plain_words_and_filters_one_objective(home):
+    g = objectives.guide(reg_of(home), goal="Quiero más ventas en mi tienda online", objective="sales")
+    assert g["suggested"][0] == "OUTCOME_SALES"
+    assert [o["objective"] for o in g["objectives"]] == ["OUTCOME_SALES"]
+    assert objectives.suggest("") == []
+    with pytest.raises(InputError):
+        objectives.guide(reg_of(home), objective="ventas_magicas")
+
+
+# --- lab guards ---------------------------------------------------------------------------------------------
+def test_lab_flag_only_from_the_client_profile(home):
+    (home / ".env").write_text("VACHO_ENABLE_WRITES=true\nMETA_LAB_ENABLED=true\n")
+    with pytest.raises(ConfigError, match="not a lab client"):
+        lab.run(reg_of(home), "real", meta=client(FakeMeta()))
+    assert "META_LAB_ENABLED" in __import__("vacho.config", fromlist=["x"]).CLIENT_ONLY_KEYS
+
+
+def test_lab_needs_writes_on(home):
+    (home / ".env").write_text("")
+    with pytest.raises(ConfigError, match="Write tools are disabled"):
+        lab.run(reg_of(home), "sandbox", meta=client(FakeMeta()))
+
+
+@pytest.mark.parametrize("account,why", [
+    ({"currency": "PEN", "amount_spent": "1520"}, "registra gasto"),
+    ({"currency": "PEN", "amount_spent": "0", "funding_source": "77"}, "medio de pago"),
+    ({"currency": "PEN"}, "desconocido"),
+])
+def test_lab_refuses_an_account_that_spent_or_can_pay(home, account, why):
+    fake = FakeMeta(account=account)
+    plan = lab.run(reg_of(home), "sandbox", meta=client(fake))
+    assert plan["dry_run"] and not plan["account"]["ok"] and "blocked" in plan
+    assert why in " ".join(plan["account"]["problems"])
+    with pytest.raises(GuardrailError, match="refused"):
+        lab.run(reg_of(home), "sandbox", execute=True, confirm=True, reason="x", meta=client(fake))
+    assert fake.posts == []
+
+
+def test_dry_run_posts_nothing_and_lists_missing_prerequisites(home):
+    fake = FakeMeta()
+    plan = lab.run(reg_of(home), "sandbox", meta=client(fake))
+    assert plan["dry_run"] and fake.posts == []
+    by = {p["id"]: p for p in plan["plan"]}
+    assert by["engagement.whatsapp.conversations"]["action"] == "validar"
+    assert by["sales.website.offsite_conversions"]["action"] == "omitir"
+    assert "META_LAB_PIXEL_ID" in by["sales.website.offsite_conversions"]["missing"]
+    assert by["app_promotion.none.app_installs"]["action"] == "omitir"
+    sample = plan["sample_params"]
+    assert sample["status"] == "PAUSED" and sample["targeting"]["geo_locations"]["countries"] == ["PE"]
+
+
+def test_execute_needs_confirm_and_reason(home):
+    fake = FakeMeta()
+    with pytest.raises(GuardrailError, match="confirm"):
+        lab.run(reg_of(home), "sandbox", execute=True, confirm=True, reason=" ", meta=client(fake))
+    assert fake.posts == []
+
+
+# --- lab runs -----------------------------------------------------------------------------------------------
+def test_validate_run_records_ok_rejected_and_skipped(home):
+    fake = FakeMeta(reject={"MESSAGING_APPOINTMENT_CONVERSION": 1885272})
+    reg = reg_of(home)
+    out = lab.run(reg, "sandbox", ["leads"], execute=True, confirm=True, reason="probar leads", meta=client(fake))
+    camps = [p for p in fake.posts if p[0].endswith("/campaigns")]
+    adsets = [p for p in fake.posts if p[0].endswith("/adsets")]
+    assert len(camps) == 1 and camps[0][1]["status"] == "PAUSED" and camps[0][1]["objective"] == "OUTCOME_LEADS"
+    assert all(d["status"] == "PAUSED" and json.loads(d["execution_options"]) == ["validate_only"] for _, d in adsets)
+    assert all(not p[0].isdigit() for p in fake.posts)  # no status change, nothing set ACTIVE
+    wa = next(d for _, d in adsets if d["optimization_goal"] == "CONVERSATIONS")
+    assert json.loads(wa["promoted_object"]) == {"page_id": "555", "whatsapp_phone_number": "51999000111"}
+    assert wa["destination_type"] == "WHATSAPP"
+    res = {r["id"]: r for r in out["results"]}
+    assert res["leads.whatsapp.conversations"]["status"] == "ok"
+    bad = res["leads.whatsapp.messaging_appointment_conversion"]
+    assert bad["status"] == "rejected" and bad["code"] == 100 and bad["subcode"] == 1885272
+    assert "not allowed" in bad["message"]
+    assert res["leads.website.offsite_conversions"]["status"] == "skipped"
+    # the guide now shows Meta's answers
+    g = objectives.guide(reg, objective="leads")
+    st = {c["id"]: c["status"] for c in g["objectives"][0]["combos"]}
+    assert st["leads.whatsapp.conversations"] == "arranca"
+    assert st["leads.whatsapp.messaging_appointment_conversion"] == "rechazado"
+    assert st["leads.website.offsite_conversions"] == "omitido"
+    rows = list(csv.DictReader((home / "changelog/vacho_changes.csv").open(encoding="utf-8")))
+    assert [r["action"] for r in rows] == ["lab_create"] and rows[0]["reason"] == "probar leads"
+
+
+def test_second_run_reuses_the_lab_campaign(home):
+    fake = FakeMeta()
+    reg = reg_of(home)
+    lab.run(reg, "sandbox", ["awareness"], execute=True, confirm=True, reason="a", meta=client(fake))
+    lab.run(reg, "sandbox", ["awareness"], execute=True, confirm=True, reason="b", meta=client(fake))
+    assert len([p for p in fake.posts if p[0].endswith("/campaigns")]) == 1
+
+
+def test_create_mode_reads_back_and_archive_touches_only_lab_objects(home):
+    fake = FakeMeta()
+    reg = reg_of(home)
+    out = lab.run(reg, "sandbox", ["engagement"], "crear", execute=True, confirm=True, reason="c", meta=client(fake))
+    ok = [r for r in out["results"] if r["status"] == "ok"]
+    assert ok and all(r["stored"]["effective_status"] == "PAUSED" for r in ok)
+    assert all("execution_options" not in d for p, d in fake.posts if p.endswith("/adsets"))
+    fake.objects["424242"] = {"effective_status": "ACTIVE"}  # someone else's object
+    plan = lab.archive(reg, "sandbox", meta=client(fake))
+    assert plan["dry_run"] and plan["to_archive"][0]["type"] == "adset" and plan["to_archive"][-1]["type"] == "campaign"
+    with pytest.raises(GuardrailError):
+        lab.archive(reg, "sandbox", execute=True, confirm=False, reason="x", meta=client(fake))
+    done = lab.archive(reg, "sandbox", execute=True, confirm=True, reason="limpiar", meta=client(fake))
+    assert set(done["archived"]) == {x["id"] for x in plan["to_archive"]}
+    archived = [p for p, d in fake.posts if p.isdigit()]
+    assert "424242" not in archived and all(d == {"status": "ARCHIVED", "access_token": "w"}
+                                            for p, d in fake.posts if p.isdigit())
+    assert lab.archive(reg, "sandbox", meta=client(fake))["to_archive"] == []
+
+
+def test_campaign_rejection_marks_its_combos(home):
+    fake = FakeMeta(campaign_error="Budget sharing must be set")
+    out = lab.run(reg_of(home), "sandbox", ["traffic"], execute=True, confirm=True, reason="t", meta=client(fake))
+    tested = [r for r in out["results"] if r["status"] != "skipped"]
+    assert tested and all(r["status"] == "rejected" and r["step"] == "campaign" for r in tested)
+    assert not [p for p in fake.posts if p[0].endswith("/adsets")]
+
+
+def test_lab_client_has_no_activate_or_delete():
+    c = client(FakeMeta())
+    assert not any(hasattr(c, n) for n in ("delete", "set_status", "activate", "create_ad", "create_creative"))
+
+
+def test_auth_error_stops_the_run(home):
+    class Denied(FakeMeta):
+        def post(self, url, data=None, files=None, timeout=None):
+            self.posts.append((url, data))
+            return Resp({"error": {"code": 200, "message": "Requires ads_management"}}, 400)
+    from vacho.errors import AuthError
+    with pytest.raises(AuthError):
+        lab.run(reg_of(home), "sandbox", ["awareness"], execute=True, confirm=True, reason="x", meta=client(Denied()))
+
+
+def test_tools_registered_only_with_writes(home):
+    from fastmcp import Client
+    from vacho.server import build_server
+
+    async def names(h):
+        async with Client(build_server(reg_of(h))) as c:
+            return {t.name for t in await c.list_tools()}
+    on = asyncio.run(names(home))
+    assert {"meta_objectives_guide", "meta_lab_run", "meta_lab_archive"} <= on
+    (home / ".env").write_text("")
+    off = asyncio.run(names(home))
+    assert "meta_objectives_guide" in off and "meta_lab_run" not in off

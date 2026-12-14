@@ -47,6 +47,7 @@ SPIKE = 1.5                    # yesterday's cost per result over 1.5× the 30-d
 MIN_RESULTS = 5                # a campaign needs 5+ results in 7 days to be called cheaper
 MIN_SHARE_CHEAP, MIN_SHARE_COSTLY = 0.05, 0.15
 PACE_BAND = 0.10               # ±10% = en línea, like the portal
+PACE_ALERT = 0.10              # projected month end 10%+ away from the plan = «Ojo hoy», with the daily fix
 MONTHS = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"]
 DAYS = ["lun", "mar", "mié", "jue", "vie", "sáb", "dom"]
 
@@ -125,8 +126,11 @@ def platform_block(rows: list[tuple], platform: str, y: date, ceiling: float | N
         proj = mtd / elapsed * length if elapsed else 0.0
         state = ("en_linea" if expected and abs(mtd - expected) <= PACE_BAND * expected
                  else "arriba" if mtd > expected else "abajo")
+        left = length - elapsed  # today included: yesterday is the last day counted
         out["pace"] = {"plan": plan_amount, "mtd": mtd, "expected": expected, "projection": proj,
-                       "state": state}
+                       "state": state, "days_left": left, "avg_day": mtd / elapsed if elapsed else 0.0,
+                       "need_day": max(plan_amount - mtd, 0.0) / left if left else None,
+                       "off": bool(left) and abs(proj - plan_amount) > PACE_ALERT * plan_amount}
     # campaigns, last 7 days against the platform's own 7-day average
     week = {y - timedelta(days=i) for i in range(7)}
     camps: dict[str, list[float]] = {}
@@ -251,8 +255,19 @@ def lines(p: dict) -> dict:
         ref = (f" (tope {_m(b['ref'], cur)})" if b["ref_kind"] == "tope" and b["ref"] else
                f" (promedio 30 días {_m(b['ref'], cur)})" if b["ref"] else "")
         tec.append(f"{nm}, ayer: {_m(b['spend'], cur)} · {_n(b['results'])} resultados{cpr}{ref}.")
-        if b["pace"]:
-            pc = b["pace"]
+        pc = b["pace"]
+        if pc and pc["off"]:
+            if pc["mtd"] >= pc["plan"]:
+                ojo.append(f"{nm} ya gastó {_m(pc['mtd'], cur)}, todo el plan del mes ({_m(pc['plan'], cur)}), y "
+                           f"quedan {pc['days_left']} días.")
+            else:
+                down = pc["projection"] < pc["plan"]
+                ojo.append(f"{nm} va por {'debajo' if down else 'encima'} del plan: a este ritmo cierra en "
+                           f"{_m(pc['projection'], cur)} de {_m(pc['plan'], cur)}. Para "
+                           f"{'llegar' if down else 'cerrar en el plan'}, "
+                           f"{'necesita' if down else 'baja a'} {_m(pc['need_day'], cur)}/día los "
+                           f"{pc['days_left']} días que quedan (hoy promedia {_m(pc['avg_day'], cur)}/día).")
+        if pc:
             st = {"en_linea": "en línea", "arriba": "por encima", "abajo": "por debajo"}[pc["state"]]
             tec.append(f"{nm}, ritmo del mes: {_m(pc['mtd'], cur)} de {_m(pc['plan'], cur)} ({st}; a este ritmo "
                        f"cierra en {_m(pc['projection'], cur)}).")

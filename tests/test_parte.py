@@ -167,3 +167,17 @@ def test_big_ratios_read_as_times_not_percent():
     b = pt.platform_block(rows(override={(0, "A"): (60.0, 2.0)}), "meta", Y, None, None, DAYS)  # 30 vs 10
     ojo = pt.lines({"currency": "PEN", "alerts": [], "stale": False, "last_day": Y.isoformat(), "platforms": [b]})["ojo"]
     assert ojo == ["Meta: ayer cada resultado costó S/ 30.00, 3,0 veces el promedio de 30 días (S/ 10.00)."]
+
+
+def test_pacing_far_from_plan_goes_to_ojo_with_the_daily_fix():
+    r = rows(days=Y.day, camps=(("A", 20.25, 2.0),))  # 14 days × 20.25 = 283.50; 17 days left (Dec has 31)
+    ojo = lambda plan: pt.lines({"currency": "PEN", "alerts": [], "stale": False, "last_day": Y.isoformat(),  # noqa: E731
+                                 "platforms": [pt.platform_block(r, "google_ads", Y, None, plan, DAYS)]})["ojo"]
+    assert ojo(1500.0) == ["Google Ads va por debajo del plan: a este ritmo cierra en S/ 627.75 de S/ 1,500.00. "
+                           "Para llegar, necesita S/ 71.56/día los 17 días que quedan (hoy promedia S/ 20.25/día)."]
+    assert ojo(500.0)[0].startswith("Google Ads va por encima del plan") and "baja a S/ 12.74/día" in ojo(500.0)[0]
+    assert ojo(620.0) == []  # 627.75 vs 620: inside 10%
+    assert ojo(200.0) == ["Google Ads ya gastó S/ 283.50, todo el plan del mes (S/ 200.00), y quedan 17 días."]
+    p = {"client": "c", "name": "C", "currency": "PEN", "alerts": [], "stale": False, "last_day": Y.isoformat(),
+         "platforms": [pt.platform_block(r, "google_ads", Y, None, 1500.0, DAYS)]}
+    assert "1 cosa para mirar" in pt.render([p], TODAY)["subject"]

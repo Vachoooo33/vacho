@@ -526,7 +526,7 @@ Un correo corto al empezar el día con lo que hay que mirar hoy, en todos tus cl
 
 | Parte | Qué dice |
 |---|---|
-| Ojo hoy | Las alertas altas de salud, el costo por resultado de ayer disparado (1,5 × el promedio de 30 días, o sobre tu tope) y gasto sin resultados. |
+| Ojo hoy | Las alertas altas de salud, el costo por resultado de ayer disparado (1,5 × el promedio de 30 días, o sobre tu tope), gasto sin resultados y el ritmo del mes cuando la proyección se aleja 10%+ del plan del portal, con cuánto gastar por día para llegar (o bajar) al plan. |
 | Oportunidades | Últimos 7 días, dentro de cada plataforma: campañas 25% más baratas que el promedio (5+ resultados), candidatas a más presupuesto, y las que salen 50% más caras con 15%+ de la inversión, por revisar. |
 | Lo técnico | Ayer por plataforma (inversión, resultados, costo c/u contra su referencia) y el ritmo del mes contra el plan del portal, con la proyección. |
 

@@ -1,4 +1,4 @@
-"""Plan + objectives match (0.52): the month's media plan (portal) and the client's goal (context file or the
+"""Plan + objectives match (0.52): the month's media plan (portal, or the local plan since 0.53) and the client's goal (context file or the
 user's words) turned into what to run on each platform: Meta objective × destination × optimization and Google
 campaign type × strategy, each with what the labs saw (arranca / requiere configuración / rechazado / por
 validar), the KPI that says it worked and the checks to do before launching. Read-only: it changes nothing.
@@ -27,11 +27,9 @@ def _goal_text(reg, client, goal: str | None) -> tuple[str | None, str | None, d
 
 
 def _plan(reg, client: str, month: str) -> tuple[dict | None, str | None]:
-    try:
-        from .portal_plan import current
-        return current(reg, client, month)
-    except Exception as exc:  # noqa: BLE001 - no portal key / no network: the match still works
-        return None, f"Sin plan del portal ({str(exc)[:120]}): dime el presupuesto del mes por plataforma."
+    """The portal's plan when it has the month, otherwise the plan saved on this PC (0.53)."""
+    from .month import month_plan
+    return month_plan(reg, client, month)
 
 
 def _meta(reg, goal: str | None) -> dict:
@@ -102,7 +100,8 @@ def match(reg, client: str | None = None, goal: str | None = None, month: str | 
            "rule": ("Platform metric ≠ business metric: say which KPI proves it worked (business) and which only "
                     "diagnoses. 'arranca' = the lab saw the platform accept it; 'requiere configuración' = give the fix "
                     "before launching; 'por validar' = not confirmed yet. Nothing is created here: launching is "
-                    "/vacho:lanzar-mes (Meta, paused) after the user's yes.")}
+                    "/vacho:lanzar-mes (Meta, paused) after the user's yes. Once the user approves the proposal, save it "
+                    "with save_month_proposal (and the budgets with save_month_plan if there was no plan).")}
     if ctx:
         out["context_used"] = ctx
     if not text:
@@ -110,6 +109,10 @@ def match(reg, client: str | None = None, goal: str | None = None, month: str | 
                       "conozcan)? Con eso armo la propuesta; si quieres, lo guardo en su ficha (/vacho:contexto).")
     if plan_note:
         out["plan_note"] = plan_note
+    from .month import proposal
+    saved = proposal(reg.configs.root, s.client, month)
+    if saved:
+        out["saved_proposal"] = saved
     if not platforms:
         out["note"] = "No hay plataformas conectadas ni plan del mes para este cliente."
     return out

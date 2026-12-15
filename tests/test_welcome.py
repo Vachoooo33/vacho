@@ -1,6 +1,7 @@
 """vacho_first_steps: the install checklist and the one next step, without reading secret values."""
 
 import json
+from datetime import date
 
 from vacho.config import ClientConfigs
 from vacho.welcome import connections, first_steps
@@ -48,17 +49,49 @@ def test_sync_pending_until_every_connected_platform_has_data(tmp_path):
     assert s["cuentas"]["done"] and not s["datos"]["done"]
     assert s["datos"]["detail"] == {"pendiente": {"clinica": ["ga4"]}}
     cov.append({"client": "clinica", "platform": "ga4"})
-    out = first_steps(ClientConfigs(tmp_path), cov, None)
-    assert out["next"]["key"] == "sync_diario"
-    out = first_steps(ClientConfigs(tmp_path), cov, "07:00",
-                      {"installed": "0.39.0", "latest": "0.40.0", "channel": "estable", "up_to_date": False})
-    assert not out["ready"] and out["next"]["key"] == "contexto" and "docs/CONTEXTO.md" in out["next"]["how"]
+    out = first_steps(ClientConfigs(tmp_path), cov, None, today=date(2026, 12, 15))
+    assert out["next"]["key"] == "contexto" and "docs/CONTEXTO.md" in out["next"]["how"]
     (tmp_path / "clients/clinica.contexto.md").write_text("# Contexto\n")
-    out = first_steps(ClientConfigs(tmp_path), cov, "07:00",
-                      {"installed": "0.39.0", "latest": "0.40.0", "channel": "estable", "up_to_date": False})
-    assert out["ready"] and out["progress"] == "6/6" and out["next"] is None
+    out = first_steps(ClientConfigs(tmp_path), cov, None, today=date(2026, 12, 15))
+    assert out["next"]["key"] == "plan_mes" and out["next"]["detail"] == {"mes": "2026-12", "sin_plan": ["clinica"]}
+    (tmp_path / "plans").mkdir()
+    (tmp_path / "plans/clinica.mes.json").write_text(json.dumps(
+        {"months": {"2026-12": {"total": 100, "platforms": {"meta": 100}}}}))
+    out = first_steps(ClientConfigs(tmp_path), cov, None, today=date(2026, 12, 15))
+    assert out["next"]["key"] == "armar_mes"
+    (tmp_path / "plans/clinica.propuesta.json").write_text(json.dumps(
+        {"months": {"2026-12": {"lines": [{"platform": "meta", "combo": "x"}]}}}))
+    out = first_steps(ClientConfigs(tmp_path), cov, None, today=date(2026, 12, 15))
+    assert out["next"]["key"] == "sync_diario"
+    v = {"installed": "0.39.0", "latest": "0.40.0", "channel": "estable", "up_to_date": False}
+    out = first_steps(ClientConfigs(tmp_path), cov, "07:00", v, today=date(2026, 12, 15))
+    assert out["ready"] and out["progress"] == "8/8" and out["next"] is None
     assert any("clinica" in q for q in out["try"])
     assert _steps(out)["version"]["done"] is False and _steps(out)["version"]["optional"]
+    # a new month asks for its plan again
+    out = first_steps(ClientConfigs(tmp_path), cov, "07:00", v, today=date(2027, 1, 2))
+    assert out["next"]["key"] == "plan_mes" and out["next"]["detail"]["mes"] == "2027-01"
+
+
+def test_portal_copy_counts_as_plan_and_lab_profiles_are_skipped(tmp_path):
+    (tmp_path / ".env").write_text("")
+    (tmp_path / "clients").mkdir()
+    (tmp_path / "clients/clinica.env").write_text("META_ACCESS_TOKEN=t\nMETA_AD_ACCOUNT_ID=1\n")
+    (tmp_path / "clients/lab_meta.env").write_text("META_LAB_ENABLED=true\nMETA_ACCESS_TOKEN=t\nMETA_AD_ACCOUNT_ID=2\n")
+    (tmp_path / "plans").mkdir()
+    (tmp_path / "plans/clinica.portal.json").write_text(json.dumps(
+        {"months": {"2026-12": {"total": 100, "platforms": {"meta": 100}}}}))
+    out = first_steps(ClientConfigs(tmp_path), [], None, today=date(2026, 12, 15))
+    s = _steps(out)
+    assert s["cliente"]["detail"] == ["clinica"] and "lab_meta" not in json.dumps(out)
+    assert s["plan_mes"]["done"] and s["armar_mes"]["detail"] == {"sin_propuesta": ["clinica"]}
+
+
+def test_plan_steps_do_not_block_without_ad_accounts(tmp_path):
+    (tmp_path / ".env").write_text("GA4_PROPERTY_ID=9\n")
+    out = first_steps(ClientConfigs(tmp_path), [{"client": "default", "platform": "ga4"}], "07:00")
+    s = _steps(out)
+    assert s["plan_mes"]["optional"] and s["armar_mes"]["optional"]
 
 
 def test_single_client_mode_counts_root_credentials(tmp_path):

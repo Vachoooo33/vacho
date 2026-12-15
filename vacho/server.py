@@ -227,7 +227,7 @@ def build_server(registry: Registry | None = None) -> FastMCP:
     def vacho_first_steps() -> dict:
         """Where this Vacho install stands, for a new user or "what can Vacho do / where do I start":
         folder, clients, which platforms are connected per client (true/false only, never values),
-        first sync, daily sync, portal key and version. `next` is the one step to do now; `try` has
+        first sync, context file, this month's plan and approved proposal, daily sync, portal key and version. `next` is the one step to do now; `try` has
         example questions once everything is ready. Explain one step at a time, in the user's language."""
         from .schedule import current_time
         from .welcome import first_steps
@@ -614,6 +614,40 @@ def _register_notes(mcp: FastMCP, reg: Registry) -> None:
         looks like a credential is refused."""
         from . import context
         return context.save_context(reg, client, sections, replace)
+
+    @mcp.tool(annotations=LOCAL)
+    @_clear_errors
+    def save_month_plan(platforms: Annotated[dict[str, float], Field(description=(
+                            "Budget for the month per platform, e.g. {\"meta\": 1500, \"google_ads\": 1000}."))],
+                        month: Annotated[str | None, Field(default=None, pattern=r"^\d{4}-(0[1-9]|1[0-2])$",
+                                                           description="YYYY-MM, default this month")] = None,
+                        total: Annotated[float | None, Field(default=None, ge=0, description=(
+                            "Month total; default the sum of the platforms"))] = None,
+                        currency: Annotated[str | None, Field(default=None, pattern=r"^[A-Za-z]{3}$",
+                                                              description="PEN, USD, EUR...")] = None,
+                        client: Client = None) -> dict:
+        """Save the month's media plan on this PC (plans/<client>.mes.json), for users without the CROWBAR
+        portal. Call it ONLY with amounts the user said or approved in this conversation. When the portal
+        has the month, the portal wins. Changes nothing in any ad account."""
+        from .month import save_plan
+        return save_plan(reg, client, platforms, month, total, currency)
+
+    @mcp.tool(annotations=LOCAL)
+    @_clear_errors
+    def save_month_proposal(lines: Annotated[list[dict], Field(description=(
+                                "What to run, one item per line: {\"platform\": \"meta\" | \"google_ads\", \"combo\": "
+                                "<suggestions[].id from objectives_plan_match>, \"budget\": number, \"note\": short "
+                                "text}. Max 12."))],
+                            month: Annotated[str | None, Field(default=None, pattern=r"^\d{4}-(0[1-9]|1[0-2])$",
+                                                               description="YYYY-MM, default this month")] = None,
+                            goal: Annotated[str | None, Field(default=None, max_length=300,
+                                                              description="The goal in the user's words")] = None,
+                            client: Client = None) -> dict:
+        """Save the month's proposal the user approved (plans/<client>.propuesta.json): the combinations
+        from objectives_plan_match with their budget. Call it ONLY after the user's yes to that proposal in
+        this conversation. Creates nothing in any ad account: launching is a separate step."""
+        from .month import save_proposal
+        return save_proposal(reg, client, lines, month, goal)
 
 
 Month = Annotated[str | None, Field(description="YYYY-MM; default this month")]

@@ -30,15 +30,22 @@ Llama a la tool `vacho_first_steps` (no busques archivos ni leas `.env`). Luego:
 - En `cuentas`, di qué plataformas están conectadas por cliente según los `true`/`false`; nunca muestres ni pidas valores. Si alguien pega un token en el chat, dile que lo revoque y genere otro.
 - Si `ready` es verdadero: felicítalo en una línea, propón 2–3 preguntas de `try` para probar ya, y menciona que `/vacho:version` le dice si hay versión nueva (se actualiza con `vacho update`).
 
-## 4. Armar el mes (cuando ya hay un cliente conectado)
+## 4. Plan del mes y armar el mes
 
-Si `ready` es verdadero (o el cliente ya tiene cuentas conectadas), ofrece armar el mes en un paso: llama a `objectives_plan_match` (lee el plan del mes del portal y lo que cuenta como resultado en la ficha de contexto). Muéstralo por plataforma:
+Los pasos `plan_mes` y `armar_mes` se renuevan cada mes (en la zona horaria del cliente). Solo aplican a clientes con Meta o Google Ads conectados.
+
+**Plan del mes (`plan_mes`).** Si usa el portal de CROWBAR, el plan se carga ahí y Vacho lo lee. Si no, pregúntale el presupuesto del mes por plataforma («¿cuánto va a Meta y cuánto a Google este mes?»), repítelo en una línea con la moneda y, con su "sí", guárdalo con `save_month_plan`. Queda en su PC (`plans/<cliente>.mes.json`); si el portal tiene ese mes, manda el portal.
+
+**Armar el mes (`armar_mes`).** Llama a `objectives_plan_match` (cruza el plan del mes con lo que cuenta como resultado en la ficha de contexto). Muéstralo por plataforma:
 
 - **Meta**: objetivo → destino → optimización, y **Google Ads**: tipo de campaña → estrategia de puja. Una recomendación principal por plataforma y, si hay, una alternativa.
 - Junto a cada una, su presupuesto del plan y el % del total, el KPI que dice que funcionó y el KPI del negocio (no son lo mismo).
 - Lo que dijo el laboratorio: «arranca» sin más; «requiere configuración» con el arreglo antes de lanzar (p. ej. una acción de conversión en Google); «por validar» dicho tal cual.
-- Si trae `ask` (no sabe qué cuenta como resultado), pregúntalo primero y ofrece guardarlo en la ficha (`/vacho:contexto`). Si no hay plan del portal, pide el presupuesto del mes por plataforma.
+- Si trae `ask` (no sabe qué cuenta como resultado), pregúntalo primero y ofrece guardarlo en la ficha (`/vacho:contexto`). Si no hay plan (`plan_note`), haz primero el paso del plan.
+- Si trae `saved_proposal`, ya hay una propuesta aprobada este mes: muéstrala y pregunta si la cambia.
 
-No crea nada: lanzar es otro paso (`/vacho:lanzar-mes` en Meta, en pausa) después de su "sí".
+Cuando diga "sí" a la propuesta (o la corrija), guárdala con `save_month_proposal`: una línea por plataforma con el `id` de la sugerencia elegida (`combo`), su presupuesto y una nota corta si hace falta. Si devuelve `warnings` (las líneas no suman lo del plan), díselo.
+
+No crea nada en las cuentas: lanzar es otro paso (`/vacho:lanzar-mes` en Meta, en pausa) después de su "sí".
 
 Termina preguntando si quiere que hagas tú el siguiente paso. No hagas cambios sin su "sí".

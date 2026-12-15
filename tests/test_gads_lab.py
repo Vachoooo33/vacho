@@ -224,8 +224,9 @@ def test_video_combos_and_the_google_guide_points_to_what_google_takes():
 
 
 def test_plan_match_puts_plan_goal_and_both_labs_together(home, monkeypatch):
-    from vacho import match, portal_plan
+    from vacho import match, portal_plan, publish
     (home / "clients/cliente.env").write_text(GADS + "META_ACCESS_TOKEN=r\nMETA_AD_ACCOUNT_ID=123\n")
+    monkeypatch.setattr(publish, "publish_configured", lambda reg: True)
     monkeypatch.setattr(portal_plan, "current", lambda reg, c, m: (
         {"total": 1000, "platforms": {"meta": 600, "google_ads": 400}, "currency": "PEN", "source": "portal"}, None))
     out = match.match(reg_of(home), "cliente", "más mensajes por WhatsApp que terminen en ventas", "2026-12")

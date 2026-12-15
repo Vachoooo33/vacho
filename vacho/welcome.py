@@ -1,13 +1,16 @@
 """First steps: where this Vacho install stands and the one next step (`/vacho:empezar`).
 
-Reads only file names, which variables are set (never their values), the local store's coverage
-and whether the daily task exists. Calls no ad platform.
+Reads only file names, which variables are set (never their values), the local store's coverage,
+whether this month has a plan and an approved proposal (0.53) and whether the daily task exists. Calls no ad platform.
 """
 
 from __future__ import annotations
 
+from datetime import date
+
 from .config import ClientConfigs, Settings
 from .errors import ConfigError
+from .month import has_plan, proposal, this_month
 
 # Platform -> (label, variables that must all be set). Values are never read back out.
 PLATFORMS = {
@@ -36,11 +39,21 @@ def _step(key: str, done: bool, title: str, how: str, *, optional: bool = False,
 
 
 def first_steps(configs: ClientConfigs, coverage: list[dict] | None, schedule_time: str | None,
-                version: dict | None = None) -> dict:
+                version: dict | None = None, today: date | None = None) -> dict:
     """Checklist of the install, in order, with the first pending required step as `next`."""
     root = configs.root
     has_env = (root / ".env").is_file()
-    clients = configs.list_clients()
+    tz = {}
+    clients = []
+    for n in configs.list_clients():  # lab profiles are test accounts, not clients
+        try:
+            s = configs.settings(n)
+        except ConfigError:
+            clients.append(n)
+            continue
+        if not s.is_lab:
+            clients.append(n)
+            tz[n] = s.timezone
     steps = [_step("carpeta", has_env, "Carpeta de Vacho con su .env",
                    "Corre /vacho:setup (o el autoinstalador de crowbar.pe/vacho) para crear la carpeta.",
                    detail=str(root))]
@@ -49,7 +62,9 @@ def first_steps(configs: ClientConfigs, coverage: list[dict] | None, schedule_ti
     names = clients or (["default"] if has_env else [])
     for name in names:
         try:
-            per_client[name] = connections(configs.settings(name))
+            s = configs.settings(name)
+            per_client[name] = connections(s)
+            tz.setdefault(name, s.timezone)
         except ConfigError:
             per_client[name] = {k: False for k in PLATFORMS}
     any_conn = {n: [k for k, ok in c.items() if ok] for n, c in per_client.items()}
@@ -68,14 +83,30 @@ def first_steps(configs: ClientConfigs, coverage: list[dict] | None, schedule_ti
     steps.append(_step("datos", bool(synced) and not missing_sync, "Primer sync: datos en tu base local",
                        "Pídele a Claude «sincroniza <cliente>» o en la terminal: vacho sync --client <cliente>",
                        detail={"pendiente": missing_sync} if missing_sync else None))
-    steps.append(_step("sync_diario", bool(schedule_time), "Sync diario automático",
-                       "En la terminal, desde tu carpeta de Vacho: vacho schedule install --at 07:00",
-                       detail=schedule_time))
     no_ctx = [n for n in names if not (configs.clients_dir / f"{n}.contexto.md").is_file()]
     steps.append(_step("contexto", bool(names) and not no_ctx,
                        "Ficha de contexto de cada cliente (quién responde, sus reglas y los flujos que ya existen)",
                        "Corre /vacho:contexto: unas preguntas y Claude la guarda. Guía con ejemplos: docs/CONTEXTO.md.",
                        detail={"sin_ficha": no_ctx} if no_ctx else None))
+
+    ads = [n for n in names if per_client.get(n, {}).get("meta") or per_client.get(n, {}).get("google_ads")]
+    month = {n: this_month(tz.get(n) or "America/Lima", today) for n in ads}
+    no_plan = [n for n in ads if not has_plan(root, n, month[n])]
+    no_prop = [n for n in ads if not proposal(root, n, month[n])]
+    when = sorted(set(month.values()))
+    steps.append(_step("plan_mes", bool(ads) and not no_plan, "Plan del mes: presupuesto por plataforma",
+                       "Si usas el portal de CROWBAR, cárgalo ahí. Si no, dile a Claude «el plan de <cliente> este "
+                       "mes es X en Meta y Y en Google» y lo guarda en tu PC.",
+                       optional=not ads, detail=({"mes": when[0] if len(when) == 1 else when, "sin_plan": no_plan}
+                                                 if no_plan else None)))
+    steps.append(_step("armar_mes", bool(ads) and not no_prop,
+                       "Armar el mes: qué correr en cada plataforma, aprobado por ti",
+                       "Pídele a Claude «arma el mes de <cliente>»: cruza el plan con lo que cuenta como resultado "
+                       "en la ficha y propone objetivo y puja por plataforma. Con tu «sí» guarda la propuesta.",
+                       optional=not ads, detail={"sin_propuesta": no_prop} if no_prop else None))
+    steps.append(_step("sync_diario", bool(schedule_time), "Sync diario automático",
+                       "En la terminal, desde tu carpeta de Vacho: vacho schedule install --at 07:00",
+                       detail=schedule_time))
 
     steps.append(_step("portal", bool(configs.base.get("VACHO_PUBLISH_KEY")), "Portal de clientes (opcional)",
                        "Solo si trabajas con CROWBAR: pide una llave de publicación y ponla en el .env de la carpeta.",

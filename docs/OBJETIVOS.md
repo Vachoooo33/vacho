@@ -168,3 +168,9 @@ Con una acción de conversión de prueba en la cuenta (`--preparar`), API v26, s
 
 - `vacho objetivos --google [--meta "lo que busca el negocio"]` (tool `google_objectives_guide`): por objetivo del negocio (reconocimiento, aparecer primero en búsquedas, tráfico, clientes potenciales, ventas), el tipo de campaña × estrategia de puja en orden de preferencia, qué necesita (p. ej. una acción de conversión), el KPI que dice que funcionó y el del negocio, con la respuesta del laboratorio de Google.
 - `vacho objetivos --plan [--client X] [--meta "…"] [--mes AAAA-MM]` (tool `objectives_plan_match`, y el paso «Armar el mes» de `/vacho:empezar`): junta el plan del mes del portal (presupuesto por plataforma), lo que cuenta como resultado en la ficha de contexto y las dos guías. Por plataforma conectada: presupuesto y % del plan, la recomendación de Meta (objetivo → destino → optimización) y la de Google (tipo → estrategia) con lo que vieron los laboratorios, y qué revisar antes de lanzar. Solo lee: lanzar es otro paso, con su «sí».
+
+## Plan del mes y propuesta guardada (0.53)
+
+- **Plan del mes sin portal:** `save_month_plan` guarda el presupuesto del mes por plataforma en `plans/<cliente>.mes.json` (con su «sí», desde la conversación). `objectives_plan_match` usa el plan del portal si tiene ese mes y, si no, este. No cambia el tope de Free Roam (que sigue con su archivo y el portal).
+- **Propuesta aprobada:** `save_month_proposal` guarda en `plans/<cliente>.propuesta.json` qué correr cada mes: una línea por plataforma con la combinación (`suggestions[].id` del match), su presupuesto y una nota. Solo acepta combinaciones que conocen los laboratorios y rechaza textos que parecen credenciales. No crea nada en las cuentas.
+- **Primeros pasos:** «Plan del mes» y «Armar el mes» en `/vacho:empezar` se marcan con esos archivos (o la copia del portal) y vuelven a pedirse al empezar cada mes.

@@ -146,7 +146,10 @@ KEYWORDS = [
 # recorded as "setup" (the guide says "requiere configuración") with the fix in plain words, not as rejected.
 SETUP_SUBCODES = {
     1815089: "La página tiene que aceptar una vez las condiciones de anuncios para clientes potenciales de Meta "
-             "(facebook.com/ads/leadgen/tos, elige la página). Después vuelve a correr el laboratorio.",
+             "(facebook.com/ads/leadgen/tos, elige la página). Después vuelve a correr el laboratorio. Si la web ya dice "
+             "«Aceptadas» y Meta sigue rechazando, la aceptación no llegó a la API (leadgen_tos_acceptance_time "
+             "vacío): crea un formulario en la página (Business Suite → Formularios instantáneos) y vuelve a "
+             "probar más tarde; Meta puede tardar en registrarla.",
     2446885: "El número de WhatsApp vinculado a la página es de WhatsApp personal: Meta pide una cuenta de WhatsApp "
              "Business. Vincula a la página un número que use WhatsApp Business (app o plataforma) y vuelve a correr "
              "el laboratorio.",

@@ -31,6 +31,8 @@ Prueba en Meta cada combinación y guarda lo que responde. Corre solo con un cli
 3. Ejecuta solo con su "sí" y un motivo: `meta_lab_run(dry_run=False, confirm=True, reason=…)`. Resume: cuántas arrancan, cuáles rechazó Meta y por qué (su mensaje, corto), cuáles faltan por un dato.
 4. Para limpiar: `meta_lab_archive` muestra lo que el laboratorio creó; archiva solo con su "sí" (`dry_run=False, confirm=True, reason`). No toca nada que no haya creado el laboratorio.
 
+**Guía de Google (0.52):** para Google Ads usa `google_objectives_guide(goal)`: objetivo del negocio (reconocimiento, aparecer primero en búsquedas, tráfico, clientes potenciales, ventas) → tipo de campaña × estrategia de puja, con lo que vio el laboratorio de Google y qué usar en su lugar si Google rechaza una forma. Para armar el mes con el plan del portal y las dos plataformas a la vez: `objectives_plan_match`.
+
 **Laboratorio de Google (0.51):** lo mismo para Google Ads con `google_lab_run(types=[…])`: tipo de campaña × estrategia de puja en una cuenta de prueba de Google (perfil con `GOOGLE_ADS_LAB_ENABLED=true`; Google tiene que decir `test_account`). Igual: primero el plan, ejecutar solo con su "sí" y un motivo; `google_lab_archive` elimina solo lo que creó.
 
 Reglas:

@@ -265,10 +265,12 @@ def test_tools_registered_only_with_writes(home):
         async with Client(build_server(reg_of(h))) as c:
             return {t.name for t in await c.list_tools()}
     on = asyncio.run(names(home))
-    assert {"meta_objectives_guide", "meta_lab_run", "meta_lab_archive"} <= on
+    assert {"meta_objectives_guide", "meta_lab_run", "meta_lab_archive", "google_lab_run", "google_lab_prepare",
+            "google_lab_archive", "google_objectives_guide", "objectives_plan_match"} <= on
     (home / ".env").write_text("")
     off = asyncio.run(names(home))
-    assert "meta_objectives_guide" in off and "meta_lab_run" not in off
+    assert {"meta_objectives_guide", "google_objectives_guide", "objectives_plan_match"} <= off
+    assert "meta_lab_run" not in off and "google_lab_run" not in off
 
 
 def test_daily_sync_skips_lab_profiles(home):

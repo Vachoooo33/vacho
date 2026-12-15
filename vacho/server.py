@@ -553,6 +553,41 @@ def _register_notes(mcp: FastMCP, reg: Registry) -> None:
 
     @mcp.tool(annotations=STORE)
     @_clear_errors
+    def google_objectives_guide(goal: Annotated[str | None, Field(
+                                    default=None, max_length=300,
+                                    description="The business goal in plain words, e.g. 'calls and forms from "
+                                                "people searching our service'")] = None,
+                                only: Annotated[str | None, Field(
+                                    default=None, pattern="^(awareness|brand_search|traffic|leads|sales)$",
+                                    description="Only this goal")] = None) -> dict:
+        """Google Ads objectives guide (0.52): per business goal (awareness, brand_search, traffic, leads,
+        sales), the campaign type × bidding strategy to use in order of preference, what it needs (e.g. a
+        conversion action), the KPI that says it worked and the business one. Each pick carries the Google
+        lab's answer ('arranca', 'requiere configuración' with the fix, 'rechazado' with what to use instead,
+        'por validar'). With goal, recommend ONE pick and its success KPI. Follow `rule`."""
+        from .gads_lab import objectives_guide
+        return objectives_guide(goal, only)
+
+    @mcp.tool(annotations=STORE)
+    @_clear_errors
+    def objectives_plan_match(goal: Annotated[str | None, Field(
+                                  default=None, max_length=300,
+                                  description="The business goal in plain words; default the client's context "
+                                              "file ('Qué cuenta como resultado')")] = None,
+                              month: Annotated[str | None, Field(default=None, pattern=r"^\d{4}-(0[1-9]|1[0-2])$",
+                                                                 description="YYYY-MM, default this month")] = None,
+                              client: Client = None) -> dict:
+        """Plan + objectives match (0.52), read-only: the month's media plan from the portal (budget per
+        platform) and the client's goal turned into what to run on each connected platform: Meta objective ×
+        destination × optimization and Google campaign type × strategy, each with the labs' answer, the success
+        KPI vs the business KPI and the checks before launching. Present it per platform with its budget and
+        share; give fixes before 'requiere configuración'; if `ask` is present, ask it first. Nothing is
+        created: launching is a separate step after the user's yes."""
+        from .match import match
+        return match(reg, client, goal, month)
+
+    @mcp.tool(annotations=STORE)
+    @_clear_errors
     def get_client_context(client: Client = None) -> dict:
         """The client's context file (clients/<client>.contexto.md on this PC): what it sells, how
         customers arrive, who answers first (a person, a bot or an AI agent), the conversation rules,

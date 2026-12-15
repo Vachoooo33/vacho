@@ -30,4 +30,15 @@ Llama a la tool `vacho_first_steps` (no busques archivos ni leas `.env`). Luego:
 - En `cuentas`, di qué plataformas están conectadas por cliente según los `true`/`false`; nunca muestres ni pidas valores. Si alguien pega un token en el chat, dile que lo revoque y genere otro.
 - Si `ready` es verdadero: felicítalo en una línea, propón 2–3 preguntas de `try` para probar ya, y menciona que `/vacho:version` le dice si hay versión nueva (se actualiza con `vacho update`).
 
+## 4. Armar el mes (cuando ya hay un cliente conectado)
+
+Si `ready` es verdadero (o el cliente ya tiene cuentas conectadas), ofrece armar el mes en un paso: llama a `objectives_plan_match` (lee el plan del mes del portal y lo que cuenta como resultado en la ficha de contexto). Muéstralo por plataforma:
+
+- **Meta**: objetivo → destino → optimización, y **Google Ads**: tipo de campaña → estrategia de puja. Una recomendación principal por plataforma y, si hay, una alternativa.
+- Junto a cada una, su presupuesto del plan y el % del total, el KPI que dice que funcionó y el KPI del negocio (no son lo mismo).
+- Lo que dijo el laboratorio: «arranca» sin más; «requiere configuración» con el arreglo antes de lanzar (p. ej. una acción de conversión en Google); «por validar» dicho tal cual.
+- Si trae `ask` (no sabe qué cuenta como resultado), pregúntalo primero y ofrece guardarlo en la ficha (`/vacho:contexto`). Si no hay plan del portal, pide el presupuesto del mes por plataforma.
+
+No crea nada: lanzar es otro paso (`/vacho:lanzar-mes` en Meta, en pausa) después de su "sí".
+
 Termina preguntando si quiere que hagas tú el siguiente paso. No hagas cambios sin su "sí".

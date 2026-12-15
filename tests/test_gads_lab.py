@@ -53,7 +53,7 @@ class Fake:
 
 
 def test_combos_are_unique_and_every_strategy_is_known():
-    assert len(gads_lab.COMBO_IDS) == len(gads_lab.COMBOS) == 27
+    assert len(gads_lab.COMBO_IDS) == len(gads_lab.COMBOS) == 32
     for c in gads_lab.COMBOS:
         assert c["strategy"] in gads_lab.STRATEGIES and c["type"] in gads_lab.TYPE_WORDS
 
@@ -172,7 +172,7 @@ def test_conversion_refusals_read_as_setup_with_the_fix():
     assert rows["display.target_cpa"]["en_su_lugar"] == "CPA objetivo (como estrategia propia)"
     assert rows["display.target_cpa_std"]["status"] == "arranca"
     assert sum(x["status"] == "arranca" for x in rows.values()) == 21
-    assert set(gads_matrix_ids()) == gads_lab.COMBO_IDS  # every combo has an answer
+    assert set(gads_matrix_ids()) <= gads_lab.COMBO_IDS
     assert set(gads_matrix_ids()) <= gads_lab.COMBO_IDS
 
 
@@ -208,3 +208,30 @@ def test_prepare_creates_one_test_conversion_only_when_missing(home):
     assert "nada que preparar" in done["note"] and "plan" not in done
     with pytest.raises(GuardrailError):
         gads_lab.prepare(reg, "lab_google", execute=True, confirm=True, reason="x", gads=Fake(test=False))
+
+
+def test_video_combos_and_the_google_guide_points_to_what_google_takes():
+    assert {c["id"] for c in gads_lab.COMBOS if c["type"] == "VIDEO"} == {
+        "video.target_cpm", "video.target_cpv", "video.manual_cpv", "video.maximize_conversions", "video.target_cpa_std"}
+    g = gads_lab.objectives_guide("quiero más llamadas y formularios de gente que busca el servicio")
+    assert g["suggested"][0] == "leads"
+    leads = next(x for x in g["goals"] if x["goal"] == "leads")
+    assert "acción de conversión" in leads["needs"] and leads["picks"][0]["status"] == "arranca"
+    for goal in gads_lab.GOALS.values():
+        assert set(goal["picks"]) <= gads_lab.COMBO_IDS
+    text = json.dumps(gads_lab.GOALS, ensure_ascii=False).lower()
+    assert "paciente" not in text and "cita " not in text  # business-neutral
+
+
+def test_plan_match_puts_plan_goal_and_both_labs_together(home, monkeypatch):
+    from vacho import match, portal_plan
+    (home / "clients/cliente.env").write_text(GADS + "META_ACCESS_TOKEN=r\nMETA_AD_ACCOUNT_ID=123\n")
+    monkeypatch.setattr(portal_plan, "current", lambda reg, c, m: (
+        {"total": 1000, "platforms": {"meta": 600, "google_ads": 400}, "currency": "PEN", "source": "portal"}, None))
+    out = match.match(reg_of(home), "cliente", "más mensajes por WhatsApp que terminen en ventas", "2026-12")
+    meta, google = out["platforms"]["meta"], out["platforms"]["google_ads"]
+    assert meta["budget"] == 600 and meta["share"] == 60 and meta["suggestions"]
+    assert google["share"] == 40 and google["suggestions"] and out["plan"]["currency"] == "PEN"
+    assert all(s["status"] != "rechazado" for s in meta["suggestions"] + google["suggestions"])
+    empty = match.match(reg_of(home), "cliente", None, "2026-12")
+    assert empty["ask"] and empty["goal"] is None

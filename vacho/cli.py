@@ -18,6 +18,9 @@
                                                    Meta: launch the month from the tracker (always paused)
     vacho objetivos [--client NAME] [--meta TEXT] [--objetivo leads]
                                                    Meta objectives guide (with the objectives lab's answers)
+    vacho objetivos --google [--meta TEXT]         Google Ads guide: campaign type x bidding strategy
+    vacho objetivos --plan [--client NAME] [--meta TEXT] [--mes YYYY-MM]
+                                                   the month's plan + goal: what to run on each platform
     vacho lab [--client NAME] [--objetivo leads] [--crear] [--archivar] [--matriz] [--execute --reason TEXT]
                                                    objectives lab on a TEST ad account (always paused)
     vacho lab --en-vivo [--combo ID] [--estado] [--execute --reason TEXT]
@@ -245,6 +248,10 @@ def run(argv: list[str]) -> int:
     ob.add_argument("--client")
     ob.add_argument("--meta", help="The business goal in plain words, to suggest objectives")
     ob.add_argument("--objetivo", help="Only this objective, e.g. OUTCOME_LEADS or leads")
+    ob.add_argument("--google", action="store_true", help="Google Ads guide: campaign type x bidding strategy")
+    ob.add_argument("--plan", action="store_true",
+                    help="This month's plan + the client's goal: what to run on each platform (read-only)")
+    ob.add_argument("--mes", help="With --plan: month YYYY-MM (default this month)")
     lb = sub.add_parser("lab", help="Objectives lab: try the guide's combos on a TEST ad account (paused, dry run first)")
     lb.add_argument("--client")
     lb.add_argument("--objetivo", action="append", default=[], help="Only this objective (repeat for several)")
@@ -420,8 +427,15 @@ def run(argv: list[str]) -> int:
                 _print(notes.add_notes(reg, a.client, a.line))
             return 0
         if a.cmd == "objetivos":
-            from . import objectives
-            _print(objectives.guide(reg, a.meta, a.client, a.objetivo))
+            if a.plan:
+                from .match import match
+                _print(match(reg, a.client, a.meta, a.mes))
+            elif a.google:
+                from .gads_lab import objectives_guide
+                _print(objectives_guide(a.meta, (a.objetivo or "").strip().lower() or None))
+            else:
+                from . import objectives
+                _print(objectives.guide(reg, a.meta, a.client, a.objetivo))
             return 0
         if a.cmd == "lab":
             from . import lab

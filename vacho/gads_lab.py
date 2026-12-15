@@ -22,9 +22,10 @@ from .objectives import lab_dir
 
 PREFIX = "VACHO LAB"
 MODES = ("validar", "crear")
-TYPES = {"search": "SEARCH", "display": "DISPLAY", "pmax": "PERFORMANCE_MAX", "demand_gen": "DEMAND_GEN"}
+TYPES = {"search": "SEARCH", "display": "DISPLAY", "pmax": "PERFORMANCE_MAX", "demand_gen": "DEMAND_GEN",
+         "video": "VIDEO"}
 TYPE_WORDS = {"SEARCH": "Búsqueda", "DISPLAY": "Display", "PERFORMANCE_MAX": "Máximo rendimiento",
-              "DEMAND_GEN": "Generación de demanda"}
+              "DEMAND_GEN": "Generación de demanda", "VIDEO": "Video (YouTube)"}
 # strategy → (Campaign field, its parameters); amounts in account currency units, turned into micros below
 STRATEGIES = {
     "manual_cpc": ("manual_cpc", {}),
@@ -37,6 +38,9 @@ STRATEGIES = {
     # the same targets as their own Campaign field (the older "standard" form): some types take only this one
     "target_cpa_std": ("target_cpa", {"target_cpa_micros": 10}),
     "target_roas_std": ("target_roas", {"target_roas": 4.0}),
+    "target_cpm": ("target_cpm", {}),
+    "target_cpv": ("target_cpv", {}),
+    "manual_cpv": ("manual_cpv", {}),
     "target_impression_share": ("target_impression_share", {"location": "TOP_OF_PAGE",
                                                              "location_fraction_micros": 500_000,
                                                              "cpc_bid_ceiling_micros": 2}),
@@ -46,6 +50,7 @@ STRATEGY_WORDS = {"manual_cpc": "CPC manual", "manual_cpm": "CPM manual", "maxim
                   "maximize_conversion_value": "Maximizar valor de conversión", "target_roas": "ROAS objetivo",
                   "target_cpa_std": "CPA objetivo (como estrategia propia)",
                   "target_roas_std": "ROAS objetivo (como estrategia propia)",
+                  "target_cpm": "CPM objetivo", "target_cpv": "CPV objetivo", "manual_cpv": "CPV manual",
                   "target_impression_share": "Cuota de impresiones objetivo"}
 BY_TYPE = {
     "SEARCH": ("manual_cpc", "maximize_clicks", "maximize_conversions", "target_cpa", "maximize_conversion_value",
@@ -55,6 +60,7 @@ BY_TYPE = {
     "PERFORMANCE_MAX": ("maximize_conversions", "target_cpa", "maximize_conversion_value", "target_roas"),
     "DEMAND_GEN": ("maximize_clicks", "maximize_conversions", "target_cpa", "maximize_conversion_value",
                    "target_roas", "target_cpa_std", "target_roas_std"),
+    "VIDEO": ("target_cpm", "target_cpv", "manual_cpv", "maximize_conversions", "target_cpa_std"),
 }
 SHORT = {v: k for k, v in TYPES.items()}
 COMBOS = [{"id": f"{SHORT[t]}.{st}", "type": t, "strategy": st} for t, sts in BY_TYPE.items() for st in sts]
@@ -186,7 +192,7 @@ def _pick(types) -> list[dict]:
     want = set()
     for t in types:
         k = str(t).strip().lower().replace("-", "_").replace(" ", "_")
-        k = {"performance_max": "pmax", "busqueda": "search", "demandgen": "demand_gen"}.get(k, k)
+        k = {"performance_max": "pmax", "busqueda": "search", "demandgen": "demand_gen", "youtube": "video"}.get(k, k)
         if k not in TYPES and k.upper() not in BY_TYPE:
             raise InputError(f"Unknown campaign type '{t}'. Use one of: {', '.join(TYPES)}.")
         want.add(TYPES.get(k, k.upper()))
@@ -440,6 +446,88 @@ def matrix_export(reg, client: str | None = None) -> dict:
     return {"platform": "Google Ads", "shipped_matrix": UPDATED, "results": rows, "changed": changed,
             "next": ("Nada cambió respecto a la matriz de esta versión." if not changed else
                      "Pega esto en el chat para actualizar vacho/gads_matrix.py.")}
+
+
+# --- Google objectives guide (0.52) ---------------------------------------------------------------------------
+# Business goal → campaign type × strategy, in order of preference. For any business: nothing assumes a clinic.
+GOALS = {
+    "awareness": {
+        "es": "Reconocimiento", "en": "Awareness",
+        "for_es": "Que la gente correcta vea la marca y la recuerde; no espera una respuesta inmediata.",
+        "picks": ["video.target_cpm", "demand_gen.maximize_clicks", "display.manual_cpm"],
+        "success": ["Alcance", "Frecuencia", "CPM", "Vistas del video (VTR)"],
+        "business": "Más búsquedas de la marca y tráfico directo. Lo mide el negocio, no Google.",
+        "keywords": "marca conocer conozcan recuerdo alcance awareness brand reach lanzamiento video youtube",
+    },
+    "brand_search": {
+        "es": "Aparecer primero en búsquedas", "en": "Own the search results",
+        "for_es": "Estar arriba cuando buscan la marca o el servicio exacto (defender la marca).",
+        "picks": ["search.target_impression_share", "search.manual_cpc", "search.maximize_clicks"],
+        "success": ["Cuota de impresiones (arriba)", "CTR", "CPC"],
+        "business": "Que quien ya busca al negocio lo encuentre a él y no a la competencia.",
+        "keywords": "buscan busqueda google arriba primero competencia defender nombre impresiones search",
+    },
+    "traffic": {
+        "es": "Tráfico", "en": "Traffic",
+        "for_es": "Llevar gente a la web. Google busca clics, no resultados.",
+        "picks": ["search.maximize_clicks", "demand_gen.maximize_clicks", "display.maximize_clicks"],
+        "success": ["Clics", "CPC", "Visitas en GA4"],
+        "business": "Leads o ventas que esas visitas generan en GA4 o el CRM. Mucho tráfico barato puede no vender.",
+        "keywords": "visitas web trafico traffic pagina sitio clics",
+    },
+    "leads": {
+        "es": "Clientes potenciales", "en": "Leads",
+        "for_es": "Formularios, llamadas o mensajes desde quien ya busca lo que ofreces.",
+        "picks": ["search.maximize_conversions", "search.target_cpa", "pmax.maximize_conversions",
+                  "demand_gen.maximize_conversions"],
+        "needs": "Una acción de conversión que cuente el resultado (formulario, llamada o WhatsApp). Sin ella Google "
+                 "no deja pujar por conversiones.",
+        "success": ["Conversiones", "Costo por conversión"],
+        "business": "Cuántas de esas conversiones llegan al paso intermedio y al resultado final en el CRM.",
+        "keywords": "leads datos formulario registros citas reservas cotizaciones contactos llamadas whatsapp "
+                    "mensajes form signups appointments calls",
+    },
+    "sales": {
+        "es": "Ventas", "en": "Sales",
+        "for_es": "Compras con valor: optimizar por ingresos, no solo por cantidad.",
+        "picks": ["pmax.maximize_conversion_value", "pmax.target_roas", "search.target_roas",
+                  "search.maximize_conversion_value"],
+        "needs": "Conversiones de compra con valor. ROAS y valor en Display y Generación de demanda piden además "
+                 "historial de conversiones.",
+        "success": ["Valor de conversión", "ROAS"],
+        "business": "Ventas e ingresos reales (y margen), no el valor que reporta la plataforma.",
+        "keywords": "ventas compras ecommerce tienda carrito sales purchases shop roas ingresos",
+    },
+}
+RULE = ("Separate the platform metric from the business metric. 'por validar' combos are not confirmed by the "
+        "Google lab; 'requiere configuración' needs a one-time setup (give the fix); 'rechazado' says which form "
+        "to use instead.")
+
+
+def suggest(goal: str | None) -> list[str]:
+    from .objectives import _norm
+    words = set(_norm(goal).split())
+    if not words:
+        return []
+    scored = [(len(words & set(g["keywords"].split())), k) for k, g in GOALS.items()]
+    return [k for n, k in sorted(scored, key=lambda x: -x[0]) if n]
+
+
+def objectives_guide(goal: str | None = None, only: str | None = None) -> dict:
+    """Google objectives guide: per business goal, the campaign type × strategy to use, with the lab's answer."""
+    rows = {r["id"]: r for r in guide()}
+    goals = []
+    for key, g in GOALS.items():
+        if only and key != only:
+            continue
+        goals.append({"goal": key, "es": g["es"], "en": g["en"], "for": g["for_es"], "success": g["success"],
+                      "business": g["business"], **({"needs": g["needs"]} if g.get("needs") else {}),
+                      "picks": [rows[i] for i in g["picks"]]})
+    counts: dict[str, int] = {}
+    for r in rows.values():
+        counts[r["status"]] = counts.get(r["status"], 0) + 1
+    return {"platform": "Google Ads", "goals": goals, "counts": counts, "suggested": suggest(goal), "rule": RULE,
+            "source": "Vacho's Google matrix (vacho/gads_matrix.py), tried on Vacho's own Google Ads test account."}
 
 
 def guide() -> list[dict]:

@@ -15,4 +15,4 @@ os.environ.setdefault("FASTMCP_TELEMETRY_MODE", "off")
 
 APP_NAME = "Vacho"
 TAGLINE = "fun way of running ads"
-__version__ = "0.51.2"
+__version__ = "0.52.0"

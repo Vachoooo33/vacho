@@ -119,7 +119,7 @@ El laboratorio dice qué **acepta** Meta con esta versión de la API, no qué **
 
 ## Laboratorio de Google (0.51)
 
-Lo mismo para Google Ads: prueba cada **tipo de campaña × estrategia de puja** (Búsqueda, Display, Máximo rendimiento y Generación de demanda; 27 combinaciones) en una **cuenta de prueba de Google** y guarda lo que Google responde.
+Lo mismo para Google Ads: prueba cada **tipo de campaña × estrategia de puja** (Búsqueda, Display, Máximo rendimiento y Generación de demanda y Video; 32 combinaciones) en una **cuenta de prueba de Google** y guarda lo que Google responde.
 
 ### Guardas
 
@@ -147,7 +147,7 @@ Las credenciales de OAuth vienen del `.env` raíz. Una cuenta de prueba no puede
 ```
 vacho lab --client lab_google                       # plan y guarda, sin tocar nada
 vacho lab --client lab_google --preparar --execute --reason "…"   # una vez: acción de conversión de prueba
-vacho lab --client lab_google --execute --reason "…"   # Google valida las 27
+vacho lab --client lab_google --execute --reason "…"   # Google valida las 32
 vacho lab --client lab_google --tipo search --crear --execute --reason "…"
 vacho lab --client lab_google --matriz              # respuestas para la matriz de Vacho (vacho/gads_matrix.py)
 vacho lab --client lab_google --archivar --execute --reason "…"
@@ -163,3 +163,8 @@ Con una acción de conversión de prueba en la cuenta (`--preparar`), API v26, s
 - Sin ninguna acción de conversión, Google rechaza toda puja por conversiones o valor fuera de Máximo rendimiento (salvo maximizar conversiones en Display): `CONVERSION_TRACKING_NOT_ENABLED`. Es el primer chequeo antes de pujar por resultado en un cliente real.
 - Requieren historial de conversiones con valor (`NOT_ENOUGH_CONVERSIONS`): ROAS objetivo como estrategia propia en Display, y maximizar valor y ROAS en Generación de demanda. Una cuenta de prueba nunca lo junta; en una real se habilita con el tiempo.
 - Rechazadas por la forma, no por el tipo (`OPERATION_NOT_PERMITTED_FOR_CONTEXT`): en Display y Generación de demanda el CPA objetivo va como estrategia propia (`target_cpa`), no dentro de maximizar conversiones; en Generación de demanda lo mismo con el ROAS. La guía dice cuál usar en su lugar.
+
+## Guía de Google y el mes armado (0.52)
+
+- `vacho objetivos --google [--meta "lo que busca el negocio"]` (tool `google_objectives_guide`): por objetivo del negocio (reconocimiento, aparecer primero en búsquedas, tráfico, clientes potenciales, ventas), el tipo de campaña × estrategia de puja en orden de preferencia, qué necesita (p. ej. una acción de conversión), el KPI que dice que funcionó y el del negocio, con la respuesta del laboratorio de Google.
+- `vacho objetivos --plan [--client X] [--meta "…"] [--mes AAAA-MM]` (tool `objectives_plan_match`, y el paso «Armar el mes» de `/vacho:empezar`): junta el plan del mes del portal (presupuesto por plataforma), lo que cuenta como resultado en la ficha de contexto y las dos guías. Por plataforma conectada: presupuesto y % del plan, la recomendación de Meta (objetivo → destino → optimización) y la de Google (tipo → estrategia) con lo que vieron los laboratorios, y qué revisar antes de lanzar. Solo lee: lanzar es otro paso, con su «sí».

@@ -150,6 +150,10 @@ SETUP_SUBCODES = {
     2446885: "El número de WhatsApp vinculado a la página es de WhatsApp personal: Meta pide una cuenta de WhatsApp "
              "Business. Vincula a la página un número que use WhatsApp Business (app o plataforma) y vuelve a correr "
              "el laboratorio.",
+    1487246: "Meta no ve el número de WhatsApp de la página desde esta cuenta publicitaria. Revisa que el número "
+             "siga vinculado a la página (Configuración de la página → Cuentas vinculadas → WhatsApp) y que la "
+             "página esté en el mismo portafolio que la cuenta publicitaria. Si recién cambiaste el token o los "
+             "permisos, espera unos minutos y vuelve a correr el laboratorio.",
     2446146: "Optimizar por valor no está disponible en portafolios nuevos: Meta lo habilita tras unas semanas sin "
              "problemas de políticas, o antes si verificas el negocio (Configuración del negocio → Centro de "
              "seguridad → Verificación).",

@@ -359,6 +359,8 @@ def test_whatsapp_personal_and_value_on_new_business_read_as_setup(home):
     assert wa["status"] == "arranca"  # 0.50.2: tested with a WhatsApp Business number
     personal = objectives._setup({"status": "rejected", "code": 100, "subcode": 2446885})
     assert personal["status"] == "setup" and "WhatsApp Business" in personal["fix"]
+    unlinked = objectives._setup({"status": "rejected", "code": 100, "subcode": 1487246})
+    assert unlinked["status"] == "setup" and "vinculado a la página" in unlinked["fix"]
     assert value["status"] == "requiere configuración" and "verificas el negocio" in value["tested"]["fix"]
     assert combos["sales.website.offsite_conversions"]["status"] == "arranca"
 

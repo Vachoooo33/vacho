@@ -53,6 +53,12 @@ def env_values(path: str | os.PathLike) -> dict[str, str | None]:
 DEFAULT_META_RESULT_ACTIONS = "onsite_conversion.messaging_conversation_started_7d,lead"
 
 
+def _tristate(v: str | None) -> bool | None:
+    """true / false, or None when unset or unclear (then Vacho asks)."""
+    v = (v or "").strip().lower()
+    return True if v in ("true", "1", "si", "sí", "yes", "on") else False if v in ("false", "0", "no", "off") else None
+
+
 def _bool(v: str | None) -> bool:
     return (v or "").strip().lower() in {"1", "true", "yes", "on"}
 
@@ -166,6 +172,7 @@ class Settings:
     meta_ig_user_id: str | None = None
     meta_launch_campaign_id: str | None = None  # where the monthly ad sets live (optional)
     meta_launch_cta: str = "WHATSAPP_MESSAGE"
+    meta_advantage_audience: bool | None = None  # 0.54: client preference for Advantage+ audience (unset = ask)
     meta_launch_link: str | None = None  # 0.54: landing URL for ads in a website ad set made from the proposal
     meta_launch_max_ads: int = 20
     meta_launch_drive_folder: str = "Videos {Mes}"  # Drive folder with the pieces, named like the assets
@@ -260,6 +267,7 @@ class Settings:
             meta_launch_campaign_id=(g("META_LAUNCH_CAMPAIGN_ID") or "").strip() or None,
             meta_launch_cta=(g("META_LAUNCH_CTA") or "WHATSAPP_MESSAGE").strip().upper(),
             meta_launch_link=(g("META_LAUNCH_LINK") or "").strip() or None,
+            meta_advantage_audience=_tristate(g("META_ADVANTAGE_AUDIENCE")),
             meta_launch_max_ads=int(m) if (m := (g("META_LAUNCH_MAX_ADS") or "").strip()).isdigit() else 20,
             meta_launch_drive_folder=(g("META_LAUNCH_DRIVE_FOLDER") or "Videos {Mes}").strip(),
             meta_launch_local_dir=(g("META_LAUNCH_LOCAL_DIR") or "").strip() or None,

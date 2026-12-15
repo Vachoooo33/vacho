@@ -147,7 +147,7 @@ def build(reg, client: str | None = None, month: str | None = None, line: int | 
           execute: bool = False, confirm: bool = False, reason: str = "", meta=None,
           source_adset_id: str | None = None, campaign_name: str | None = None, adset_name: str | None = None,
           whatsapp_number: str | None = None, pixel_id: str | None = None, country: str | None = None,
-          audience: dict | None = None,
+          audience: dict | None = None, advantage_audience: bool | None = None,
           today: date | None = None) -> dict:
     from . import launch as la
     from .lab import Rejected, minor
@@ -209,16 +209,28 @@ def build(reg, client: str | None = None, month: str | None = None, line: int | 
         if found:
             src = meta.get(found["id"], {"fields": SRC_FIELDS}) or {}
     camp = (meta.get(str(src["campaign_id"]), {"fields": CAMPAIGN_FIELDS}) or {}) if src and src.get("campaign_id") else {}
+    from .audience import ADVANTAGE_RISK, _adv, advantage_warning, describe, set_advantage
+    # Advantage+ audience: what the user says now, else the client's preference (META_ADVANTAGE_AUDIENCE)
+    adv_pref = advantage_audience if advantage_audience is not None else s.meta_advantage_audience
+    adv_clash = False
     if src:
         out["source"] = {"id": src.get("id"), "name": src.get("name"), "objective": camp.get("objective"),
                          "destination": src.get("destination_type"), "optimization": src.get("optimization_goal")}
-        if _matches(src, camp, c) and not audience:
+        out["audience_found"] = describe(src.get("targeting"))
+        adv_clash = adv_pref is not None and _adv(src.get("targeting") or {}) is not adv_pref
+        if _matches(src, camp, c) and not audience and not adv_clash:
             out["match"] = True
             out["next"] = ("El conjunto del mes pasado ya es lo que aprobaste: lanzar-mes lo copia como siempre "
-                           "(launch_brief → launch_meta_month). No hace falta campaña nueva.")
+                           "(launch_brief → launch_meta_month). Antes, muestra audience_found y pregunta si sigue esa "
+                           "audiencia; si quiere otra (o cambiar Advantage+ audiencia), vuelve a correr con audience o "
+                           "advantage_audience y armo un conjunto nuevo.")
             return out
     out["match"] = False
     out["why_new"] = ("No hay conjunto del mes pasado que copiar." if not src else
+                      "Pediste otra audiencia: armo campaña y conjunto nuevos." if audience and _matches(src, camp, c) else
+                      ("El conjunto del mes pasado tiene Advantage+ audiencia "
+                       f"{'prendido' if _adv(src.get('targeting') or {}) else 'apagado o por defecto'} y aquí va "
+                       f"{'prendido' if adv_pref else 'apagado'}: armo uno nuevo.") if adv_clash and _matches(src, camp, c) else
                       "El conjunto del mes pasado no es lo que aprobaste (objetivo, destino u optimización): "
                       "armo campaña y conjunto nuevos con la propuesta.")
 
@@ -255,6 +267,17 @@ def build(reg, client: str | None = None, month: str | None = None, line: int | 
                            "género e intereses (audience), o al menos el país (country).")
         targeting = {"geo_locations": {"countries": [ctry or "PE"]}, "age_min": 18}
         targeting_from = f"país {ctry or '?'}, 18+ (cliente de cero)"
+    if not (audience and audience.get("advantage_audience") is not None and advantage_audience is None):
+        targeting = set_advantage(targeting, adv_pref)
+    out["audience_used"] = describe(targeting)
+    if _adv(targeting) is None:
+        out["advantage_ask"] = ("¿Advantage+ audiencia prendido o apagado? " + ADVANTAGE_RISK + " Si el cliente "
+                                "siempre lo quiere igual, guárdalo en su perfil: META_ADVANTAGE_AUDIENCE=true/false.")
+    elif _adv(targeting):
+        out["advantage_risk"] = ADVANTAGE_RISK
+    w = advantage_warning(targeting)
+    if w:
+        out.setdefault("warnings", []).append(w)
     from .lab import PREFIX
     label = c["optimization"].replace("_", " ").title()
     base_name = f"{MONTHS[int(month[5:]) - 1]} {month[:4]} · {c['objective'].replace('OUTCOME_', '').title()}"

@@ -17,10 +17,11 @@ from .errors import InputError
 
 GENDERS = {"todos": None, "all": None, "hombres": [1], "men": [1], "mujeres": [2], "women": [2]}
 MAX_PLACES, MAX_INTERESTS = 10, 10
-RULE = ("Show the audience in plain words (places, ages, gender, interests) with Meta's size estimate and the "
+RULE = ("Show the audience in plain words (en_palabras) with Meta's size estimate and the "
         "alternatives Meta found for each word; ask the user to confirm or pick another before using it. Interests "
         "are hints: with Advantage+ audience Meta may go beyond them. Never target by health, religion, politics or "
-        "sexual orientation: Meta does not allow it and Vacho does not try.")
+        "sexual orientation: Meta does not allow it and Vacho does not try. Say whether Advantage+ audience is on or off "
+        "and, if the user has not chosen, explain advantage_risk in two lines and ask.")
 
 
 def _clean_words(xs, cap: int, what: str) -> list[str]:
@@ -119,6 +120,8 @@ def build(meta, spec: dict) -> dict:
         targeting["genders"] = GENDERS[gender]
     if picked:
         targeting["flexible_spec"] = [{"interests": picked}]
+    if spec.get("advantage_audience") is not None:
+        targeting["targeting_automation"] = {"advantage_audience": 1 if spec["advantage_audience"] else 0}
     words = {"edades": f"{amin}–{amax}{'+' if amax == 65 else ''}", "género": gender}
     return {"targeting": targeting, "chosen": chosen, "in_words": words, "alternatives": alternatives,
             "not_found": not_found}
@@ -145,7 +148,91 @@ def preview(reg, client: str | None, spec: dict, meta=None) -> dict:
         from .sources.meta_http import MetaReadClient
         meta = MetaReadClient(s.meta_access_token, s.meta_app_secret, s.meta_api_version)
     out = build(meta, spec)
+    if spec.get("advantage_audience") is None and s.meta_advantage_audience is not None:
+        out["targeting"] = set_advantage(out["targeting"], s.meta_advantage_audience)
+        out["advantage_from"] = "preferencia del cliente (META_ADVANTAGE_AUDIENCE)"
     out["size"] = estimate(meta, s.meta_account, out["targeting"])
+    out["en_palabras"] = describe(out["targeting"])["en_palabras"]
+    out["advantage_risk"] = ADVANTAGE_RISK
+    w = advantage_warning(out["targeting"])
+    if w:
+        out["warning"] = w
     out.update({"client": s.client, "rule": RULE,
                 "next": "Si te sirve, úsalo al armar la estructura del mes (launch_meta_structure con audience)."})
     return out
+
+
+# ---------------------------------------------------------------- in words + Advantage+ audience
+
+ADVANTAGE_RISK = (
+    "Advantage+ audiencia prendido: Meta toma tus edades, género e intereses como sugerencias y puede salir de ellos "
+    "si cree que encuentra resultados más baratos. Lo que sí respeta siempre: ubicaciones, exclusiones y la edad "
+    "mínima como límite. Riesgo: buenos números de plataforma con gente fuera del target del negocio (revisa el "
+    "desglose por edad). Apagado: Meta respeta todo al pie de la letra, el alcance es más chico y a veces el costo "
+    "sube.")
+
+
+def _adv(t: dict) -> bool | None:
+    v = (t.get("targeting_automation") or {}).get("advantage_audience")
+    return None if v is None else bool(int(v))
+
+
+def describe(t: dict | None) -> dict:
+    """A targeting spec in plain words, so the user can say «esta sí» or «quiero otra»."""
+    t = t or {}
+    geo = t.get("geo_locations") or {}
+    places = list(geo.get("countries") or [])
+    for kind in ("regions", "cities", "zips", "custom_locations"):
+        for x in geo.get(kind) or []:
+            name = x.get("name") or x.get("address_string") or x.get("key") or "punto"
+            if x.get("radius"):
+                name += f" (+{x['radius']} {('km' if x.get('distance_unit') == 'kilometer' else 'mi')})"
+            places.append(name)
+    excluded = [(x.get("name") or x.get("key")) for k in ("countries", "regions", "cities")
+                for x in ((t.get("excluded_geo_locations") or {}).get(k) or []) if isinstance(x, dict)]
+    amin, amax = t.get("age_min") or 18, t.get("age_max") or 65
+    g = t.get("genders") or []
+    gender = "mujeres" if g == [2] else "hombres" if g == [1] else "todos"
+    interests = [i.get("name") for f in t.get("flexible_spec") or [] for k in ("interests", "behaviors")
+                 for i in f.get(k) or [] if i.get("name")]
+    out = {"lugares": places, "edades": f"{amin}–{amax}{'+' if amax == 65 else ''}", "género": gender,
+           "intereses": interests, "advantage_audience": _adv(t)}
+    if excluded:
+        out["lugares_excluidos"] = excluded
+    if t.get("custom_audiences"):
+        out["públicos_incluidos"] = [x.get("name") or x.get("id") for x in t["custom_audiences"]]
+    if t.get("excluded_custom_audiences"):
+        out["públicos_excluidos"] = [x.get("name") or x.get("id") for x in t["excluded_custom_audiences"]]
+    adv = {True: "Advantage+ audiencia prendido", False: "Advantage+ audiencia apagado",
+           None: "Advantage+ audiencia: lo que Meta ponga por defecto"}[out["advantage_audience"]]
+    out["en_palabras"] = (f"{', '.join(places) or 'sin lugar'} · {out['edades']} · {gender}"
+                          + (f" · intereses: {', '.join(interests)}" if interests else "")
+                          + (f" · {len(out.get('públicos_incluidos', []))} públicos propios" if t.get("custom_audiences") else "")
+                          + f" · {adv}")
+    return out
+
+
+def set_advantage(t: dict, on: bool | None) -> dict:
+    """Same targeting with Advantage+ audience on or off (None leaves it as it is)."""
+    if on is None:
+        return t
+    t = dict(t)
+    t["targeting_automation"] = {**(t.get("targeting_automation") or {}), "advantage_audience": 1 if on else 0}
+    return t
+
+
+def advantage_warning(t: dict) -> str | None:
+    """When Advantage+ audience is on but the user narrowed ages, gender or interests."""
+    if _adv(t) is not True:
+        return None
+    narrowed = []
+    if (t.get("age_max") or 65) < 65:
+        narrowed.append("edad máxima")
+    if t.get("genders"):
+        narrowed.append("género")
+    if t.get("flexible_spec"):
+        narrowed.append("intereses")
+    if not narrowed:
+        return None
+    return (f"Con Advantage+ audiencia prendido, {', '.join(narrowed)} son solo sugerencias: Meta puede salir de ahí. "
+            "Si el negocio necesita ese límite, apágalo (advantage_audience=false).")

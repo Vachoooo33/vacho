@@ -665,6 +665,9 @@ class AudienceSpec(BaseModel):
     age_max: int | None = Field(default=None, ge=18, le=65, description="65 = 65 and over")
     gender: Literal["todos", "mujeres", "hombres"] | None = None
     interests: list[str] | None = Field(default=None, description="Interests in the user's words, e.g. [\"yoga\"]")
+    advantage_audience: bool | None = Field(default=None, description=(
+        "Advantage+ audience: true = Meta may go beyond ages/gender/interests; false = strict; default: the client's "
+        "preference, else ask"))
 
 
 class BriefAnswers(BaseModel):
@@ -872,7 +875,11 @@ def _register_launch(mcp: FastMCP, reg: Registry) -> None:
                                   description="Country when there is no ad set to copy targeting from")] = None,
                               audience: Annotated[AudienceSpec | None, Field(
                                   default=None, description="A new audience from the user's words (client from zero, or "
-                                                            "on purpose); default: last month's ad set's")] = None
+                                                            "on purpose); default: last month's ad set's")] = None,
+                              advantage_audience: Annotated[bool | None, Field(
+                                  default=None, description="Advantage+ audience on (true) or off (false: ages, gender "
+                                                            "and interests are strict); default: the client's "
+                                                            "META_ADVANTAGE_AUDIENCE, else as copied")] = None
                               ) -> dict:
         """The month's Meta structure from the approved proposal (0.54), before launch_meta_month. Compares the
         proposal's Meta line (objective × destination × optimization) with last month's ad set: if they match,
@@ -880,6 +887,9 @@ def _register_launch(mcp: FastMCP, reg: Registry) -> None:
         combination (targeting copied from last month's ad set, the line's budget over the days left, ABO).
         dry_run=True (default): Meta validates the campaign and the ad set (validate_only) and nothing is
         created; show `plan`, `meta_check` (with `fix` when Meta asks for a setup) and the lab's word.
+        Audience: with history, show `audience_found` (en_palabras) and ask «¿esta audiencia u otra?»; from zero,
+        ask who to reach (meta_audience_preview). If `advantage_ask` is present, ask on/off with its risks and pass
+        the answer as advantage_audience. Say `warnings` (e.g. ages are only suggestions with Advantage+ on).
         Executing (dry_run=False, confirm=True, reason, after the user's yes): creates both PAUSED and makes it
         this month's ad set, so launch_meta_month puts the tracker's ads there. Never activates anything.
         If `ask` is present, ask it; if `missing` is present, get those values first."""
@@ -887,7 +897,8 @@ def _register_launch(mcp: FastMCP, reg: Registry) -> None:
         return build(reg, client, month, line, execute=not dry_run, confirm=confirm, reason=reason,
                      source_adset_id=source_adset_id, campaign_name=campaign_name, adset_name=adset_name,
                      whatsapp_number=whatsapp_number, pixel_id=pixel_id, country=country,
-                     audience=audience.model_dump(exclude_none=True) if audience else None)
+                     audience=audience.model_dump(exclude_none=True) if audience else None,
+                     advantage_audience=advantage_audience)
 
     @mcp.tool(annotations=READ)
     @_clear_errors

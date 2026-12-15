@@ -16,7 +16,8 @@ TODAY = date(2026, 12, 16)  # 16 days left in December
 SRC = {"id": "500", "name": "AON | Noviembre | WhatsApp", "account_id": "868", "campaign_id": "50",
        "optimization_goal": "CONVERSATIONS", "destination_type": "WHATSAPP",
        "promoted_object": {"page_id": "111", "whatsapp_phone_number": "51900500500"},
-       "targeting": {"geo_locations": {"cities": [{"key": "1"}]}, "age_min": 25, "targeting_automation": {"x": 1}}}
+       "targeting": {"geo_locations": {"cities": [{"key": "1"}]}, "age_min": 25,
+                     "targeting_automation": {"x": 1, "advantage_audience": 1}}}
 
 
 class FakeMeta:
@@ -296,3 +297,46 @@ def test_lab_full_chain_ads_go_to_the_structure_and_are_archivable(home):
     from vacho import lab
     kinds = [x["type"] for x in lab.load(reg(home).configs, "lab_meta")["created"]]
     assert kinds.count("ad") == 2 and "adset" in kinds and "campaign" in kinds
+
+
+# ---------------------------------------------------------------- audience found + Advantage+ audience (0.54)
+
+def test_with_history_shows_the_audience_found_in_words(home):
+    propose(home, "engagement.whatsapp.conversations")
+    out = ls.build(reg(home), "cd", "2026-12", meta=FakeMeta(), today=TODAY)
+    assert out["match"] and "audience_found" in out["next"]
+    assert out["audience_found"]["edades"] == "25–65+" and out["audience_found"]["advantage_audience"] is True
+    from vacho.audience import describe
+    d = describe({"geo_locations": {"cities": [{"key": "1", "name": "Lima", "radius": 10, "distance_unit": "kilometer"}]},
+                  "age_min": 25, "age_max": 45, "genders": [2],
+                  "flexible_spec": [{"interests": [{"id": "6", "name": "Yoga"}]}],
+                  "targeting_automation": {"advantage_audience": 0}})
+    assert d["en_palabras"] == "Lima (+10 km) · 25–45 · mujeres · intereses: Yoga · Advantage+ audiencia apagado"
+
+
+def test_turning_advantage_off_builds_a_new_strict_adset(home):
+    propose(home, "engagement.whatsapp.conversations")  # same combo, but last month had Advantage+ on
+    m = FakeMeta()
+    out = ls.build(reg(home), "cd", "2026-12", meta=m, today=TODAY, advantage_audience=False, execute=True,
+                   confirm=True, reason="Sin Advantage+")
+    assert out["match"] is False and "Advantage+" in out["why_new"]
+    adset = next(d for p, d in m.posts if p.endswith("/adsets"))
+    assert adset["targeting"]["targeting_automation"] == {"x": 1, "advantage_audience": 0}  # rest kept as is
+    assert out["audience_used"]["advantage_audience"] is False and "advantage_risk" not in out
+
+
+def test_client_preference_and_warning_when_advantage_narrows(home, monkeypatch):
+    env = home / "clients/cd.env"
+    env.write_text(env.read_text() + "META_ADVANTAGE_AUDIENCE=no\n")
+    propose(home, "leads.whatsapp.conversations")
+    monkeypatch.setattr(la, "_find_adsets", lambda meta, s, m: (None, None))
+    out = ls.build(reg(home), "cd", "2026-12", meta=SearchMeta(), today=TODAY, whatsapp_number="+51900500500",
+                   audience={"places": ["Lima"], "age_min": 25, "age_max": 45})
+    assert out["audience_used"]["advantage_audience"] is False and "advantage_ask" not in out
+    out = ls.build(reg(home), "cd", "2026-12", meta=SearchMeta(), today=TODAY, whatsapp_number="+51900500500",
+                   audience={"places": ["Lima"], "age_min": 25, "age_max": 45, "advantage_audience": True})
+    assert any("edad máxima" in w for w in out["warnings"]) and out["advantage_risk"]
+    env.write_text(env.read_text().replace("META_ADVANTAGE_AUDIENCE=no\n", ""))
+    out = ls.build(reg(home), "cd", "2026-12", meta=SearchMeta(), today=TODAY, whatsapp_number="+51900500500",
+                   audience={"places": ["Lima"]})
+    assert out["advantage_ask"].startswith("¿Advantage+ audiencia")

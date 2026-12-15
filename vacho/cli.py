@@ -14,8 +14,10 @@
                                                    after the scheduled sync)
     vacho atencion [--client NAME] --from YYYY-MM-DD [--to YYYY-MM-DD]
                                                    Respond.io response times per agent (read-only report)
-    vacho lanzar [--client NAME] [--mes YYYY-MM] [--execute --reason TEXT]
+    vacho lanzar [--client NAME] [--mes YYYY-MM] [--linea N] [--execute --reason TEXT]
                                                    Meta: launch the month from the tracker (always paused)
+    vacho lanzar --estructura [--client NAME] [--linea N] [--pais PE] [--execute --reason TEXT]
+                                                   Meta: campaign + ad set from the month's approved proposal
     vacho objetivos [--client NAME] [--meta TEXT] [--objetivo leads]
                                                    Meta objectives guide (with the objectives lab's answers)
     vacho objetivos --google [--meta TEXT]         Google Ads guide: campaign type x bidding strategy
@@ -243,6 +245,10 @@ def run(argv: list[str]) -> int:
     la.add_argument("--mes", help="YYYY-MM (default: this month)")
     la.add_argument("--execute", action="store_true", help="Create in Meta (default: check and plan only)")
     la.add_argument("--reason", default="", help="Required with --execute (goes to the changelog)")
+    la.add_argument("--estructura", action="store_true",
+                    help="0.54: build the campaign + ad set from the month's approved proposal (Meta validates first)")
+    la.add_argument("--linea", type=int, help="Line of the month's proposal when it has several for Meta")
+    la.add_argument("--pais", help="--estructura: country when there is no ad set to copy targeting from (e.g. PE)")
     ob = sub.add_parser("objetivos", help="Meta objectives guide: objective, destination, optimization and KPI "
                                           "(with the objectives lab's answers)")
     ob.add_argument("--client")
@@ -465,8 +471,13 @@ def run(argv: list[str]) -> int:
                                execute=a.execute, confirm=a.execute, reason=a.reason))
             return 0
         if a.cmd == "lanzar":
-            from .launch import run as lanzar
-            _print(lanzar(reg, a.client, a.mes, a.execute, confirm=a.execute, reason=a.reason))
+            if a.estructura:
+                from .launch_structure import build
+                _print(build(reg, a.client, a.mes, a.linea, execute=a.execute, confirm=a.execute, reason=a.reason,
+                             country=a.pais))
+            else:
+                from .launch import run as lanzar
+                _print(lanzar(reg, a.client, a.mes, a.execute, confirm=a.execute, reason=a.reason, line=a.linea))
             return 0
         if a.cmd == "status":
             _print(tools.data_status(reg, a.client))

@@ -811,7 +811,11 @@ def _register_launch(mcp: FastMCP, reg: Registry) -> None:
                               description="Put the ads in this existing ad set (no copy)")] = None,
                           new_adset: Annotated[bool, Field(
                               description="Create a new ad set when this month's one sends to another WhatsApp "
-                                          "number than the brief's (Meta locks the number once created)")] = False
+                                          "number than the brief's (Meta locks the number once created)")] = False,
+                          line: Annotated[int | None, Field(
+                              default=None, ge=1, le=12,
+                              description="Line of the month's proposal when it has several for Meta; rows go by the "
+                                          "tracker's «Línea» column (empty = 1)")] = None
                           ) -> dict:
         """Launch the month's Meta ads from the tracker. dry_run=True (default): checks every row and
         shows the plan (ad set to copy and its new name, ads to create), writes nothing. Executing
@@ -831,7 +835,45 @@ def _register_launch(mcp: FastMCP, reg: Registry) -> None:
         from .launch import run
         return run(reg, client, month, execute=not dry_run, confirm=confirm, reason=reason, tab=tab,
                    source_adset_id=source_adset_id, adset_name=adset_name, target_adset_id=target_adset_id,
-                   new_adset=new_adset)
+                   new_adset=new_adset, line=line)
+
+    @mcp.tool(annotations=WRITE)
+    @_clear_errors
+    def launch_meta_structure(month: Month = None, reason: Reason = "", client: Client = None,
+                              dry_run: bool = True, confirm: bool = False,
+                              line: Annotated[int | None, Field(
+                                  default=None, ge=1, le=12,
+                                  description="Which Meta line of the month's proposal (1, 2…); asked if several")] = None,
+                              source_adset_id: Annotated[str | None, Field(
+                                  default=None, pattern=r"^\d{5,25}$",
+                                  description="Last month's ad set to compare with and copy targeting from "
+                                              "(default: the brief's, or the one found by the month's name)")] = None,
+                              campaign_name: Annotated[str | None, Field(default=None, max_length=300)] = None,
+                              adset_name: Annotated[str | None, Field(default=None, max_length=300)] = None,
+                              whatsapp_number: Annotated[str | None, Field(
+                                  default=None, pattern=r"^\+?\d{8,15}$",
+                                  description="WhatsApp Business number linked to the page, for WhatsApp destinations "
+                                              "(default: last month's ad set's)")] = None,
+                              pixel_id: Annotated[str | None, Field(
+                                  default=None, pattern=r"^\d{5,25}$",
+                                  description="Pixel (dataset) for website conversions (default: last month's)")] = None,
+                              country: Annotated[str | None, Field(
+                                  default=None, pattern=r"^[A-Za-z]{2}$",
+                                  description="Country when there is no ad set to copy targeting from")] = None
+                              ) -> dict:
+        """The month's Meta structure from the approved proposal (0.54), before launch_meta_month. Compares the
+        proposal's Meta line (objective × destination × optimization) with last month's ad set: if they match,
+        nothing new is needed (`match`: copy as always). If not, plans a NEW campaign + ad set with the approved
+        combination (targeting copied from last month's ad set, the line's budget over the days left, ABO).
+        dry_run=True (default): Meta validates the campaign and the ad set (validate_only) and nothing is
+        created; show `plan`, `meta_check` (with `fix` when Meta asks for a setup) and the lab's word.
+        Executing (dry_run=False, confirm=True, reason, after the user's yes): creates both PAUSED and makes it
+        this month's ad set, so launch_meta_month puts the tracker's ads there. Never activates anything.
+        If `ask` is present, ask it; if `missing` is present, get those values first."""
+        from .launch_structure import build
+        return build(reg, client, month, line, execute=not dry_run, confirm=confirm, reason=reason,
+                     source_adset_id=source_adset_id, campaign_name=campaign_name, adset_name=adset_name,
+                     whatsapp_number=whatsapp_number, pixel_id=pixel_id, country=country)
 
 
     @mcp.tool(annotations=WRITE)

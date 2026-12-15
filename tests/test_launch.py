@@ -922,3 +922,23 @@ def test_creative_never_sends_deprecated_standard_enhancements():
         "standard_enhancements": {"enroll_status": "OPT_OUT"}, "music": {"enroll_status": "OPT_OUT"}}}})
     spec = json.loads(s.posts[-1]["degrees_of_freedom_spec"])["creative_features_spec"]
     assert spec == {"music": {"enroll_status": "OPT_OUT"}}
+
+
+def test_adset_from_proposal_sets_the_button_and_lines_need_a_column(home):
+    """0.54: ads in an ad set built from the month's proposal get the button of its destination."""
+    import json as _j
+    sp = la.state_path(reg(home).configs.root, "cd", "2026-12")
+    sp.parent.mkdir(parents=True, exist_ok=True)
+    sp.write_text(_j.dumps({"adset": "650", "rows": {}, "structure": {"adset": "650", "destination": "WEBSITE"}}))
+    r = la.run(reg(home), "cd", "2026-12", google=FakeGoogle(sheet()), meta=NoMonthMeta())
+    assert r["adset"]["from_proposal"]["button"] == "LEARN_MORE"
+    assert any(p["check"] == "destino" and p["status"] == "error" for p in r["preflight"])  # no META_LAUNCH_LINK
+    env = home / "clients/cd.env"
+    env.write_text(env.read_text() + "META_LAUNCH_LINK=https://landing.pe\n")
+    m = NoMonthMeta()
+    la.run(reg(home), "cd", "2026-12", execute=True, confirm=True, reason="Dic", google=FakeGoogle(sheet()), meta=m)
+    cr = [c[1] for c in m.calls if c[0] == "creative"]
+    assert cr and all(c["object_story_spec"]["video_data"]["call_to_action"] ==
+                      {"type": "LEARN_MORE", "value": {"link": "https://landing.pe"}} for c in cr)
+    r2 = la.run(reg(home), "cd", "2026-12", google=FakeGoogle(sheet()), meta=NoMonthMeta(), line=2)
+    assert any("«Línea»" in q for q in r2["questions"]) and not r2["rows"]

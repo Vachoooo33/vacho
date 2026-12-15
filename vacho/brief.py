@@ -209,9 +209,9 @@ def draft(reg, client: str | None, month: str, google=None, meta=None, tab: str 
         questions.append(f"No encontré el conjunto del mes pasado por su nombre; el activo más nuevo es "
                          f"«{info['name']}». ¿Copio ese? ¿Con qué nombre (mes, Wave, trimestre)?")
     if not src:
-        questions.append("¿Qué conjunto copio o uso? (adset_candidates). ¿O es una campaña nueva? Las campañas "
-                         "nuevas desde cero son la fase 2: por ahora se arman en Ads Manager y Vacho sube ahí "
-                         "los anuncios.")
+        questions.append("¿Qué conjunto copio o uso? (adset_candidates). ¿O es una campaña nueva? Desde la "
+                         "propuesta del mes la arma launch_meta_structure (en pausa); si no hay propuesta, se arma "
+                         "en Ads Manager y Vacho sube ahí los anuncios.")
     elif not adset.get("chosen_by", "").startswith("guess"):
         questions.append(f"¿Copio «{info['name']}» ({info['campaign']['budget']}, "
                          f"{info['campaign']['objective'] or 'objetivo ?'}, optimiza {info['optimization_goal']})"

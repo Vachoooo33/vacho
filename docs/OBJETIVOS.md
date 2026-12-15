@@ -174,3 +174,14 @@ Con una acción de conversión de prueba en la cuenta (`--preparar`), API v26, s
 - **Plan del mes sin portal:** `save_month_plan` guarda el presupuesto del mes por plataforma en `plans/<cliente>.mes.json` (con su «sí», desde la conversación). `objectives_plan_match` usa el plan del portal si tiene ese mes y, si no, este. No cambia el tope de Free Roam (que sigue con su archivo y el portal).
 - **Propuesta aprobada:** `save_month_proposal` guarda en `plans/<cliente>.propuesta.json` qué correr cada mes: una línea por plataforma con la combinación (`suggestions[].id` del match), su presupuesto y una nota. Solo acepta combinaciones que conocen los laboratorios y rechaza textos que parecen credenciales. No crea nada en las cuentas.
 - **Primeros pasos:** «Plan del mes» y «Armar el mes» en `/vacho:empezar` se marcan con esos archivos (o la copia del portal) y vuelven a pedirse al empezar cada mes.
+
+## De la propuesta al lanzamiento (0.54)
+
+`/vacho:lanzar-mes` empieza por la propuesta aprobada del mes (`launch_meta_structure`, terminal `vacho lanzar --estructura`):
+
+- Si el conjunto del mes pasado ya es la combinación aprobada, se copia como siempre.
+- Si no, arma campaña y conjunto nuevos con esa combinación, con las mismas reglas que probó el laboratorio (página, número de WhatsApp, píxel con su evento). La segmentación se copia del conjunto anterior.
+- El ensayo le pregunta a Meta (`validate_only`): la campaña siempre, y el conjunto contra una campaña del mismo objetivo que ya exista en la cuenta (si no hay, vale la respuesta del laboratorio). Si Meta pide una configuración, sale con su arreglo antes de crear nada.
+- Con el «sí», todo se crea en pausa y los anuncios del tracker van ahí. Anuncios con destino WhatsApp, web (`META_LAUNCH_LINK`) o sin destino (reconocimiento); Messenger, Instagram Direct y formularios, por ahora en Ads Manager.
+- En un perfil de laboratorio, los nombres llevan «VACHO LAB» y `vacho lab --archivar` también los archiva.
+

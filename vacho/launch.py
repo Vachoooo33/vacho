@@ -95,6 +95,7 @@ COLS = {  # canonical key → words that identify the header (accents and case i
     "titles": ("titulo",), "seconds": ("segundaje",), "live": ("live date",), "status": ("status",),
     "comments": ("comentarios",), "preview": ("preview link",),
     "vacho_name": ("nombre en plataforma (vacho)",), "vacho_notes": ("notas vacho",),
+    "line": ("linea",),  # 0.54: which line of the month's proposal the row goes to (1, 2…); empty = 1
 }
 
 
@@ -325,7 +326,8 @@ WHATSAPP_LINK = "https://api.whatsapp.com/send"
 
 def build_creative(page_id: str, ig_user_id: str | None, asset: str, texts: list[str],
                    media: dict, cta: str = "WHATSAPP_MESSAGE",
-                   opt_out: tuple[str, ...] = OPT_OUT_FEATURES, titles: list[str] | None = None) -> dict:
+                   opt_out: tuple[str, ...] = OPT_OUT_FEATURES, titles: list[str] | None = None,
+                   link: str | None = None) -> dict:
     """Ad creative params. The full ad (media, first text, first title, button with its link) goes in
     object_story_spec; extra texts and titles go in asset_feed_spec as text options (Meta's "multiple text
     options"). Meta refuses a WhatsApp button without a link (code 100, subcode 2061015)."""
@@ -336,7 +338,8 @@ def build_creative(page_id: str, ig_user_id: str | None, asset: str, texts: list
     story: dict[str, Any] = {"page_id": page_id}
     if ig_user_id:
         story["instagram_user_id"] = ig_user_id
-    cta_obj: dict[str, Any] = {"type": cta, "value": {"link": WHATSAPP_LINK}}
+    link = WHATSAPP_LINK if cta == "WHATSAPP_MESSAGE" or not link else link
+    cta_obj: dict[str, Any] = {"type": cta, "value": {"link": link}}
     if cta == "WHATSAPP_MESSAGE":
         cta_obj["value"]["app_destination"] = "WHATSAPP"
     if media["kind"] == "video":
@@ -345,7 +348,7 @@ def build_creative(page_id: str, ig_user_id: str | None, asset: str, texts: list
         if titles:
             story["video_data"]["title"] = titles[0]
     else:
-        story["link_data"] = {"image_hash": media["hash"], "message": texts[0], "link": WHATSAPP_LINK,
+        story["link_data"] = {"image_hash": media["hash"], "message": texts[0], "link": link,
                               "call_to_action": cta_obj}
         if titles:
             story["link_data"]["name"] = titles[0]
@@ -682,8 +685,10 @@ def find_pieces(reg, s, http, month: str, meta=None) -> tuple[dict, dict]:
     return {**drive, **local, **lib}, summary
 
 
-def state_path(root: Path, client: str, month: str) -> Path:
-    return Path(root) / "launch" / client / f"{month}.json"
+def state_path(root: Path, client: str, month: str, line: int | None = None) -> Path:
+    """One state per month; a second line of the month's proposal (0.54) keeps its own."""
+    name = month if not line or line == 1 else f"{month}-linea{line}"
+    return Path(root) / "launch" / client / f"{name}.json"
 
 
 def _load_state(p: Path) -> dict:
@@ -875,11 +880,13 @@ def _tz_iso(d: date, tz: str, end: bool) -> str:
 def run(reg, client: str | None = None, month: str | None = None, execute: bool = False,
         confirm: bool = False, reason: str = "", google=None, meta=None, tab: str | None = None,
         source_adset_id: str | None = None, adset_name: str | None = None,
-        target_adset_id: str | None = None, new_adset: bool = False) -> dict:
+        target_adset_id: str | None = None, new_adset: bool = False, line: int | None = None) -> dict:
     """source_adset_id: copy this ad set instead of guessing last month's by name. adset_name: name for
     the copy. target_adset_id: put the ads in this existing ad set (no copy). Both must be in the
     client's ad account. new_adset: do not reuse this month's ad set when it sends to another WhatsApp
-    number than the brief's (Meta locks the number): create a new one, the old one stays paused."""
+    number than the brief's (Meta locks the number): create a new one, the old one stays paused.
+    line: the line of the month's proposal (0.54) when it has more than one for Meta; rows go by the tracker's
+    «Línea» column (empty = line 1)."""
     s = reg.settings(client)
     s.require_tracker()
     tz = s.timezone
@@ -895,10 +902,26 @@ def run(reg, client: str | None = None, month: str | None = None, execute: bool 
     tracker = Tracker(http, s.tracker_sheet_id, tab or s.tracker_tab)
     values = tracker.values()
     cols, rows = month_rows(values, month)
+    if line is not None and line < 1:
+        raise InputError("line must be 1 or more.")
+    line_q = None
+    if line and line > 1 and "line" not in cols:
+        line_q = (f"Para la línea {line} el tracker necesita una columna «Línea» con el número de línea en cada "
+                  "fila: sin ella no sé qué piezas van a este conjunto.")
+        rows = []
+    elif "line" in cols:
+        want = str(line or 1)
+        rows = [r for r in rows if (str(r.get("line") or "").strip() or "1") == want]
+    cta, cta_link = s.meta_launch_cta, None
     report: dict[str, Any] = {"client": s.client, "month": month, "tab": tracker.tab,
                               "mode": "execute" if execute else "dry_run",
                               "tracker_rows": len(rows), "rows": [], "adset": None, "created": [],
                               "questions": [], "tracker_written": False}
+    if line:
+        report["line"] = line
+    if line_q:
+        report["questions"].append(line_q)
+        return _save_report(reg, s, report)
     if not rows:
         report["questions"].append(f"El tracker no tiene filas de {MONTHS_ES[int(month[5:]) - 1]} "
                                    f"(la columna Campaña debe terminar en el mes, p. ej. 'AON "
@@ -957,7 +980,7 @@ def run(reg, client: str | None = None, month: str | None = None, execute: bool 
 
     # An ad set this launch already created (state file) or one with the planned name wins over copying:
     # the dry run must show the same thing the execution will do.
-    made = _load_state(state_path(reg.configs.root, s.client, month)).get("adset") if meta is not None else None
+    made = _load_state(state_path(reg.configs.root, s.client, month, line)).get("adset") if meta is not None else None
     if meta is not None and not target_adset_id and (made or adset_name):
         hit = None
         if made:
@@ -1019,6 +1042,16 @@ def run(reg, client: str | None = None, month: str | None = None, execute: bool 
 
     if meta is not None:
         report["preflight"] = preflight(reg, s, meta, report, brief)
+        # 0.54: an ad set built from the month's proposal sets the ads' button by its destination
+        from .launch_structure import ad_destination, creative_button
+        tid = ((report.get("adset") or {}).get("existing") or {}).get("id")
+        by_prop, dest = ad_destination(_load_state(state_path(reg.configs.root, s.client, month, line)), tid) \
+            if tid else (False, None)
+        if by_prop:
+            cta, cta_link, problem = creative_button(s, dest)
+            report["adset"]["from_proposal"] = {"destination": dest, "button": cta, "link": cta_link}
+            if problem:
+                report["preflight"].append({"check": "destino", "status": "error", "msg": problem})
         blocking = [p["msg"] for p in report["preflight"] if p["status"] == "error" and p["check"] != "pieza"]
         if execute and blocking:
             raise GuardrailError("La revisión previa encontró errores: " + "; ".join(blocking)[:400], platform="Meta")
@@ -1029,7 +1062,7 @@ def run(reg, client: str | None = None, month: str | None = None, execute: bool 
     # ---- execute -------------------------------------------------------------------------
     from .writes.changelog import Changelog
     log = Changelog(reg.configs.root / s.changelog_path, tz)
-    sp = state_path(reg.configs.root, s.client, month)
+    sp = state_path(reg.configs.root, s.client, month, line)
     st = _load_state(sp)
     base = dict(client=s.client, platform="meta", reason=reason.strip())
     old = report.get("adset_replaced")
@@ -1160,8 +1193,8 @@ def run(reg, client: str | None = None, month: str | None = None, execute: bool 
                 ig = ((brief or {}).get("row_identity") or {}).get(str(c["row"])) or \
                     (brief or {}).get("ig_user_id") or s.meta_ig_user_id
                 rs["creative_id"] = meta.create_creative(build_creative(
-                    s.meta_page_id, ig, c["asset"], c["texts"], rs["media"], s.meta_launch_cta,
-                    titles=c.get("titles")))
+                    s.meta_page_id, ig, c["asset"], c["texts"], rs["media"], cta,
+                    titles=c.get("titles"), link=cta_link))
                 _save_state(sp, st)
             if not rs.get("ad_id"):
                 try:
@@ -1174,8 +1207,8 @@ def run(reg, client: str | None = None, month: str | None = None, execute: bool 
                     rs.pop("creative_id", None)
                     _save_state(sp, st)
                     rs["creative_id"] = meta.create_creative(build_creative(
-                        s.meta_page_id, ig, c["asset"], c["texts"], rs["media"], s.meta_launch_cta,
-                        titles=c.get("titles")))
+                        s.meta_page_id, ig, c["asset"], c["texts"], rs["media"], cta,
+                        titles=c.get("titles"), link=cta_link))
                     _save_state(sp, st)
                     try:
                         rs["ad_id"] = meta.create_ad(c["asset"], adset_id, rs["creative_id"])

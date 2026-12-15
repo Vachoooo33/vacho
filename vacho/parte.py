@@ -355,8 +355,24 @@ def lines(p: dict) -> dict:
     return {"ojo": ojo, "oportunidades": opp, "tecnico": tec}
 
 
-def render(partes: list[dict], today: date) -> dict:
-    """→ {subject, text, html} for one email with every client."""
+GLOSSARY = [  # 0.57, level principiante: only the terms that appear in that day's parte
+    ("costo por resultado", "Costo por resultado: lo invertido dividido entre los resultados que cuenta la plataforma "
+                            "(mensajes, formularios, compras…). No es lo mismo que una venta."),
+    ("CPM", "CPM: lo que cuesta mostrar el anuncio mil veces. Si sube, todo lo demás sale más caro."),
+    ("CTR", "CTR: de cada 100 personas que ven el anuncio, cuántas hacen clic."),
+    ("ritmo", "Ritmo del mes: lo gastado hasta ayer contra lo que debería llevar según el plan."),
+    ("Advantage+", "Advantage+ audiencia: Meta puede salir de tus edades, género e intereses si cree que encuentra "
+                   "resultados más baratos. Apagado, respeta tu segmentación al pie de la letra."),
+    ("promedio de 30 días", "Promedio de 30 días: el costo por resultado normal de la cuenta, para comparar el de "
+                            "ayer."),
+    ("Presencia", "Presencia (Google): mostrar anuncios solo a quien está o suele estar en tus ubicaciones, no a quien "
+                  "solo se interesa en ellas."),
+]
+
+
+def render(partes: list[dict], today: date, level: str | None = None) -> dict:
+    """→ {subject, text, html} for one email with every client. level (0.57): avanzado leaves out «Lo técnico»;
+    principiante adds what each term means at the end."""
     blocks = [(p, lines(p)) for p in partes]
     n = sum(len(x["ojo"]) + len(x["oportunidades"]) for _, x in blocks)
     when = f"{DAYS[today.weekday()]} {today.day} {MONTHS[today.month - 1]}"
@@ -367,6 +383,8 @@ def render(partes: list[dict], today: date) -> dict:
         html.append(f'<h2 style="font:800 20px/1.2 \'Barlow Condensed\',Arial,sans-serif;text-transform:uppercase;'
                     f'letter-spacing:.04em;margin:24px 0 8px;color:#0F0F0F">{escape(p["name"])}</h2>')
         for key, title in (("ojo", "Ojo hoy"), ("oportunidades", "Oportunidades"), ("tecnico", "Lo técnico")):
+            if key == "tecnico" and level == "avanzado":
+                continue
             items = x[key] or (["Nada raro: todo dentro de lo normal."] if key == "ojo" else
                                ["Nada que destaque en los últimos 7 días."] if key == "oportunidades" else [])
             if not items:
@@ -378,6 +396,15 @@ def render(partes: list[dict], today: date) -> dict:
                         f'padding-left:18px">' + "".join(
                             f'<li style="margin:0 0 6px;{"color:#55584F;font-size:13px" if key == "tecnico" else ""}">'
                             f"{escape(i)}</li>" for i in items) + "</ul>")
+    if level == "principiante":
+        said = "\n".join(text)
+        terms = [d for k, d in GLOSSARY if k.lower() in said.lower()]
+        if terms:
+            text += ["CÓMO LEERLO"] + [f"- {d}" for d in terms] + [""]
+            html.append('<p style="font:600 11px/1.4 \'JetBrains Mono\',monospace;letter-spacing:.14em;'
+                        'text-transform:uppercase;color:#55584F;margin:20px 0 6px">Cómo leerlo</p><ul style="margin:0;'
+                        'padding-left:18px">' + "".join(f'<li style="margin:0 0 6px;color:#55584F;font-size:13px">'
+                                                        f"{escape(d)}</li>" for d in terms) + "</ul>")
     foot = "Lo arma Vacho en tu computadora con los datos de ayer, sin IA. Para apagarlo: PARTE=off en el .env."
     text += ["—", foot]
     body = ('<div style="max-width:600px;margin:0 auto;padding:24px;background:#F2EFE8;color:#0F0F0F;'
@@ -429,7 +456,7 @@ def _fresh(reg) -> dict:
     from .config import env_values
     base = reg.configs.base
     for k, v in env_values(Path(reg.configs.root) / ".env").items():
-        if k.startswith("PARTE") and v is not None:
+        if (k.startswith("PARTE") or k == "VACHO_NIVEL") and v is not None:
             base[k] = v
     return base
 
@@ -529,7 +556,8 @@ def run(reg, clients: list[str], send: bool = False, force: bool = False, today:
     if send and marker.exists() and not force:
         return {"parte": "ya se envió hoy", "file": str(marker.with_suffix(".md"))}
     partes = [client_parte(reg, c, today) for c in clients]
-    msg = render(partes, today)
+    from .level import normalize
+    msg = render(partes, today, normalize(base.get("VACHO_NIVEL")))
     marker.parent.mkdir(parents=True, exist_ok=True)
     md = marker.with_suffix(".md")
     md.write_text(msg["text"], encoding="utf-8-sig")

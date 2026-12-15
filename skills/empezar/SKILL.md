@@ -25,6 +25,8 @@ Vacho conecta tus cuentas de anuncios con Claude: baja cada día los datos de **
 
 Llama a la tool `vacho_first_steps` (no busques archivos ni leas `.env`). Luego:
 
+- **Nivel primero.** Si `level.ask` viene, haz esa pregunta antes que nada (una sola vez) y, con su respuesta, guárdalo con `vacho_level` (primero el ensayo, luego `confirm` tras su «sí»). Desde ahí habla según `level.style`: principiante explica para qué sirve cada paso; avanzado va directo a la recomendación. Si viene `level.suggest`, ofrécelo una vez, al final. Si dice «explícame más» o «más corto», ofrece cambiar el nivel.
+
 - Muestra el avance en una línea: "Vas 3 de 5." y una lista corta con ✓ / ○ por paso (`title`). Los pasos `optional` van aparte, en gris, y solo si aplican.
 - **Da solo el siguiente paso** (`next`): qué es en una frase y cómo hacerlo (`how`), diciendo dónde se hace (Claude, terminal o navegador). Si es conectar cuentas o crear la carpeta, ofrece correr `/vacho:setup`.
 - En `cuentas`, di qué plataformas están conectadas por cliente según los `true`/`false`; nunca muestres ni pidas valores. Si alguien pega un token en el chat, dile que lo revoque y genere otro.

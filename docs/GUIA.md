@@ -474,6 +474,18 @@ Los ids salen de la auditoría: los términos traen `campaign_id` y `ad_group_id
 
 ---
 
+## Niveles: principiante, intermedio, avanzado (0.57)
+
+En primeros pasos Vacho pregunta una vez cuánta experiencia tienes con Meta y Google Ads, y habla según eso. Lo guarda en el `.env` de la carpeta de Vacho (`VACHO_NIVEL`) tras tu «sí» (tool `vacho_level`), y lo cambias cuando quieras («pásame a avanzado»).
+
+| Nivel | Cómo habla |
+|---|---|
+| Principiante | Antes de cada paso, para qué sirve; la recomendación con su porqué en palabras simples; cada métrica explicada la primera vez. El parte por correo suma «Cómo leerlo» con lo que significa cada término que aparece ese día. |
+| Intermedio | La recomendación con una línea de porqué. El parte como siempre. (Si no eligió nivel, habla así.) |
+| Avanzado | Solo recomendaciones concisas, en viñetas; explica si se lo pides. El parte trae solo «Ojo hoy» y «Oportunidades». |
+
+El nivel cambia cuánto explica, nunca la seguridad: el ensayo (dry run), tu «sí» y los avisos de riesgo siguen en todos los niveles (en avanzado, en una línea). Con 15 cambios hechos con Vacho (los del changelog), te propone subir de nivel una vez.
+
 ## Ficha de contexto del cliente (0.44)
 
 Guía con ejemplos: [docs/CONTEXTO.md](CONTEXTO.md). Los datos de anuncios y del CRM dicen qué pasó, no cómo responde el negocio. Sin eso, Claude rellena el hueco con consejos genéricos ("manda un primer mensaje amable") aunque ya exista un bot o un agente de IA con sus propias reglas. La ficha lo evita.

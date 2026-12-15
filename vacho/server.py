@@ -119,7 +119,23 @@ def _clear_errors(fn):
 def build_server(registry: Registry | None = None) -> FastMCP:
     reg = registry or Registry()
     _ERROR_ROOT[0] = reg.configs.root
-    mcp = FastMCP(APP_NAME, instructions=INSTRUCTIONS, version=__version__)
+    from .level import current as current_level, instructions as level_instructions
+    mcp = FastMCP(APP_NAME, instructions=INSTRUCTIONS + "\n" + level_instructions(current_level(reg.configs)),
+                  version=__version__)
+
+    @mcp.tool(annotations=LOCAL)
+    @_clear_errors
+    def vacho_level(level: Annotated[Literal["principiante", "intermedio", "avanzado"] | None, Field(
+                        default=None, description="Set this level; omit to read the current one")] = None,
+                    confirm: bool = False) -> dict:
+        """How much Vacho explains (0.57): principiante (goal and why of each step, metrics explained), intermedio
+        (recommendation + one line of why) or avanzado (concise recommendations only). Without level: the current
+        one, its `style` (follow it for the rest of the conversation), `ask` if not chosen yet, and `suggest` when
+        it is time to move up. With level: dry run, then confirm=true after the user's yes (saved in .env). Use it
+        when the user says «háblame más corto», «sin tanta explicación» or «explícame más». It never changes
+        what is safe: dry runs, the user's yes and risk warnings stay at every level."""
+        from .level import info, save
+        return info(reg.configs) if level is None else save(reg, level, confirm)
 
     @mcp.tool(annotations=READ)
     @_clear_errors
@@ -228,7 +244,9 @@ def build_server(registry: Registry | None = None) -> FastMCP:
         """Where this Vacho install stands, for a new user or "what can Vacho do / where do I start":
         folder, clients, which platforms are connected per client (true/false only, never values),
         first sync, context file, this month's plan and approved proposal, daily sync, portal key and version. `next` is the one step to do now; `try` has
-        example questions once everything is ready. Explain one step at a time, in the user's language."""
+        example questions once everything is ready. Explain one step at a time, in the user's language.
+        `level` (0.57): if it has `ask`, ask it first (one question) and save with vacho_level; then talk in its
+        `style`. If it has `suggest`, offer it once."""
         from .schedule import current_time
         from .welcome import first_steps
         try:
@@ -239,7 +257,10 @@ def build_server(registry: Registry | None = None) -> FastMCP:
             version = _version_info(base=reg.configs.base)
         except Exception:  # noqa: BLE001
             version = None
-        return first_steps(reg.configs, coverage, current_time(), version)
+        out = first_steps(reg.configs, coverage, current_time(), version)
+        from .level import info
+        out["level"] = info(reg.configs)
+        return out
 
     @mcp.tool(annotations=READ)
     @_clear_errors

@@ -288,6 +288,34 @@ def _client(s, meta):
     return meta or LabClient(s.meta_write_access_token, s.meta_app_secret, s.meta_api_version, s.meta_account)
 
 
+def leadgen_tos(lab: LabClient, page_id: str) -> dict:
+    """Read-only: whether Meta says the page accepted the lead ads terms (field leadgen_tos_accepted), first with
+    the lab token, then with the page's own token if the lab token cannot read it. Error 1815089 can come back
+    while Ads Manager shows the terms accepted: this shows what the API itself sees."""
+    from .errors import VachoError
+    out: dict = {"page_id": page_id}
+    try:
+        got = lab.get(str(page_id), {"fields": "leadgen_tos_accepted"}) or {}
+        if "leadgen_tos_accepted" in got:
+            return {**out, "leadgen_tos_accepted": bool(got["leadgen_tos_accepted"]), "read_with": "token del laboratorio"}
+    except VachoError as exc:
+        out["error"] = str(exc)[:200]
+    try:
+        pages = (lab.get("me/accounts", {"fields": "id,access_token", "limit": 100}) or {}).get("data") or []
+        tok = next((x.get("access_token") for x in pages if str(x.get("id")) == str(page_id)), None)
+        if not tok:
+            return {**out, "leadgen_tos_accepted": None,
+                    "note": "El usuario del token del laboratorio no administra esta página (no aparece en me/accounts)."}
+        resp = lab.http.get(f"{lab.base}/{page_id}", params={"fields": "leadgen_tos_accepted", "access_token": tok},
+                            timeout=60)
+        data = resp.json() if resp.status_code < 400 else {}
+        if "leadgen_tos_accepted" in data:
+            return {**out, "leadgen_tos_accepted": bool(data["leadgen_tos_accepted"]), "read_with": "token de la página"}
+    except (VachoError, requests.RequestException, ValueError) as exc:
+        out["error"] = str(exc)[:200]
+    return {**out, "leadgen_tos_accepted": None}
+
+
 # --- run ----------------------------------------------------------------------------------------------------
 def run(reg, client: str | None = None, objectives: list[str] | None = None, mode: str = "validar",
         execute: bool = False, confirm: bool = False, reason: str = "", meta: LabClient | None = None,
@@ -322,6 +350,8 @@ def run(reg, client: str | None = None, objectives: list[str] | None = None, mod
                                "crear: una campaña PAUSADA por objetivo y un conjunto PAUSADO por combinación, sin "
                                "anuncios. Vacho lee lo que Meta guardó. Nada se activa; `vacho lab --archivar` los archiva."),
               }
+    if any(c["destination"] == "ON_AD" for c in testable):
+        report["lead_terms"] = leadgen_tos(lab, s.meta_page_id)
     if testable:
         report["sample_params"] = adset_params(s, testable[0], "<campaign_id>", budget, start)
     if not execute:

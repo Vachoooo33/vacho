@@ -409,3 +409,20 @@ def test_matrix_export_drops_ids_and_lists_changes(home):
     n = len(fake.posts)
     lab.matrix_export(reg)
     assert len(fake.posts) == n  # read-only
+
+
+def test_lead_terms_are_read_from_the_api_with_the_page_token_if_needed(home):
+    class Pages(FakeMeta):
+        def get(self, url, params=None, timeout=None):
+            path = url.split("/v24.0/")[-1]
+            if path == "555" and (params or {}).get("access_token") != "PAGE":
+                return Resp({"error": {"code": 100, "message": "(#100) requires a page access token"}}, 400)
+            if path == "555":
+                return Resp({"leadgen_tos_accepted": False})
+            if path == "me/accounts":
+                return Resp({"data": [{"id": "555", "access_token": "PAGE"}]})
+            return super().get(url, params, timeout)
+    out = lab.run(reg_of(home), "sandbox", ["leads"], meta=client(Pages()))
+    assert out["lead_terms"]["leadgen_tos_accepted"] is False and out["lead_terms"]["read_with"] == "token de la página"
+    assert "PAGE" not in json.dumps(out)
+    assert "lead_terms" not in lab.run(reg_of(home), "sandbox", ["awareness"], meta=client(FakeMeta()))

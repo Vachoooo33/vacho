@@ -66,7 +66,7 @@ Probado el 2026-12-14. Las **cuentas sandbox** de Meta (Marketing API → Herram
 5. Solo en `clients/lab_meta.env` (nunca en el chat): `META_LAB_ENABLED=true`, `META_AD_ACCOUNT_ID` (la cuenta nueva), `META_PAGE_ID` (una página de prueba tuya), `META_WRITE_ACCESS_TOKEN` (el token) y `META_APP_SECRET` (la clave de esta app; le gana a la del `.env` raíz). Opcionales, para más combinaciones: `META_LAB_WHATSAPP`, `META_LAB_PIXEL_ID`, `META_LAB_LINK`, `META_IG_USER_ID`, `META_LAB_COUNTRY`.
 6. En el `.env` raíz, `VACHO_ENABLE_WRITES=true`.
 7. `vacho lab --client lab_meta`: la guarda tiene que decir `"ok": true` (nombre, moneda, gasto 0, sin medio de pago).
-8. Para los formularios instantáneos, la página tiene que aceptar una vez las condiciones de anuncios para clientes potenciales (facebook.com/ads/leadgen/tos). Si no, el laboratorio los marca «requiere configuración».
+8. Para los formularios instantáneos, la página tiene que aceptar una vez las condiciones de anuncios para clientes potenciales (facebook.com/ads/leadgen/tos). Si no, el laboratorio los marca «requiere configuración». Cuando el plan incluye formularios, el laboratorio muestra en `lead_terms` lo que la API misma ve (`leadgen_tos_accepted`, leído con el token del laboratorio o con el de la página): puede decir que no aunque el Administrador de anuncios las muestre aceptadas.
 
 ### Prueba en vivo (0.50)
 

@@ -183,7 +183,34 @@ class Syncer:
             return {"status": "error", "error": clean(str(exc)), "range": dr.as_dict(), "rows": counts}
         self.store.log_run(con, s.client, platform, dr.start, dr.end, sum(counts.values()), "ok",
                            None, started)
-        return {"status": "ok", "range": dr.as_dict(), "rows": counts}
+        out = {"status": "ok", "range": dr.as_dict(), "rows": counts}
+        if platform in ("meta", "google_ads"):
+            out["ages"] = self._ages(con, s, platform, src, account, dr)
+        return out
+
+    def _ages(self, con, s, platform: str, src, account: str, dr: DateRange) -> dict:
+        """0.55: spend and results by age, last 35 days of the window at most. Never fails the sync."""
+        from ..ages import gads_rows, meta_rows
+        fetch = getattr(src, "age_raw" if platform == "meta" else "age_records", None)
+        if fetch is None:
+            return {"status": "skipped"}
+        w = DateRange(max(dr.start, dr.end - timedelta(days=34)), dr.end, "ages")
+        try:
+            raw = fetch(w)
+            synced = now()
+            rows = (meta_rows(s.client, account, raw, s.meta_result_actions, synced) if platform == "meta"
+                    else gads_rows(s.client, account, raw, synced))
+            con.execute("BEGIN")
+            try:
+                self.store.replace_age(con, platform, s.client, account, w.start, w.end, rows)
+                con.execute("COMMIT")
+            except Exception:
+                con.execute("ROLLBACK")
+                raise
+        except Exception as exc:  # noqa: BLE001 - ages are extra: the sync already worked
+            msg = str(exc) if isinstance(exc, VachoError) else f"{type(exc).__name__}: {str(exc)[:200]}"
+            return {"status": "error", "error": clean(msg)[:200]}
+        return {"status": "ok", "rows": len(rows)}
 
     def _meta(self, src, s, account: str, w: DateRange) -> list[tuple]:
         out, synced = [], now()

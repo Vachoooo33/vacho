@@ -144,6 +144,15 @@ class GoogleAdsSource:
         fields = query_fields(query)
         return [row_payload(r, fields) for r in self._stream(query)]
 
+    def age_records(self, dr: DateRange) -> list[dict]:
+        """0.55: cost and conversions per day, campaign and age range (age_range_view: Search, Display, Video,
+        Demand Gen; Performance Max does not report ages)."""
+        return self.records(
+            "SELECT segments.date, campaign.id, campaign.name, ad_group_criterion.age_range.type, "
+            "metrics.cost_micros, metrics.impressions, metrics.clicks, metrics.conversions FROM age_range_view "
+            f"WHERE segments.date BETWEEN '{dr.start.isoformat()}' AND '{dr.end.isoformat()}' "
+            "AND campaign.status != 'REMOVED'")
+
     def performance(self, dr: DateRange, level: str = "campaign", daily: bool = False) -> list[PerfRow]:
         rows = self._stream(build_query(dr, level, daily))
         out = [normalize_gads_row(r, level, dr, daily) for r in rows]

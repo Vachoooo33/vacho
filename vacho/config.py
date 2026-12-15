@@ -172,6 +172,7 @@ class Settings:
     meta_ig_user_id: str | None = None
     meta_launch_campaign_id: str | None = None  # where the monthly ad sets live (optional)
     meta_launch_cta: str = "WHATSAPP_MESSAGE"
+    target_ages: str | None = None  # 0.55: the business's age range, e.g. 25-45 (EDADES_OBJETIVO)
     meta_advantage_audience: bool | None = None  # 0.54: client preference for Advantage+ audience (unset = ask)
     meta_launch_link: str | None = None  # 0.54: landing URL for ads in a website ad set made from the proposal
     meta_launch_max_ads: int = 20
@@ -268,6 +269,7 @@ class Settings:
             meta_launch_cta=(g("META_LAUNCH_CTA") or "WHATSAPP_MESSAGE").strip().upper(),
             meta_launch_link=(g("META_LAUNCH_LINK") or "").strip() or None,
             meta_advantage_audience=_tristate(g("META_ADVANTAGE_AUDIENCE")),
+            target_ages=(g("EDADES_OBJETIVO") or "").strip() or None,
             meta_launch_max_ads=int(m) if (m := (g("META_LAUNCH_MAX_ADS") or "").strip()).isdigit() else 20,
             meta_launch_drive_folder=(g("META_LAUNCH_DRIVE_FOLDER") or "Videos {Mes}").strip(),
             meta_launch_local_dir=(g("META_LAUNCH_LOCAL_DIR") or "").strip() or None,

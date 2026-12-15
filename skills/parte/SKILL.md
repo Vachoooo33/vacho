@@ -23,7 +23,8 @@ Llama a `parte_status`. No leas ni abras `.env`. Con lo que devuelve:
 1. **¿A qué correo te lo mando?** (puede ser más de uno).
 2. **¿Desde qué cuenta sale?** Una cuenta de Gmail o Google Workspace suya (puede ser la misma). Si usa otro proveedor, pide el servidor SMTP y el puerto.
 3. **¿También sábado y domingo?** Por defecto, no.
-4. **Tope de costo por resultado por cliente** (opcional): sin tope, Vacho avisa cuando el costo de ayer pasa 1,5 veces el promedio de 30 días de cada plataforma. Con tope (`12`, o por plataforma `meta=2.5,google_ads=20`), avisa apenas lo pasa. Nunca mezcla plataformas.
+4. **Edades del negocio por cliente** (opcional, 0.55): «¿a qué edades le vende?» (p. ej. 25–45). Se guarda en el perfil del cliente como `EDADES_OBJETIVO=25-45` (Bloc de notas, `clients/<cliente>.env`). Con eso el parte avisa cuando 20%+ del gasto de la semana se va fuera de ese rango, en Meta y en Google, y si ahí los resultados salen más baratos (revisar en el CRM antes de cortar). Para verlo en el momento: tool `age_breakdown`.
+5. **Tope de costo por resultado por cliente** (opcional): sin tope, Vacho avisa cuando el costo de ayer pasa 1,5 veces el promedio de 30 días de cada plataforma. Con tope (`12`, o por plataforma `meta=2.5,google_ads=20`), avisa apenas lo pasa. Nunca mezcla plataformas.
 
 ## 3. Guardar
 

@@ -588,6 +588,19 @@ def _register_notes(mcp: FastMCP, reg: Registry) -> None:
 
     @mcp.tool(annotations=STORE)
     @_clear_errors
+    def age_breakdown(days: Annotated[int, Field(ge=1, le=35, description="Last N days to yesterday")] = 7,
+                      platform: Annotated[Literal["meta", "google_ads"] | None, Field(default=None)] = None,
+                      client: Client = None) -> dict:
+        """Spend, results and cost per result by age (0.55), from the local store, against the client's target
+        ages (EDADES_OBJETIVO in the client profile): how much went outside («fuera»), half inside («en parte»)
+        or unknown, and the advice per platform (Meta: Advantage+ audience; Google: exclude ages). If `ask` is
+        present, ask the business's age range and offer to save it. Platform results are not sales: if results
+        outside are cheaper, say to check the CRM before cutting them."""
+        from .ages import breakdown
+        return breakdown(reg, client, days, platform)
+
+    @mcp.tool(annotations=STORE)
+    @_clear_errors
     def get_client_context(client: Client = None) -> dict:
         """The client's context file (clients/<client>.contexto.md on this PC): what it sells, how
         customers arrive, who answers first (a person, a bot or an AI agent), the conversation rules,

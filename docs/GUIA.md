@@ -536,6 +536,8 @@ Cómo se activa (en el `.env` de la carpeta de Vacho, nunca en `clients/`): `PAR
 
 **Con Claude (0.49):** `/vacho:parte` lo configura conversando: a quién va, desde qué cuenta, si incluye fines de semana y el tope de cada cliente. Primero te muestra qué cambiaría en cada archivo y solo lo guarda tras tu sí (tools `parte_status`, `parte_setup`, `parte_preview`, `parte_send`). La contraseña nunca pasa por el chat: `vacho parte --clave` en la terminal, desde la carpeta de Vacho, la pide sin mostrarla y la guarda en `.env`.
 
+**Edades fuera del target (0.55):** con `EDADES_OBJETIVO=25-45` en `clients/<cliente>.env`, el sync baja el gasto y los resultados por edad (Meta: desglose por edad; Google: rangos de edad de Búsqueda, Display, Video y Generación de demanda; Máximo rendimiento no los informa) y el parte avisa cuando 20% o más del gasto de los últimos 7 días se fue a edades fuera del rango. Dice cuánto, a qué edades y si ahí cada resultado salió más caro o más barato (si sale más barato, revisa en el CRM si venden antes de cortar), con el arreglo por plataforma: en Meta, Advantage+ audiencia toma las edades como sugerencia; en Google, excluir esos rangos en Demografía. Un rango que cae en parte dentro (45–54 contra 25–45) no cuenta como fuera. Tool `age_breakdown` para verlo cuando quieras.
+
 **El porqué de cada alerta (0.49):** cuando el costo por resultado se dispara, el parte dice qué lo movió más, descomponiéndolo en costo de mostrar los anuncios (CPM), clics por impresión (CTR) y clic → resultado. Por ejemplo: «Lo que más pesó: menos gente hizo clic (CTR −50%)». Si una plataforma gastó con 10+ clics y ningún resultado, apunta al formulario, al WhatsApp o al tracking.
 
 ## Alertas de salud (0.13)

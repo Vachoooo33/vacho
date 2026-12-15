@@ -114,3 +114,12 @@ class MetaSource:
     def performance(self, dr: DateRange, level: str = "campaign", daily: bool = False) -> list[PerfRow]:
         return [normalize_meta_row(r, level, self.result_actions, dr, daily)
                 for r in self.raw(dr, level, daily)]
+
+    def age_raw(self, dr: DateRange) -> list[dict]:
+        """0.55: campaign insights per day broken down by age (18-24 … 65+)."""
+        params = {"level": "campaign", "breakdowns": "age",
+                  "fields": "campaign_id,campaign_name,spend,impressions,clicks,actions",
+                  "time_range": json.dumps({"since": dr.start.isoformat(), "until": dr.end.isoformat()}),
+                  "time_increment": 1, "use_unified_attribution_setting": "true", "limit": 500}
+        return self.client.get_all(f"{self.account}/insights", params)
+

@@ -212,7 +212,15 @@ def client_parte(reg, client: str | None, today: date | None = None) -> dict:
                   if a["severity"] == "alta"]
     except Exception:  # noqa: BLE001 - the parte must not fail because health could not run
         alerts = []
+    ages = None
+    try:
+        from .ages import breakdown, target
+        if target(s.target_ages):
+            ages = breakdown(reg, client, 7, today=today)
+    except Exception:  # noqa: BLE001 - the parte must not fail because of the age check
+        ages = None
     return {"client": s.client, "name": s.client_name or s.client, "date": today.isoformat(),
+            "ages": ages,
             "yesterday": y.isoformat(), "currency": currency or (plan or {}).get("currency") or "",
             "stale": bool(last_day and last_day < y) or not last_day,
             "last_day": last_day.isoformat() if last_day else None,
@@ -313,6 +321,17 @@ def lines(p: dict) -> dict:
             st = {"en_linea": "en línea", "arriba": "por encima", "abajo": "por debajo"}[pc["state"]]
             tec.append(f"{nm}, ritmo del mes: {_m(pc['mtd'], cur)} de {_m(pc['plan'], cur)} ({st}; a este ritmo "
                        f"cierra en {_m(pc['projection'], cur)}).")
+    ag = p.get("ages")
+    if ag and ag.get("target"):
+        from .ages import NAMES, alert_line, target
+        tg = target(ag["target"].replace("–", "-"))
+        for plat, b in (ag.get("platforms") or {}).items():
+            line = alert_line(plat, b, tg, lambda v: _m(v, cur))
+            if line:
+                ojo.append(line)
+            if b.get("outside_share") is not None and b.get("total_spend"):
+                tec.append(f"{NAMES.get(plat, plat)}, edades (7 días): "
+                           f"{1 - b['outside_share']:.0%} del gasto en tu rango o cerca ({ag['target']}).")
     return {"ojo": ojo, "oportunidades": opp, "tecnico": tec}
 
 

@@ -78,6 +78,12 @@ ALTER TABLE attention_weekly ADD COLUMN IF NOT EXISTS recontacted INTEGER;
 ALTER TABLE attention_weekly ADD COLUMN IF NOT EXISTS reactivated_pct INTEGER;
 ALTER TABLE crm_outcomes ADD COLUMN IF NOT EXISTS kind VARCHAR;
 ALTER TABLE crm_outcomes ADD COLUMN IF NOT EXISTS amount DOUBLE;
+CREATE TABLE IF NOT EXISTS fact_age (
+  client VARCHAR NOT NULL, platform VARCHAR NOT NULL, account_id VARCHAR NOT NULL, date DATE NOT NULL,
+  campaign_id VARCHAR NOT NULL, campaign_name VARCHAR, age VARCHAR NOT NULL,
+  spend DOUBLE, impressions BIGINT, clicks BIGINT, results DOUBLE, synced_at TIMESTAMP NOT NULL,
+  PRIMARY KEY (client, platform, account_id, date, campaign_id, age)
+);
 CREATE TABLE IF NOT EXISTS sync_runs (
   client VARCHAR, platform VARCHAR, start_date DATE, end_date DATE, rows BIGINT,
   status VARCHAR, error VARCHAR, started_at TIMESTAMP, finished_at TIMESTAMP
@@ -216,6 +222,17 @@ class Store:
             con.executemany(f"INSERT INTO fact_daily ({', '.join(FACT_COLS)}) VALUES "
                             f"({', '.join('?' * len(FACT_COLS))})",
                             [[f.get(c) for c in FACT_COLS] for f in facts])
+
+    def replace_age(self, con, platform: str, client: str, account_id: str, start: date, end: date,
+                    rows: list[dict]) -> None:
+        """0.55: spend and results by age per campaign and day. Caller holds a transaction."""
+        con.execute("DELETE FROM fact_age WHERE client=? AND platform=? AND account_id=? AND date BETWEEN ? AND ?",
+                    [client, platform, account_id, start, end])
+        cols = ("client", "platform", "account_id", "date", "campaign_id", "campaign_name", "age", "spend",
+                "impressions", "clicks", "results", "synced_at")
+        if rows:
+            con.executemany(f"INSERT INTO fact_age ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})",
+                            [[r.get(c) for c in cols] for r in rows])
 
     def replace_ga4(self, con, client: str, property_id: str, start: date, end: date,
                     rows: list[dict]) -> None:

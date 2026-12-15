@@ -153,6 +153,9 @@ SETUP_SUBCODES = {
     2446146: "Optimizar por valor no está disponible en portafolios nuevos: Meta lo habilita tras unas semanas sin "
              "problemas de políticas, o antes si verificas el negocio (Configuración del negocio → Centro de "
              "seguridad → Verificación).",
+    2016153: "Meta todavía no habilita los anuncios de visitas al perfil en esta cuenta publicitaria (pasa en "
+             "cuentas nuevas o sin historial de gasto). Se habilita con el tiempo y el gasto, o pidiéndolo a la "
+             "asistencia de Meta; mientras tanto usa visitas al perfil de Instagram o interacción con la publicación.",
 }
 
 

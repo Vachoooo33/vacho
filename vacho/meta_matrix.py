@@ -8,7 +8,7 @@ that prints the same shape from the local lab results, ready to paste here.
 A local lab run (on the user's PC) newer than an entry here wins in the guide.
 """
 
-UPDATED = "2026-12-14"
+UPDATED = "2026-12-15"
 
 # combo id -> answer. status: ok (arranca), rejected (rechazado), setup (requiere configuración).
 RESULTS: dict[str, dict] = {
@@ -42,9 +42,17 @@ RESULTS: dict[str, dict] = {
         "status": "rejected", "code": 100, "subcode": 2490408,
         "message": "El objetivo de rendimiento no está disponible con este objetivo de campaña (probado con un "
                    "WhatsApp personal: falta repetirlo con WhatsApp Business)."},
+    # 2026-12-15, third run: a lab Instagram account linked to the page (META_IG_USER_ID)
+    "traffic.instagram_profile.visit_instagram_profile": {"status": "ok", "at": "2026-12-15"},
+    "engagement.instagram_direct.conversations": {"status": "ok", "at": "2026-12-15"},
+    "engagement.messaging_instagram_direct_messenger_whatsapp.conversations": {
+        "status": "setup", "code": 100, "subcode": 2446885, "at": "2026-12-15"},
+    "engagement.instagram_profile_and_facebook_page.profile_and_page_engagement": {
+        "status": "setup", "code": 100, "subcode": 2016153, "at": "2026-12-15"},
 }
 API_VERSION = "v24.0"
-DEFAULTS = {"at": UPDATED, "mode": "validar", "api_version": API_VERSION}
+FIRST_RUNS = "2026-12-14"  # entries without their own "at" were tested that day
+DEFAULTS = {"at": FIRST_RUNS, "mode": "validar", "api_version": API_VERSION}
 
 
 def baseline() -> dict[str, dict]:

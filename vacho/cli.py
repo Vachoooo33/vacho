@@ -18,6 +18,7 @@
                                                    Meta: launch the month from the tracker (always paused)
     vacho lanzar --estructura [--client NAME] [--linea N] [--pais PE] [--execute --reason TEXT]
                                                    Meta: campaign + ad set from the month's approved proposal
+    vacho lanzar --ejemplo [--client NAME]          local tracker (CSV) to fill in; on a lab profile, a ready test
     vacho objetivos [--client NAME] [--meta TEXT] [--objetivo leads]
                                                    Meta objectives guide (with the objectives lab's answers)
     vacho objetivos --google [--meta TEXT]         Google Ads guide: campaign type x bidding strategy
@@ -249,6 +250,8 @@ def run(argv: list[str]) -> int:
                     help="0.54: build the campaign + ad set from the month's approved proposal (Meta validates first)")
     la.add_argument("--linea", type=int, help="Line of the month's proposal when it has several for Meta")
     la.add_argument("--pais", help="--estructura: country when there is no ad set to copy targeting from (e.g. PE)")
+    la.add_argument("--ejemplo", action="store_true",
+                    help="0.54: create the local tracker (trackers/<client>.csv); on a lab profile with test rows and images")
     ob = sub.add_parser("objetivos", help="Meta objectives guide: objective, destination, optimization and KPI "
                                           "(with the objectives lab's answers)")
     ob.add_argument("--client")
@@ -471,7 +474,10 @@ def run(argv: list[str]) -> int:
                                execute=a.execute, confirm=a.execute, reason=a.reason))
             return 0
         if a.cmd == "lanzar":
-            if a.estructura:
+            if a.ejemplo:
+                from .launch import sample_tracker
+                _print(sample_tracker(reg, a.client, a.mes))
+            elif a.estructura:
                 from .launch_structure import build
                 _print(build(reg, a.client, a.mes, a.linea, execute=a.execute, confirm=a.execute, reason=a.reason,
                              country=a.pais))

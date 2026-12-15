@@ -657,6 +657,16 @@ Tab = Annotated[str | None, Field(default=None, max_length=90,
                                   description="Sheet tab name; default TRACKER_TAB (the team's tab)")]
 
 
+class AudienceSpec(BaseModel):
+    countries: list[str] | None = Field(default=None, description="2-letter country codes, e.g. [\"PE\"]")
+    places: list[str] | None = Field(default=None, description="Cities or regions by name, e.g. [\"Lima\", \"Arequipa\"]")
+    radius_km: float | None = Field(default=None, ge=1, le=80, description="Radius around each city")
+    age_min: int | None = Field(default=None, ge=18, le=65)
+    age_max: int | None = Field(default=None, ge=18, le=65, description="65 = 65 and over")
+    gender: Literal["todos", "mujeres", "hombres"] | None = None
+    interests: list[str] | None = Field(default=None, description="Interests in the user's words, e.g. [\"yoga\"]")
+
+
 class BriefAnswers(BaseModel):
     mode: Literal["copy", "target"] = Field(description="copy: copy an ad set; target: use an existing one")
     source_adset_id: str | None = Field(default=None, pattern=r"^\d{5,25}$")
@@ -859,7 +869,10 @@ def _register_launch(mcp: FastMCP, reg: Registry) -> None:
                                   description="Pixel (dataset) for website conversions (default: last month's)")] = None,
                               country: Annotated[str | None, Field(
                                   default=None, pattern=r"^[A-Za-z]{2}$",
-                                  description="Country when there is no ad set to copy targeting from")] = None
+                                  description="Country when there is no ad set to copy targeting from")] = None,
+                              audience: Annotated[AudienceSpec | None, Field(
+                                  default=None, description="A new audience from the user's words (client from zero, or "
+                                                            "on purpose); default: last month's ad set's")] = None
                               ) -> dict:
         """The month's Meta structure from the approved proposal (0.54), before launch_meta_month. Compares the
         proposal's Meta line (objective × destination × optimization) with last month's ad set: if they match,
@@ -873,7 +886,20 @@ def _register_launch(mcp: FastMCP, reg: Registry) -> None:
         from .launch_structure import build
         return build(reg, client, month, line, execute=not dry_run, confirm=confirm, reason=reason,
                      source_adset_id=source_adset_id, campaign_name=campaign_name, adset_name=adset_name,
-                     whatsapp_number=whatsapp_number, pixel_id=pixel_id, country=country)
+                     whatsapp_number=whatsapp_number, pixel_id=pixel_id, country=country,
+                     audience=audience.model_dump(exclude_none=True) if audience else None)
+
+    @mcp.tool(annotations=READ)
+    @_clear_errors
+    def meta_audience_preview(audience: Annotated[AudienceSpec, Field(description="The audience in the user's words")],
+                              client: Client = None) -> dict:
+        """Audience from the user's words (0.54), read-only: places and interests looked up with Meta's targeting
+        search (best match used, alternatives shown), ages and gender, plus Meta's size estimate. Creates nothing.
+        Use it when the user describes who to reach («mujeres de 25 a 45 en Lima que les interesa el yoga») or a
+        client starts from zero; show it in plain words with `alternatives` and `not_found`, then pass the same
+        audience to launch_meta_structure once the user agrees."""
+        from .audience import preview
+        return preview(reg, client, audience.model_dump(exclude_none=True))
 
 
     @mcp.tool(annotations=WRITE)

@@ -188,3 +188,111 @@ def test_line_state_and_tracker_line_column(home):
     cols, rows = la.month_rows([hdr, ["AON Diciembre", "A", "1. x", "2"], ["AON Diciembre", "B", "1. y", ""]],
                                "2026-12")
     assert "line" in cols and [r["line"] for r in rows] == ["2", ""]
+
+
+# ---------------------------------------------------------------- audience from words (0.54)
+
+class SearchMeta(FakeMeta):
+    def get(self, path, params=None):
+        if path == "search":
+            q = params["q"]
+            if params["type"] == "adgeolocation":
+                return {"data": {"Lima": [{"key": "2678090", "name": "Lima", "type": "city", "country_code": "PE",
+                                           "region": "Lima Region"},
+                                          {"key": "3010", "name": "Lima", "type": "region", "country_code": "PE"}],
+                                 "Arequipa": [{"key": "2672345", "name": "Arequipa", "type": "city",
+                                               "country_code": "PE", "region": "Arequipa"}]}.get(q, [])}
+            return {"data": [{"id": "6003", "name": "Yoga", "audience_size_lower_bound": 1000,
+                              "audience_size_upper_bound": 2000}, {"id": "6004", "name": "Yoga (fitness)"}]
+                    if q == "yoga" else []}
+        if path.endswith("/reachestimate"):
+            return {"data": {"users_lower_bound": 300000, "users_upper_bound": 350000}}
+        return super().get(path, params)
+
+
+def test_audience_from_words_narrows_country_and_shows_alternatives():
+    from vacho import audience
+    out = audience.build(SearchMeta(), {"countries": ["PE"], "places": ["Lima", "Arequipa", "Atlantis"],
+                                        "age_min": 25, "age_max": 45, "gender": "mujeres",
+                                        "interests": ["yoga", "zzz"], "radius_km": 10})
+    t = out["targeting"]
+    assert t["geo_locations"] == {"cities": [{"key": "2678090", "radius": 10.0, "distance_unit": "kilometer"},
+                                             {"key": "2672345", "radius": 10.0, "distance_unit": "kilometer"}]}
+    assert t["genders"] == [2] and t["age_min"] == 25 and t["flexible_spec"] == [{"interests": [
+        {"id": "6003", "name": "Yoga"}]}]
+    assert out["not_found"] == ["Atlantis", "zzz"] and out["alternatives"]["yoga"] == ["Yoga (fitness)"]
+    assert audience.estimate(SearchMeta(), "act_868", t) == {"low": 300000, "high": 350000}
+    for bad in ({"places": []}, {"countries": ["PE"], "age_min": 17}, {"countries": ["Peru"]},
+                {"countries": ["PE"], "gender": "otros"}):
+        with pytest.raises(Exception):
+            audience.build(SearchMeta(), bad)
+
+
+def test_client_from_zero_uses_the_audience_in_words(home, monkeypatch):
+    propose(home, "leads.whatsapp.conversations")
+    monkeypatch.setattr(la, "_find_adsets", lambda meta, s, m: (None, None))
+    out = ls.build(reg(home), "cd", "2026-12", meta=SearchMeta(), today=TODAY, whatsapp_number="+51900500500")
+    assert out["client_kind"] == "de cero" and any("A quién" in x for x in out["missing"])
+    m = SearchMeta()
+    out = ls.build(reg(home), "cd", "2026-12", meta=m, today=TODAY, whatsapp_number="+51900500500",
+                   audience={"places": ["Lima"], "age_min": 25, "interests": ["yoga"]})
+    assert out["plan"]["adset"]["targeting"].startswith("la que pediste: Lima, 25–65+")
+    assert out["audience"]["size"] == {"low": 300000, "high": 350000}
+    adset = next(d for p, d in m.posts if p.endswith("/adsets"))
+    assert adset["targeting"]["geo_locations"] == {"cities": [{"key": "2678090"}]}
+
+
+def test_client_with_history_can_change_the_audience_on_purpose(home):
+    propose(home, "engagement.whatsapp.conversations")  # same combo as last month
+    out = ls.build(reg(home), "cd", "2026-12", meta=SearchMeta(), today=TODAY,
+                   audience={"countries": ["PE"], "gender": "hombres"})
+    assert out["client_kind"] == "con historial" and out["match"] is False
+    assert out["plan"]["adset"]["targeting"].startswith("la que pediste")
+
+
+# ---------------------------------------------------------------- local tracker + lab end to end (0.54)
+
+def test_lab_sample_tracker_then_launch_reads_it_without_google(home, monkeypatch):
+    (home / "clients/lab_meta.env").write_text(
+        "META_AD_ACCOUNT_ID=act_868\nMETA_ACCESS_TOKEN=r\nMETA_WRITE_ACCESS_TOKEN=w\nMETA_PAGE_ID=111\n"
+        "META_LAUNCH_ENABLED=true\nMETA_LAB_ENABLED=true\nMETA_LAB_WHATSAPP=51900500500\n")
+    la.sample_tracker(reg(home), "lab_meta", "2026-12")
+    png = home / "creativos/lab_meta/2026-12/Vacho Lab 1.png"
+    assert png.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n" and (home / "trackers/lab_meta.csv").exists()
+    with pytest.raises(Exception):
+        la.sample_tracker(reg(home), "lab_meta", "2026-12")  # never overwrites
+    r = la.read_tracker(reg(home), "lab_meta", "2026-12")
+    assert [x["asset"] for x in r["rows"]] == ["Vacho Lab 1", "Vacho Lab 2"]
+    assert all(x["piece"]["from"] == "local" and not [i for i in x["issues"] if i["level"] == "error"]
+               for x in r["rows"])
+    # Vacho writes its own columns back into the CSV
+    t = la.LocalTracker(home / "trackers/lab_meta.csv")
+    t.write({"N2": "https://fb.me/x", "P3": "nota"})
+    rows = t.values()
+    assert rows[1][13] == "https://fb.me/x" and rows[2][15] == "nota" and rows[0][5] == "Nombre de Asset"
+
+
+def test_no_tracker_explains_both_ways(home):
+    from vacho.errors import ConfigError
+    with pytest.raises(ConfigError) as e:
+        la.read_tracker(reg(home), "cd", "2026-12")
+    assert "--ejemplo" in e.value.hint
+
+
+def test_lab_full_chain_ads_go_to_the_structure_and_are_archivable(home):
+    from tests.test_launch import FakeMeta as LaunchFake
+    (home / "clients/lab_meta.env").write_text(
+        "META_AD_ACCOUNT_ID=act_868\nMETA_ACCESS_TOKEN=r\nMETA_WRITE_ACCESS_TOKEN=w\nMETA_PAGE_ID=111\n"
+        "META_LAUNCH_ENABLED=true\nMETA_LAB_ENABLED=true\nMETA_LAB_WHATSAPP=51900500500\n")
+    la.sample_tracker(reg(home), "lab_meta", "2026-12")
+    propose(home, "leads.whatsapp.conversations", client="lab_meta")
+    ls.build(reg(home), "lab_meta", "2026-12", execute=True, confirm=True, reason="Prueba C", meta=FakeMeta(),
+             today=TODAY)
+    m = LaunchFake(existing=())
+    r = la.run(reg(home), "lab_meta", "2026-12", execute=True, confirm=True, reason="Prueba C", meta=m, google=None)
+    assert r["adset"]["existing"]["id"] == "62" and r["adset"]["from_proposal"]["button"] == "WHATSAPP_MESSAGE"
+    assert len(r["created"]) == 2 and all(c[2] == "62" for c in m.calls if c[0] == "ad")
+    assert r["tracker_written"]
+    from vacho import lab
+    kinds = [x["type"] for x in lab.load(reg(home).configs, "lab_meta")["created"]]
+    assert kinds.count("ad") == 2 and "adset" in kinds and "campaign" in kinds

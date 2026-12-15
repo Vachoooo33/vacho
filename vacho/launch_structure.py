@@ -4,9 +4,10 @@ approved with "armar el mes" (plans/<client>.propuesta.json), instead of only co
 - Compares the proposal's Meta line (objective × destination × optimization) with last month's ad set. If they
   match, nothing new is needed: lanzar-mes copies it as always.
 - If they do not match (or there is no ad set to copy), it plans a NEW campaign + ad set with the approved
-  combination: targeting and special ad categories copied from last month's ad set (or a country when there is
-  none), the line's budget spread over the days left in the month, the same promoted object rules the lab
-  proved (page, WhatsApp number, pixel event).
+  combination: targeting and special ad categories copied from last month's ad set («con historial»), or the
+  audience the user described in words («de cero», or a new audience on purpose: audience.py), the line's budget
+  spread over the days left in the month, the same promoted object rules the lab proved (page, WhatsApp number,
+  pixel event).
 - Dry run: Meta checks the campaign and the ad set with execution_options=validate_only (the ad set against a
   campaign of the same objective already in the account, when there is one) and nothing is created.
 - Execute (confirm + reason, META_LAUNCH_ENABLED): creates both PAUSED, reads them back and writes the ad set
@@ -146,6 +147,7 @@ def build(reg, client: str | None = None, month: str | None = None, line: int | 
           execute: bool = False, confirm: bool = False, reason: str = "", meta=None,
           source_adset_id: str | None = None, campaign_name: str | None = None, adset_name: str | None = None,
           whatsapp_number: str | None = None, pixel_id: str | None = None, country: str | None = None,
+          audience: dict | None = None,
           today: date | None = None) -> dict:
     from . import launch as la
     from .lab import Rejected, minor
@@ -210,7 +212,7 @@ def build(reg, client: str | None = None, month: str | None = None, line: int | 
     if src:
         out["source"] = {"id": src.get("id"), "name": src.get("name"), "objective": camp.get("objective"),
                          "destination": src.get("destination_type"), "optimization": src.get("optimization_goal")}
-        if _matches(src, camp, c):
+        if _matches(src, camp, c) and not audience:
             out["match"] = True
             out["next"] = ("El conjunto del mes pasado ya es lo que aprobaste: lanzar-mes lo copia como siempre "
                            "(launch_brief → launch_meta_month). No hace falta campaña nueva.")
@@ -231,16 +233,28 @@ def build(reg, client: str | None = None, month: str | None = None, line: int | 
         raise InputError("The line's budget must be more than 0.")
 
     po, missing = _promoted(s, c, src, whatsapp_number, pixel_id)
-    if src and src.get("targeting"):
+    # «con historial»: last month's audience, as it was. «de cero»: the audience the user described (audience.py).
+    out["client_kind"] = "con historial" if src else "de cero"
+    if audience:
+        from .audience import build as build_audience, estimate
+        aud = build_audience(meta, audience)
+        targeting = aud["targeting"]
+        places = ", ".join(p["name"] for p in aud["chosen"]["places"]) or ", ".join(
+            targeting["geo_locations"].get("countries", []))
+        targeting_from = f"la que pediste: {places}, {aud['in_words']['edades']}, {aud['in_words']['género']}" + (
+            f", intereses {', '.join(i['name'] for i in aud['chosen']['interests'])}" if aud["chosen"]["interests"] else "")
+        out["audience"] = {k: aud[k] for k in ("chosen", "alternatives", "not_found") if aud[k]}
+        out["audience"]["size"] = estimate(meta, s.meta_account, targeting)
+    elif src and src.get("targeting"):
         targeting = dict(src["targeting"])  # same audience as last month: Vacho never invents one
         targeting_from = f"copiada de «{src.get('name')}»"
     else:
         ctry = (country or (s.meta_lab_country if s.meta_lab else "") or "").strip().upper()
         if not ctry:
-            missing.append("¿En qué país sale? (country, p. ej. PE): no hay conjunto anterior para copiar la "
-                           "segmentación.")
+            missing.append("¿A quién le hablamos? Es un cliente de cero (sin conjunto anterior): dime lugares, edades, "
+                           "género e intereses (audience), o al menos el país (country).")
         targeting = {"geo_locations": {"countries": [ctry or "PE"]}, "age_min": 18}
-        targeting_from = f"país {ctry or '?'}, 18+ (sin conjunto anterior)"
+        targeting_from = f"país {ctry or '?'}, 18+ (cliente de cero)"
     from .lab import PREFIX
     label = c["optimization"].replace("_", " ").title()
     base_name = f"{MONTHS[int(month[5:]) - 1]} {month[:4]} · {c['objective'].replace('OUTCOME_', '').title()}"

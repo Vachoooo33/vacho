@@ -395,6 +395,62 @@ def _gcheck(r, what: str):
         raise APIError(f"Google returned HTTP {r.status_code} for {what}.", platform="Tracker")
 
 
+class LocalTracker:
+    """The tracker as a CSV file on this PC (0.54), for a client without a Google Sheet or the lab: same columns,
+    Vacho fills its own ones there. Saved as UTF-8 with BOM so Excel opens it with accents."""
+
+    def __init__(self, path: Path):
+        self.path, self.tab = Path(path), Path(path).name
+
+    def values(self) -> list[list[str]]:
+        import csv
+        with self.path.open(encoding="utf-8-sig", newline="") as f:
+            return [list(r) for r in csv.reader(f)]
+
+    def write(self, cells: dict[str, str]) -> None:
+        import csv
+        if not cells:
+            return
+        rows = self.values()
+        for a1, v in cells.items():
+            m = re.fullmatch(r"([A-Z]+)(\d+)", a1)
+            col = 0
+            for ch in m.group(1):
+                col = col * 26 + ord(ch) - 64
+            r, c = int(m.group(2)) - 1, col - 1
+            while len(rows) <= r:
+                rows.append([])
+            rows[r] += [""] * (c + 1 - len(rows[r]))
+            rows[r][c] = v
+        with self.path.open("w", encoding="utf-8-sig", newline="") as f:
+            csv.writer(f).writerows(rows)
+
+
+def local_tracker_path(root: Path, s) -> Path:
+    p = Path(s.tracker_file) if s.tracker_file else Path("trackers") / f"{s.client}.csv"
+    return p if p.is_absolute() else Path(root) / p
+
+
+def open_tracker(reg, s, google=None, tab: str | None = None):
+    """→ (tracker, Google session or None). The Google Sheet when TRACKER_SHEET_ID is set; otherwise the
+    local CSV (trackers/<client>.csv or TRACKER_FILE). Without a Google login, Drive is simply skipped."""
+    if s.tracker_sheet_id:
+        http = google or google_session(s)
+        return Tracker(http, s.tracker_sheet_id, tab or s.tracker_tab), http
+    p = local_tracker_path(reg.configs.root, s)
+    if not p.is_file():
+        raise ConfigError(f"No tracker for '{s.client}'.", platform="Tracker",
+                          hint=f"Set TRACKER_SHEET_ID (Google Sheet) in clients/{s.client}.env, or create the local "
+                               f"tracker {p} (`vacho lanzar --client {s.client} --ejemplo` makes one to fill in).")
+    http = google
+    if http is None:
+        try:
+            http = google_session(s)
+        except ConfigError:
+            http = None
+    return LocalTracker(p), http
+
+
 class Tracker:
     def __init__(self, http, sheet_id: str, tab: str):
         self.http, self.sheet_id, self.tab = http, sheet_id, tab
@@ -663,7 +719,7 @@ def find_pieces(reg, s, http, month: str, meta=None) -> tuple[dict, dict]:
     local = local_pieces(local_dir)
     folder = fill_month(s.meta_launch_drive_folder, month, s.client) if s.meta_launch_drive_folder else ""
     drive, fid, err = {}, None, None
-    if folder:
+    if folder and http is not None:
         try:
             drive, fid = drive_pieces(http, folder)
         except VachoError as exc:
@@ -888,7 +944,6 @@ def run(reg, client: str | None = None, month: str | None = None, execute: bool 
     line: the line of the month's proposal (0.54) when it has more than one for Meta; rows go by the tracker's
     «Línea» column (empty = line 1)."""
     s = reg.settings(client)
-    s.require_tracker()
     tz = s.timezone
     month = month or datetime.now(ZoneInfo(tz)).strftime("%Y-%m")
     if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", month):
@@ -898,8 +953,8 @@ def run(reg, client: str | None = None, month: str | None = None, execute: bool 
         if not confirm or not (reason or "").strip():
             raise GuardrailError("Executing needs confirm=True and a reason (it goes to the changelog). "
                                  "Run the dry run first and review it.", platform="Meta")
-    http = google or google_session(s)
-    tracker = Tracker(http, s.tracker_sheet_id, tab or s.tracker_tab)
+    tracker, http = open_tracker(reg, s, google, tab)
+    local = isinstance(tracker, LocalTracker)
     values = tracker.values()
     cols, rows = month_rows(values, month)
     if line is not None and line < 1:
@@ -1159,7 +1214,7 @@ def run(reg, client: str | None = None, month: str | None = None, execute: bool 
 
     files = reg.configs.root / "launch" / s.client / month / "files"
     cells: dict[str, str] = {}
-    name_col, notes_col = _vacho_columns(cols, values, tracker, s.tracker_write)
+    name_col, notes_col = _vacho_columns(cols, values, tracker, s.tracker_write or local)
     for c in ready:
         key = str(c["row"])
         rs = st["rows"].setdefault(key, {})
@@ -1175,6 +1230,10 @@ def run(reg, client: str | None = None, month: str | None = None, execute: bool 
                 elif pc["from"] == "local":
                     f = {"path": Path(pc["path"]), "kind": pc["kind"]}
                 else:
+                    if http is None:
+                        raise ConfigError("The piece is a Drive link and there is no Google login.", platform="Tracker",
+                                          hint="Put the file in the month's local folder with the asset's name, or "
+                                               "run `vacho google-auth`.")
                     f = download(http, pc["id"], files)
                 if rs.get("media"):
                     pass
@@ -1222,6 +1281,9 @@ def run(reg, client: str | None = None, month: str | None = None, execute: bool 
                 log.append(**base, entity_type="ad", entity_id=rs["ad_id"], entity_name=c["asset"],
                            action="launch_create_ad", field="status", before="", after="PAUSED",
                            status="executed")
+                if s.meta_lab:  # so `vacho lab --archivar` cleans the lab's test ads too
+                    from .launch_structure import _lab_register
+                    _lab_register(reg, s, rs["ad_id"], "ad", datetime.now(ZoneInfo(tz)).isoformat(timespec="seconds"))
             try:
                 rs["preview"] = meta.get(rs["ad_id"], {"fields": "preview_shareable_link"}).get(
                     "preview_shareable_link")
@@ -1271,7 +1333,7 @@ def run(reg, client: str | None = None, month: str | None = None, execute: bool 
                 note = (c["result"] + (". " + note if note else ""))
             if note:
                 cells[f"{_col_letter(notes_col)}{c['row']}"] = note[:500]
-    if s.tracker_write and cells:
+    if (s.tracker_write or local) and cells:
         tracker.write(cells)
         report["tracker_written"] = True
     elif cells and not s.tracker_write:
@@ -1310,10 +1372,8 @@ def read_tracker(reg, client: str | None = None, month: str | None = None, googl
                  tab: str | None = None) -> dict:
     """The month's rows as the team wrote them, with Vacho's checks (no Meta call)."""
     s = reg.settings(client)
-    s.require_tracker()
     month = month or datetime.now(ZoneInfo(s.timezone)).strftime("%Y-%m")
-    http = google or google_session(s)
-    tracker = Tracker(http, s.tracker_sheet_id, tab or s.tracker_tab)
+    tracker, http = open_tracker(reg, s, google, tab)
     cols, rows = month_rows(tracker.values(), month)
     pieces, summary = find_pieces(reg, s, http, month)
     out = []
@@ -1332,14 +1392,13 @@ def write_note(reg, client: str | None, month: str, row: int, note: str, google=
                tab: str | None = None) -> dict:
     """Write a proposal in the tracker's 'Notas Vacho' column for one row of the month."""
     s = reg.settings(client)
-    s.require_tracker()
-    if not s.tracker_write:
+    if s.tracker_sheet_id and not s.tracker_write:
         raise ConfigError("Writing to the tracker is off.", platform="Tracker",
                           hint=f"Add TRACKER_WRITE=true to clients/{s.client}.env.")
     note = (note or "").strip()
     if not note or len(note) > 500:
         raise InputError("The note must have 1 to 500 characters.", platform="Tracker")
-    tracker = Tracker(google or google_session(s), s.tracker_sheet_id, tab or s.tracker_tab)
+    tracker, _ = open_tracker(reg, s, google, tab)
     values = tracker.values()
     cols, rows = month_rows(values, month)
     if not any(r["row"] == row for r in rows):
@@ -1469,3 +1528,63 @@ def review_tab(reg, client: str | None, month: str, edits: list[dict], tab_name:
     return {"ok": True, "tab": name, "rows": summary, "status_set": STATUS_REVIEW,
             "source_tab": s.tracker_tab, "replaced": name in sheets,
             "next": f"Revisa la pestaña y lanza con launch_meta_month(month='{month}', tab='{name}')."}
+
+
+# ---------------------------------------------------------------- local tracker sample (0.54) --
+
+SAMPLE_HEADER = ["Campaña", "Objetivo", "Número de conversión", "Fecha de añadido", "Tipo de Asset", "Nombre de Asset",
+                 "Fecha de finalización", "Link drive", "Textos principales", "Títulos", "Línea", "Status",
+                 "Preview Link"]
+
+
+def _png(path: Path, size: int = 1080, rgb: tuple[int, int, int] = (0x4D, 0x60, 0x40)) -> None:
+    """A plain square PNG (brand green), enough for Meta to accept an image ad in the lab."""
+    import struct
+    import zlib
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+    row = b"\x00" + bytes(rgb) * size
+    raw = zlib.compress(row * size, 9)
+    path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 2, 0, 0, 0))
+                     + chunk(b"IDAT", raw) + chunk(b"IEND", b""))
+
+
+def sample_tracker(reg, client: str | None = None, month: str | None = None) -> dict:
+    """Create the local tracker (trackers/<client>.csv) to fill in. On a lab profile it comes with two test rows
+    and their images in the month's local folder, so the whole launch can be tried end to end."""
+    s = reg.settings(client)
+    month = month or datetime.now(ZoneInfo(s.timezone)).strftime("%Y-%m")
+    if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", month):
+        raise InputError("month must be YYYY-MM.")
+    if s.tracker_sheet_id:
+        raise InputError(f"'{s.client}' already uses a Google Sheet tracker (TRACKER_SHEET_ID).")
+    p = local_tracker_path(reg.configs.root, s)
+    if p.exists():
+        raise InputError(f"{p} already exists: open it and add the month's rows (nothing was overwritten).")
+    p.parent.mkdir(parents=True, exist_ok=True)
+    rows = [SAMPLE_HEADER]
+    out = {"client": s.client, "month": month, "tracker": str(p)}
+    if s.meta_lab:
+        y, m = int(month[:4]), int(month[5:7])
+        mes = MONTHS_ES[m - 1].capitalize()
+        end = f"{monthrange(y, m)[1]:02d}/{m:02d}/{y}"
+        folder = Path(reg.configs.root) / "creativos" / s.client / month
+        folder.mkdir(parents=True, exist_ok=True)
+        for i in (1, 2):
+            name = f"Vacho Lab {i}"
+            _png(folder / f"{name}.png")
+            rows.append([f"Prueba {mes}", "", "", f"01/{m:02d}/{y}", "Imagen", name, end, "",
+                         f"1. Prueba {i} del laboratorio de Vacho: no se publica.\n\n2. Texto alternativo {i} de prueba.",
+                         f"1. Prueba {i} de Vacho", "1", "", ""])
+        out["pieces"] = str(folder)
+        out["next"] = (f"Listo para probar: `vacho lanzar --client {s.client}` (ensayo) y, con tu «sí», --execute. Todo "
+                       "en pausa; `vacho lab --archivar` lo limpia.")
+    else:
+        out["next"] = ("Llena una fila por pieza: Campaña termina en el mes (p. ej. «Siempre activo Diciembre»), Nombre "
+                       "de Asset = nombre del archivo en creativos/<cliente>/<AAAA-MM>/, textos «1. … 2. …». Ábrelo con "
+                       "Excel y guárdalo como CSV.")
+    import csv
+    with p.open("w", encoding="utf-8-sig", newline="") as f:
+        csv.writer(f).writerows(rows)
+    return out

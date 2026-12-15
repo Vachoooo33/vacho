@@ -149,6 +149,7 @@ class Settings:
     # 0.22: monthly Meta launch from the client's trafficker sheet (tracker)
     tracker_sheet_id: str | None = None
     tracker_tab: str = "Meta Ads"
+    tracker_file: str | None = None    # 0.54: local CSV tracker when there is no Google Sheet (default trackers/<client>.csv)
     tracker_write: bool = False        # per client: TRACKER_WRITE=true lets Vacho fill its own columns
     meta_launch: bool = False          # per client: META_LAUNCH_ENABLED=true
     # 0.45: objectives lab, only on a test ad account (sandbox) marked META_LAB_ENABLED=true
@@ -242,6 +243,7 @@ class Settings:
             max_budget_change_pct=float(g("VACHO_MAX_BUDGET_CHANGE_PCT", "20")),
             tracker_sheet_id=(g("TRACKER_SHEET_ID") or "").strip() or None,
             tracker_tab=(g("TRACKER_TAB") or "Meta Ads").strip(),
+            tracker_file=(g("TRACKER_FILE") or "").strip() or None,
             tracker_write=_bool(g("TRACKER_WRITE")),
             meta_launch=_bool(g("META_LAUNCH_ENABLED")),
             meta_lab=_bool(g("META_LAB_ENABLED")),

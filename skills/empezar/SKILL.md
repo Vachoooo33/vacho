@@ -46,6 +46,8 @@ Los pasos `plan_mes` y `armar_mes` se renuevan cada mes (en la zona horaria del 
 
 Cuando diga "sí" a la propuesta (o la corrija), guárdala con `save_month_proposal`: una línea por plataforma con el `id` de la sugerencia elegida (`combo`), su presupuesto y una nota corta si hace falta. Si devuelve `warnings` (las líneas no suman lo del plan), díselo.
 
+**Público del negocio (`publico`, opcional).** Si falta, pregunta a quién le vende cada cliente (edades, mujeres/hombres/todos, ciudades) y guárdalo con `save_audience_targets` tras su «sí»: así el parte vigila que el gasto no se vaya fuera y los clientes de cero arrancan con esa audiencia.
+
 No crea nada en las cuentas: lanzar es otro paso (`/vacho:lanzar-mes` en Meta, en pausa) después de su "sí".
 
 Termina preguntando si quiere que hagas tú el siguiente paso. No hagas cambios sin su "sí".

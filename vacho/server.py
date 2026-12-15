@@ -601,6 +601,39 @@ def _register_notes(mcp: FastMCP, reg: Registry) -> None:
 
     @mcp.tool(annotations=STORE)
     @_clear_errors
+    def audience_breakdown(dimension: Annotated[Literal["age", "gender", "region"], Field(
+                               description="age, gender or region (city/region where people were)")],
+                           days: Annotated[int, Field(ge=1, le=35, description="Last N days to yesterday")] = 7,
+                           platform: Annotated[Literal["meta", "google_ads"] | None, Field(default=None)] = None,
+                           client: Client = None) -> dict:
+        """Spend, results and cost per result by age, gender or region (0.56), from the local store, against the
+        business's audience saved in the client profile (EDADES_OBJETIVO, GENERO_OBJETIVO, UBICACIONES_OBJETIVO):
+        how much went outside and the advice per platform. If `ask` is present, ASK it first (who the business
+        sells to) and offer to save the answer with save_audience_targets. Platform results are not sales: if
+        results outside are cheaper, say to check the CRM before cutting them."""
+        if dimension == "age":
+            from .ages import breakdown as age_bd
+            return age_bd(reg, client, days, platform)
+        from .segments import breakdown
+        return breakdown(reg, client, dimension, days, platform)
+
+    @mcp.tool(annotations=LOCAL)
+    @_clear_errors
+    def save_audience_targets(ages: Annotated[str | None, Field(
+                                  default=None, max_length=10, description="Age range, e.g. 25-45 or 25+; '' clears")] = None,
+                              gender: Annotated[Literal["mujeres", "hombres", "todos"] | None, Field(default=None)] = None,
+                              places: Annotated[list[str] | None, Field(
+                                  default=None, description="Cities or regions where the business sells; [] clears")] = None,
+                              confirm: bool = False, client: Client = None) -> dict:
+        """Save who the business sells to (0.56) in the client profile: ages, gender and places. Dry run by
+        default: show `in_words` and, after the user's yes, call again with confirm=true. Ask, never assume: these
+        come from the user's words. Then the parte warns when spend goes outside, and a client starting from
+        zero gets this audience proposed when building the month."""
+        from .segments import save_targets
+        return save_targets(reg, client, ages, gender, places, confirm)
+
+    @mcp.tool(annotations=STORE)
+    @_clear_errors
     def get_client_context(client: Client = None) -> dict:
         """The client's context file (clients/<client>.contexto.md on this PC): what it sells, how
         customers arrive, who answers first (a person, a bot or an AI agent), the conversation rules,

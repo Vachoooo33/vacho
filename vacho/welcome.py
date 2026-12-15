@@ -108,6 +108,19 @@ def first_steps(configs: ClientConfigs, coverage: list[dict] | None, schedule_ti
                        "En la terminal, desde tu carpeta de Vacho: vacho schedule install --at 07:00",
                        detail=schedule_time))
 
+    no_aud = []
+    for n in ads:
+        try:
+            s = configs.settings(n)
+        except ConfigError:
+            continue
+        if not (s.target_ages or s.target_gender or s.target_places):
+            no_aud.append(n)
+    if ads:
+        steps.append(_step("publico", not no_aud, "Público del negocio: edades, género y ubicaciones (opcional)",
+                           "Dile a Claude a quién le vende cada cliente («mujeres de 25 a 45 en Lima»): lo guarda en "
+                           "su perfil y el parte avisa cuando el gasto se va fuera de ese público.", optional=True,
+                           detail={"sin_publico": no_aud} if no_aud else None))
     steps.append(_step("portal", bool(configs.base.get("VACHO_PUBLISH_KEY")), "Portal de clientes (opcional)",
                        "Solo si trabajas con CROWBAR: pide una llave de publicación y ponla en el .env de la carpeta.",
                        optional=True))

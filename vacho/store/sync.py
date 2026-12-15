@@ -186,7 +186,36 @@ class Syncer:
         out = {"status": "ok", "range": dr.as_dict(), "rows": counts}
         if platform in ("meta", "google_ads"):
             out["ages"] = self._ages(con, s, platform, src, account, dr)
+            for dim in ("gender", "region"):
+                out[dim] = self._segment(con, s, platform, src, account, dr, dim)
         return out
+
+    def _segment(self, con, s, platform: str, src, account: str, dr: DateRange, dim: str) -> dict:
+        """0.56: spend and results by gender or region, last 35 days at most. Never fails the sync."""
+        from ..segments import gads_rows, meta_rows
+        fetch = getattr(src, "segment_raw" if platform == "meta" else "segment_records", None)
+        if fetch is None:
+            return {"status": "skipped"}
+        w = DateRange(max(dr.start, dr.end - timedelta(days=34)), dr.end, dim)
+        try:
+            got = fetch(w, dim)
+            synced = now()
+            if platform == "meta":
+                rows = meta_rows(s.client, account, dim, got, s.meta_result_actions, synced)
+            else:
+                recs, names = got
+                rows = gads_rows(s.client, account, dim, recs, synced, names)
+            con.execute("BEGIN")
+            try:
+                self.store.replace_segment(con, platform, s.client, account, dim, w.start, w.end, rows)
+                con.execute("COMMIT")
+            except Exception:
+                con.execute("ROLLBACK")
+                raise
+        except Exception as exc:  # noqa: BLE001 - extra data: the sync already worked
+            msg = str(exc) if isinstance(exc, VachoError) else f"{type(exc).__name__}: {str(exc)[:200]}"
+            return {"status": "error", "error": clean(msg)[:200]}
+        return {"status": "ok", "rows": len(rows)}
 
     def _ages(self, con, s, platform: str, src, account: str, dr: DateRange) -> dict:
         """0.55: spend and results by age, last 35 days of the window at most. Never fails the sync."""

@@ -84,6 +84,12 @@ CREATE TABLE IF NOT EXISTS fact_age (
   spend DOUBLE, impressions BIGINT, clicks BIGINT, results DOUBLE, synced_at TIMESTAMP NOT NULL,
   PRIMARY KEY (client, platform, account_id, date, campaign_id, age)
 );
+CREATE TABLE IF NOT EXISTS fact_segment (
+  client VARCHAR NOT NULL, platform VARCHAR NOT NULL, account_id VARCHAR NOT NULL, date DATE NOT NULL,
+  campaign_id VARCHAR NOT NULL, campaign_name VARCHAR, dim VARCHAR NOT NULL, value VARCHAR NOT NULL,
+  spend DOUBLE, impressions BIGINT, clicks BIGINT, results DOUBLE, synced_at TIMESTAMP NOT NULL,
+  PRIMARY KEY (client, platform, account_id, date, campaign_id, dim, value)
+);
 CREATE TABLE IF NOT EXISTS sync_runs (
   client VARCHAR, platform VARCHAR, start_date DATE, end_date DATE, rows BIGINT,
   status VARCHAR, error VARCHAR, started_at TIMESTAMP, finished_at TIMESTAMP
@@ -232,6 +238,17 @@ class Store:
                 "impressions", "clicks", "results", "synced_at")
         if rows:
             con.executemany(f"INSERT INTO fact_age ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})",
+                            [[r.get(c) for c in cols] for r in rows])
+
+    def replace_segment(self, con, platform: str, client: str, account_id: str, dim: str, start: date, end: date,
+                        rows: list[dict]) -> None:
+        """0.56: spend and results by gender or region per campaign and day. Caller holds a transaction."""
+        con.execute("DELETE FROM fact_segment WHERE client=? AND platform=? AND account_id=? AND dim=? AND date "
+                    "BETWEEN ? AND ?", [client, platform, account_id, dim, start, end])
+        cols = ("client", "platform", "account_id", "date", "campaign_id", "campaign_name", "dim", "value", "spend",
+                "impressions", "clicks", "results", "synced_at")
+        if rows:
+            con.executemany(f"INSERT INTO fact_segment ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})",
                             [[r.get(c) for c in cols] for r in rows])
 
     def replace_ga4(self, con, client: str, property_id: str, start: date, end: date,

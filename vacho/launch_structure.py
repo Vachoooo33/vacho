@@ -217,6 +217,9 @@ def build(reg, client: str | None = None, month: str | None = None, line: int | 
         out["source"] = {"id": src.get("id"), "name": src.get("name"), "objective": camp.get("objective"),
                          "destination": src.get("destination_type"), "optimization": src.get("optimization_goal")}
         out["audience_found"] = describe(src.get("targeting"))
+        diff = _against_saved(s, src.get("targeting") or {})
+        if diff:
+            out["audience_found"]["vs_saved"] = diff
         adv_clash = adv_pref is not None and _adv(src.get("targeting") or {}) is not adv_pref
         if _matches(src, camp, c) and not audience and not adv_clash:
             out["match"] = True
@@ -263,8 +266,15 @@ def build(reg, client: str | None = None, month: str | None = None, line: int | 
     else:
         ctry = (country or (s.meta_lab_country if s.meta_lab else "") or "").strip().upper()
         if not ctry:
-            missing.append("¿A quién le hablamos? Es un cliente de cero (sin conjunto anterior): dime lugares, edades, "
-                           "género e intereses (audience), o al menos el país (country).")
+            sug = saved_audience(s)
+            if sug:
+                out["suggested_audience"] = sug
+                missing.append("Es un cliente de cero: ¿uso su público guardado (suggested_audience) como audiencia? "
+                               "Con su «sí», pásalo en audience (puede sumar intereses).")
+            else:
+                missing.append("¿A quién le hablamos? Es un cliente de cero (sin conjunto anterior): dime lugares, "
+                               "edades, género e intereses (audience), o al menos el país (country). Si quiere, lo "
+                               "guardo como su público (save_audience_targets).")
         targeting = {"geo_locations": {"countries": [ctry or "PE"]}, "age_min": 18}
         targeting_from = f"país {ctry or '?'}, 18+ (cliente de cero)"
     if not (audience and audience.get("advantage_audience") is not None and advantage_audience is None):
@@ -426,3 +436,34 @@ def creative_button(s, destination: str | None) -> tuple[str, str | None, str | 
         return s.meta_launch_cta, None, None
     return s.meta_launch_cta, None, (f"Vacho todavía no arma anuncios con destino {destination}: créalos en Ads "
                                      "Manager dentro del conjunto.")
+
+
+def saved_audience(s) -> dict | None:
+    """The business's audience saved in the client profile (0.56), as an `audience` spec for the user to confirm."""
+    from .ages import target as age_target
+    from .segments import places_target
+    out: dict = {}
+    a = age_target(s.target_ages)
+    if a:
+        out["age_min"], out["age_max"] = a[0], min(a[1], 65)
+    if s.target_gender in ("mujeres", "hombres"):
+        out["gender"] = s.target_gender
+    pl = places_target(s.target_places)
+    if pl:
+        out["places"] = pl
+    return out if out.get("places") else None
+
+
+def _against_saved(s, targeting: dict) -> list[str]:
+    """Where last month's audience differs from the business's saved audience (ages, gender)."""
+    from .ages import target as age_target
+    out = []
+    a = age_target(s.target_ages)
+    lo, hi = targeting.get("age_min") or 18, targeting.get("age_max") or 65
+    if a and (lo != a[0] or min(hi, 65) != min(a[1], 65)):
+        out.append(f"edades {lo}–{hi} y el público guardado es {a[0]}–{min(a[1], 65)}{'+' if a[1] >= 65 else ''}")
+    g = {(2,): "mujeres", (1,): "hombres"}.get(tuple(targeting.get("genders") or []), "todos")
+    if s.target_gender in ("mujeres", "hombres") and g != s.target_gender:
+        out.append(f"género {g} y el público guardado es {s.target_gender}")
+    return out
+

@@ -153,6 +153,26 @@ class GoogleAdsSource:
             f"WHERE segments.date BETWEEN '{dr.start.isoformat()}' AND '{dr.end.isoformat()}' "
             "AND campaign.status != 'REMOVED'")
 
+    def segment_records(self, dr: DateRange, dim: str) -> tuple[list[dict], dict]:
+        """0.56: cost and conversions per day and campaign by gender (gender_view) or by the region where people
+        were (user_location_view). → (records, {geoTargetConstants/…: name})."""
+        when = (f"WHERE segments.date BETWEEN '{dr.start.isoformat()}' AND '{dr.end.isoformat()}' "
+                "AND campaign.status != 'REMOVED'")
+        m = "metrics.cost_micros, metrics.impressions, metrics.clicks, metrics.conversions"
+        if dim == "gender":
+            return self.records(f"SELECT segments.date, campaign.id, campaign.name, ad_group_criterion.gender.type, "
+                                f"{m} FROM gender_view {when}"), {}
+        recs = self.records(f"SELECT segments.date, campaign.id, campaign.name, segments.geo_target_region, {m} "
+                            f"FROM user_location_view {when}")
+        ids = sorted({r["segments.geo_target_region"] for r in recs if r.get("segments.geo_target_region")})
+        names = {}
+        for i in range(0, len(ids), 200):
+            chunk = ", ".join(f"'{x}'" for x in ids[i:i + 200])
+            for g in self.records("SELECT geo_target_constant.resource_name, geo_target_constant.name FROM "
+                                  f"geo_target_constant WHERE geo_target_constant.resource_name IN ({chunk})"):
+                names[g["geo_target_constant.resource_name"]] = g["geo_target_constant.name"]
+        return recs, names
+
     def performance(self, dr: DateRange, level: str = "campaign", daily: bool = False) -> list[PerfRow]:
         rows = self._stream(build_query(dr, level, daily))
         out = [normalize_gads_row(r, level, dr, daily) for r in rows]

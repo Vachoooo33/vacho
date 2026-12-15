@@ -219,8 +219,16 @@ def client_parte(reg, client: str | None, today: date | None = None) -> dict:
             ages = breakdown(reg, client, 7, today=today)
     except Exception:  # noqa: BLE001 - the parte must not fail because of the age check
         ages = None
+    segs = {}
+    try:
+        from .segments import breakdown as seg_breakdown, targets
+        for dim, tg in targets(s).items():
+            if tg:
+                segs[dim] = seg_breakdown(reg, client, dim, 7, today=today)
+    except Exception:  # noqa: BLE001 - the parte must not fail because of these checks
+        segs = {}
     return {"client": s.client, "name": s.client_name or s.client, "date": today.isoformat(),
-            "ages": ages,
+            "ages": ages, "segments": segs,
             "yesterday": y.isoformat(), "currency": currency or (plan or {}).get("currency") or "",
             "stale": bool(last_day and last_day < y) or not last_day,
             "last_day": last_day.isoformat() if last_day else None,
@@ -332,6 +340,18 @@ def lines(p: dict) -> dict:
             if b.get("outside_share") is not None and b.get("total_spend"):
                 tec.append(f"{NAMES.get(plat, plat)}, edades (7 días): "
                            f"{1 - b['outside_share']:.0%} del gasto en tu rango o cerca ({ag['target']}).")
+    if p.get("segments"):
+        from .segments import NAMES as SN, alert_line as seg_line
+        for dim, sg in p["segments"].items():
+            tg = sg.get("target_raw")
+            for plat, b in (sg.get("platforms") or {}).items():
+                line = seg_line(dim, plat, b, tg, lambda v: _m(v, cur))
+                if line:
+                    ojo.append(line)
+                if b.get("outside_share") is not None and b.get("total_spend"):
+                    what = "género" if dim == "gender" else "ubicaciones"
+                    tec.append(f"{SN.get(plat, plat)}, {what} (7 días): {1 - b['outside_share']:.0%} del gasto en tu "
+                               f"público ({sg['target']}).")
     return {"ojo": ojo, "oportunidades": opp, "tecnico": tec}
 
 

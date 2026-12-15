@@ -123,3 +123,11 @@ class MetaSource:
                   "time_increment": 1, "use_unified_attribution_setting": "true", "limit": 500}
         return self.client.get_all(f"{self.account}/insights", params)
 
+    def segment_raw(self, dr: DateRange, dim: str) -> list[dict]:
+        """0.56: campaign insights per day broken down by gender or region."""
+        params = {"level": "campaign", "breakdowns": dim,
+                  "fields": "campaign_id,campaign_name,spend,impressions,clicks,actions",
+                  "time_range": json.dumps({"since": dr.start.isoformat(), "until": dr.end.isoformat()}),
+                  "time_increment": 1, "use_unified_attribution_setting": "true", "limit": 500}
+        return self.client.get_all(f"{self.account}/insights", params)
+

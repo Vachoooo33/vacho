@@ -4,7 +4,9 @@ Google lab profile); a combo missing here is "por validar".
 
 Each entry: status (ok | rejected | setup), code / subcode (Google's error family and value), the mode and date;
 `use` points a refused combo to the form Google does take.
-Runs: 2026-12-15, API v26, validate_only, a test account with one test conversion action (`--preparar`).
+Runs: 2026-12-15, API v26, a test account with one test conversion action (`--preparar`): validate_only, then
+mode crear gave the same 21 and Google stored each type and strategy (target CPA / ROAS inside maximize
+conversions / value are stored as MAXIMIZE_CONVERSIONS / MAXIMIZE_CONVERSION_VALUE with a target).
 Without any conversion action, every conversion or value strategy outside Performance Max (and Display's
 maximize conversions) fails with CONVERSION_TRACKING_NOT_ENABLED: SETUP_ERRORS in gads_lab says so.
 """
@@ -13,7 +15,8 @@ _AT = {"at": "2026-12-15", "mode": "validar", "api_version": "v26"}
 
 
 def _ok() -> dict:
-    return {"status": "ok", **_AT}
+    """Validated and then created PAUSED (mode crear): Google stored the type and strategy asked for."""
+    return {"status": "ok", **_AT, "mode": "crear"}
 
 
 def _history() -> dict:

@@ -34,6 +34,9 @@ STRATEGIES = {
     "target_cpa": ("maximize_conversions", {"target_cpa_micros": 10}),
     "maximize_conversion_value": ("maximize_conversion_value", {}),
     "target_roas": ("maximize_conversion_value", {"target_roas": 4.0}),
+    # the same targets as their own Campaign field (the older "standard" form): some types take only this one
+    "target_cpa_std": ("target_cpa", {"target_cpa_micros": 10}),
+    "target_roas_std": ("target_roas", {"target_roas": 4.0}),
     "target_impression_share": ("target_impression_share", {"location": "TOP_OF_PAGE",
                                                              "location_fraction_micros": 500_000,
                                                              "cpc_bid_ceiling_micros": 2}),
@@ -41,15 +44,17 @@ STRATEGIES = {
 STRATEGY_WORDS = {"manual_cpc": "CPC manual", "manual_cpm": "CPM manual", "maximize_clicks": "Maximizar clics",
                   "maximize_conversions": "Maximizar conversiones", "target_cpa": "CPA objetivo",
                   "maximize_conversion_value": "Maximizar valor de conversión", "target_roas": "ROAS objetivo",
+                  "target_cpa_std": "CPA objetivo (como estrategia propia)",
+                  "target_roas_std": "ROAS objetivo (como estrategia propia)",
                   "target_impression_share": "Cuota de impresiones objetivo"}
 BY_TYPE = {
     "SEARCH": ("manual_cpc", "maximize_clicks", "maximize_conversions", "target_cpa", "maximize_conversion_value",
                "target_roas", "target_impression_share"),
     "DISPLAY": ("manual_cpc", "manual_cpm", "maximize_clicks", "maximize_conversions", "target_cpa",
-                "maximize_conversion_value", "target_roas"),
+                "maximize_conversion_value", "target_roas", "target_cpa_std", "target_roas_std"),
     "PERFORMANCE_MAX": ("maximize_conversions", "target_cpa", "maximize_conversion_value", "target_roas"),
     "DEMAND_GEN": ("maximize_clicks", "maximize_conversions", "target_cpa", "maximize_conversion_value",
-                   "target_roas"),
+                   "target_roas", "target_cpa_std", "target_roas_std"),
 }
 SHORT = {v: k for k, v in TYPES.items()}
 COMBOS = [{"id": f"{SHORT[t]}.{st}", "type": t, "strategy": st} for t, sts in BY_TYPE.items() for st in sts]
@@ -59,7 +64,17 @@ MICROS = ("target_cpa_micros", "cpc_bid_ceiling_micros")
 # Errors that stop the whole run (credentials, access, quota, Google's side): they say nothing about a combo
 STOP = {"authentication_error", "authorization_error", "quota_error", "internal_error"}
 # subcode → the one-time fix, once the lab has seen one (filled from real runs, like Meta's SETUP_SUBCODES)
-SETUP_ERRORS: dict[str, str] = {}
+SETUP_ERRORS: dict[str, str] = {
+    "CONVERSION_TRACKING_NOT_ENABLED": (
+        "La cuenta no tiene ninguna acción de conversión: Google no deja pujar por conversiones ni por valor sin una. "
+        "Crea una en Objetivos → Conversiones (en el laboratorio: `vacho lab --client <lab> --preparar`) y vuelve a "
+        "correr."),
+    "NOT_ENOUGH_CONVERSIONS": (
+        "Google pide historial de conversiones en la cuenta antes de habilitar esta estrategia (en Generación de "
+        "demanda, para pujar por valor). En una cuenta real se habilita al juntar conversiones; una cuenta de prueba "
+        "nunca las junta."),
+}
+PREP_NAME = f"{PREFIX} · conversión de prueba"
 
 
 class Rejected(Exception):
@@ -114,7 +129,10 @@ class GadsLabClient:
         return self.source.records(query)
 
     def mutate(self, ops: list[dict], validate: bool) -> list[str]:
+        import logging
         from google.protobuf import json_format
+        # the client logs every refused request as a WARNING ("Request made: … IsFault"): the lab reports them itself
+        logging.getLogger("google.ads.googleads.client").setLevel(logging.ERROR)
         service = self.client.get_service("GoogleAdsService")
         req_type = type(self.client.get_type("MutateGoogleAdsRequest"))
         pb = json_format.ParseDict({"customer_id": self.cid, "mutate_operations": ops,
@@ -349,6 +367,57 @@ def archive(reg, client: str | None = None, execute: bool = False, confirm: bool
     return out
 
 
+def prepare(reg, client: str | None = None, execute: bool = False, confirm: bool = False, reason: str = "",
+            gads=None) -> dict:
+    """One-time setup of the TEST account: a conversion action, so conversion and value bidding can be tried
+    (Google refuses them with CONVERSION_TRACKING_NOT_ENABLED otherwise). Does nothing if one is enabled."""
+    s = reg.settings(client)
+    s.require_gads_lab()
+    gl = _client(s, gads)
+    acct = check_account(gl)
+    out = {"client": s.client, "account": {k: acct.get(k) for k in ("name", "test_account", "ok", "problems")}}
+    have = [] if not acct["ok"] else gl.records(
+        "SELECT conversion_action.id, conversion_action.name FROM conversion_action "
+        "WHERE conversion_action.status = 'ENABLED'")
+    if have:
+        out["note"] = "La cuenta ya tiene una acción de conversión activa: nada que preparar."
+        out["conversion_actions"] = [r.get("conversion_action.name") for r in have][:5]
+        return out
+    op = {"conversion_action_operation": {"create": {
+        "name": PREP_NAME, "type": "WEBPAGE", "category": "DEFAULT", "status": "ENABLED",
+        "value_settings": {"default_value": 1.0, "always_use_default_value": True}}}}
+    out["plan"] = op
+    if not execute:
+        out["dry_run"] = True
+        if not acct["ok"]:
+            out["blocked"] = "La cuenta no pasa la guarda: no se puede ejecutar."
+        out["next"] = "Para crearla: confirm=True y un motivo (CLI: --preparar --execute --reason \"…\")."
+        return out
+    _guard(acct)
+    if not confirm or not (reason or "").strip():
+        raise GuardrailError("Executing needs confirm=True and a reason (it goes to the changelog).")
+    (rn,) = gl.mutate([op], validate=False)
+    _changelog(reg, s).append(client=s.client, platform="Google Ads", entity_type="conversion_action",
+                              entity_id=rn.split("/")[-1], entity_name=PREP_NAME, action="lab_prepare",
+                              field="status", before="", after="ENABLED", reason=reason, status="ok")
+    data = load(reg.configs, s.client)
+    data.setdefault("prepared", []).append({"conversion_action": rn, "at": datetime.now(ZoneInfo(s.timezone))
+                                            .isoformat(timespec="seconds")})
+    save(reg.configs, s.client, data)
+    out.pop("plan", None)
+    out.update({"created": rn, "next": "Vuelve a correr el laboratorio: las estrategias por conversiones y por valor "
+                                       "ya tienen con qué medirse."})
+    return out
+
+
+def _setup(r: dict) -> dict:
+    """A refusal whose subcode has a known one-time fix reads as "requiere configuración" (also in old files)."""
+    fix = SETUP_ERRORS.get(str(r.get("subcode")))
+    if fix and r.get("status") in ("rejected", "setup"):
+        return {**r, "status": "setup", "fix": fix}
+    return r
+
+
 def matrix_export(reg, client: str | None = None) -> dict:
     """This PC's Google lab answers (no ids), in the shape of vacho/gads_matrix.py. Read-only."""
     from .gads_matrix import RESULTS, UPDATED
@@ -359,6 +428,7 @@ def matrix_export(reg, client: str | None = None) -> dict:
         r = got.get(c["id"])
         if not r:
             continue
+        r = _setup(r)
         row = {k: r[k] for k in ("status", "code", "subcode", "mode") if r.get(k) not in (None, "")}
         row["at"] = str(r.get("at") or "")[:10]
         if r.get("status") != "ok" and r.get("message"):
@@ -376,5 +446,9 @@ def guide() -> list[dict]:
     """The Google matrix as rows a person can read: type, strategy and what the lab saw."""
     from .gads_matrix import RESULTS
     words = {"ok": "arranca", "rejected": "rechazado", "setup": "requiere configuración", None: "por validar"}
-    return [{"id": c["id"], "tipo": TYPE_WORDS[c["type"]], "estrategia": STRATEGY_WORDS[c["strategy"]],
-             "status": words[(RESULTS.get(c["id"]) or {}).get("status")]} for c in COMBOS]
+    out = []
+    for c in COMBOS:
+        r = _setup(RESULTS.get(c["id"]) or {})
+        out.append({"id": c["id"], "tipo": TYPE_WORDS[c["type"]], "estrategia": STRATEGY_WORDS[c["strategy"]],
+                    "status": words[r.get("status")], **({"arreglo": r["fix"]} if r.get("fix") else {})})
+    return out

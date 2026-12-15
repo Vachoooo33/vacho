@@ -22,7 +22,7 @@
                                                    objectives lab on a TEST ad account (always paused)
     vacho lab --en-vivo [--combo ID] [--estado] [--execute --reason TEXT]
                                                    live test: a few real ads for 24 h under a Meta spending limit
-    vacho lab --client LAB_GOOGLE [--tipo search] [--crear] [--archivar] [--matriz] [--execute --reason TEXT]
+    vacho lab --client LAB_GOOGLE [--tipo search] [--preparar] [--crear] [--archivar] [--matriz] [--execute ...]
                                                    Google lab: campaign type x bidding on a Google TEST account
     vacho update [--canal|--channel estable|beta] [--version X.Y.Z] [--dry-run]
                                                    plugin + terminal command + daily task, in one go
@@ -257,6 +257,8 @@ def run(argv: list[str]) -> int:
                          "(META_LAB_LIVE_CAP)")
     lb.add_argument("--tipo", action="append", default=[],
                     help="Google lab: only this campaign type: search, display, pmax, demand_gen (repeat)")
+    lb.add_argument("--preparar", action="store_true",
+                    help="Google lab: create a test conversion action once, so conversion bidding can be tried")
     lb.add_argument("--combo", action="append", default=[], help="With --en-vivo: only this combo (repeat)")
     lb.add_argument("--estado", action="store_true", help="With --en-vivo: review, delivery and results (read-only)")
     lb.add_argument("--execute", action="store_true", help="Run it (default: show the plan only)")
@@ -425,7 +427,9 @@ def run(argv: list[str]) -> int:
             from . import lab
             if reg.settings(a.client).gads_lab:
                 from . import gads_lab
-                if a.matriz:
+                if a.preparar:
+                    _print(gads_lab.prepare(reg, a.client, a.execute, confirm=a.execute, reason=a.reason))
+                elif a.matriz:
                     _print(gads_lab.matrix_export(reg, a.client))
                 elif a.archivar:
                     _print(gads_lab.archive(reg, a.client, a.execute, confirm=a.execute, reason=a.reason))

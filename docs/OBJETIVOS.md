@@ -119,7 +119,7 @@ El laboratorio dice qué **acepta** Meta con esta versión de la API, no qué **
 
 ## Laboratorio de Google (0.51)
 
-Lo mismo para Google Ads: prueba cada **tipo de campaña × estrategia de puja** (Búsqueda, Display, Máximo rendimiento y Generación de demanda; 23 combinaciones) en una **cuenta de prueba de Google** y guarda lo que Google responde.
+Lo mismo para Google Ads: prueba cada **tipo de campaña × estrategia de puja** (Búsqueda, Display, Máximo rendimiento y Generación de demanda; 27 combinaciones) en una **cuenta de prueba de Google** y guarda lo que Google responde.
 
 ### Guardas
 
@@ -146,10 +146,19 @@ Las credenciales de OAuth vienen del `.env` raíz. Una cuenta de prueba no puede
 
 ```
 vacho lab --client lab_google                       # plan y guarda, sin tocar nada
-vacho lab --client lab_google --execute --reason "…"   # Google valida las 23
+vacho lab --client lab_google --preparar --execute --reason "…"   # una vez: acción de conversión de prueba
+vacho lab --client lab_google --execute --reason "…"   # Google valida las 27
 vacho lab --client lab_google --tipo search --crear --execute --reason "…"
 vacho lab --client lab_google --matriz              # respuestas para la matriz de Vacho (vacho/gads_matrix.py)
 vacho lab --client lab_google --archivar --execute --reason "…"
 ```
 
-Tools: `google_lab_run`, `google_lab_archive`. Resultados en `data/lab/google/<cliente>.json`.
+Tools: `google_lab_run`, `google_lab_prepare`, `google_lab_archive`. Resultados en `data/lab/google/<cliente>.json`.
+
+### Matriz de Google (0.51.1)
+
+Primera corrida (API v26, solo validar, cuenta de prueba sin acciones de conversión): **12 de 23 arrancan**.
+
+- Arrancan: Búsqueda con CPC manual, maximizar clics y cuota de impresiones; Display con CPC y CPM manual, maximizar clics y maximizar conversiones; las 4 de Máximo rendimiento; Generación de demanda con maximizar clics.
+- Requieren configuración: pujar por conversiones o por valor en Búsqueda, Display y Generación de demanda sin una acción de conversión en la cuenta (`CONVERSION_TRACKING_NOT_ENABLED`; en el laboratorio, `--preparar`). Generación de demanda por valor además pide historial de conversiones (`NOT_ENOUGH_CONVERSIONS`).
+- Rechazadas: el CPA objetivo dentro de «maximizar conversiones» en Display y Generación de demanda, y el ROAS objetivo dentro de «maximizar valor» en Generación de demanda (`OPERATION_NOT_PERMITTED_FOR_CONTEXT`). Desde 0.51.1 el laboratorio prueba también la forma «estrategia propia» (`target_cpa_std`, `target_roas_std`) para ver si esos tipos la aceptan.

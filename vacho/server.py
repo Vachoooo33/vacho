@@ -909,6 +909,16 @@ def _register_lab(mcp: FastMCP, reg: Registry) -> None:
 
     @mcp.tool(annotations=WRITE)
     @_clear_errors
+    def google_lab_prepare(reason: Reason = "", client: Client = None, dry_run: bool = True,
+                           confirm: bool = False) -> dict:
+        """One-time setup of the Google lab's TEST account: create a test conversion action, so conversion and
+        value bidding can be tried (Google refuses them without one). Does nothing if one is already enabled.
+        Same lab-client and test-account checks; dry_run=True shows it; create after the user's yes."""
+        from . import gads_lab
+        return gads_lab.prepare(reg, client, execute=not dry_run, confirm=confirm, reason=reason)
+
+    @mcp.tool(annotations=WRITE)
+    @_clear_errors
     def google_lab_archive(reason: Reason = "", client: Client = None, dry_run: bool = True,
                            confirm: bool = False) -> dict:
         """Remove the campaigns the Google lab created in mode crear (only those, listed in its file). Same

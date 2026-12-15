@@ -53,7 +53,7 @@ class Fake:
 
 
 def test_combos_are_unique_and_every_strategy_is_known():
-    assert len(gads_lab.COMBO_IDS) == len(gads_lab.COMBOS) == 23
+    assert len(gads_lab.COMBO_IDS) == len(gads_lab.COMBOS) == 27
     for c in gads_lab.COMBOS:
         assert c["strategy"] in gads_lab.STRATEGIES and c["type"] in gads_lab.TYPE_WORDS
 
@@ -120,7 +120,9 @@ def test_plan_first_then_validate_records_answers(home):
     assert data["results"]["search.target_impression_share"]["subcode"] == "X_NOT_ALLOWED"
     assert data["created"] == []
     m = gads_lab.matrix_export(reg, "lab_google")
-    assert m["results"]["search.manual_cpc"]["status"] == "ok" and len(m["changed"]) == 7
+    assert m["results"]["search.manual_cpc"]["status"] == "ok"
+    changed = {x["id"] for x in m["changed"]}
+    assert "search.target_impression_share" in changed and "search.manual_cpc" not in changed
 
 
 def test_crear_leaves_paused_campaigns_and_archive_removes_only_its_own(home):
@@ -155,3 +157,49 @@ def test_cli_routes_a_google_lab_profile(home, monkeypatch, capsys):
     assert cli.run(["lab", "--client", "lab_google", "--tipo", "search"]) == 0
     assert seen == {"client": "lab_google", "types": ["search"], "mode": "validar", "execute": False,
                     "confirm": False, "reason": ""}
+
+
+def test_conversion_refusals_read_as_setup_with_the_fix():
+    old = {"status": "rejected", "subcode": "CONVERSION_TRACKING_NOT_ENABLED"}
+    r = gads_lab._setup(old)
+    assert r["status"] == "setup" and "--preparar" in r["fix"]
+    rows = {x["id"]: x for x in gads_lab.guide()}
+    assert rows["search.manual_cpc"]["status"] == "arranca"
+    assert rows["search.maximize_conversions"]["status"] == "requiere configuración" and rows["search.maximize_conversions"]["arreglo"]
+    assert rows["display.target_cpa"]["status"] == "rechazado"
+    assert rows["display.target_cpa_std"]["status"] == "por validar"
+    assert set(gads_matrix_ids()) <= gads_lab.COMBO_IDS
+
+
+def gads_matrix_ids():
+    from vacho.gads_matrix import RESULTS
+    return RESULTS.keys()
+
+
+class PrepFake(Fake):
+    def __init__(self, existing=()):
+        super().__init__()
+        self.existing = list(existing)
+
+    def records(self, query):
+        if "FROM conversion_action" in query:
+            return [{"conversion_action.id": 1, "conversion_action.name": n} for n in self.existing]
+        return super().records(query)
+
+    def mutate(self, ops, validate):
+        self.calls.append((ops, validate))
+        return ["customers/9734086195/conversionActions/77"]
+
+
+def test_prepare_creates_one_test_conversion_only_when_missing(home):
+    reg = reg_of(home)
+    fake = PrepFake()
+    plan = gads_lab.prepare(reg, "lab_google", gads=fake)
+    assert plan["dry_run"] and plan["plan"]["conversion_action_operation"]["create"]["name"] == gads_lab.PREP_NAME
+    assert not fake.calls
+    out = gads_lab.prepare(reg, "lab_google", execute=True, confirm=True, reason="preparar", gads=fake)
+    assert out["created"].endswith("/77") and len(fake.calls) == 1 and fake.calls[0][1] is False
+    done = gads_lab.prepare(reg, "lab_google", gads=PrepFake(existing=["Compra"]))
+    assert "nada que preparar" in done["note"] and "plan" not in done
+    with pytest.raises(GuardrailError):
+        gads_lab.prepare(reg, "lab_google", execute=True, confirm=True, reason="x", gads=Fake(test=False))

@@ -82,7 +82,8 @@ ROOT_ONLY_KEYS = {"VACHO_PUBLISH_KEY",
                   "PARTE_SMTP_USER", "PARTE_SMTP_PASSWORD"}
 # Read only from clients/<name>.env: switching on writes is a decision per client account.
 CLIENT_ONLY_KEYS = {"GOOGLE_ADS_ENABLE_WRITES", "GOOGLE_ADS_MAX_DAILY_WRITES", "FREE_ROAM_ENABLED",
-                    "META_LAUNCH_ENABLED", "TRACKER_WRITE", "META_LAB_ENABLED", "META_LAB_LIVE_CAP"}
+                    "META_LAUNCH_ENABLED", "TRACKER_WRITE", "META_LAB_ENABLED", "META_LAB_LIVE_CAP",
+                    "GOOGLE_ADS_LAB_ENABLED"}
 
 
 def _old_col(k: str) -> str:
@@ -152,6 +153,7 @@ class Settings:
     meta_launch: bool = False          # per client: META_LAUNCH_ENABLED=true
     # 0.45: objectives lab, only on a test ad account (sandbox) marked META_LAB_ENABLED=true
     meta_lab: bool = False
+    gads_lab: bool = False   # 0.51: Google Ads lab, only on a Google test account (GOOGLE_ADS_LAB_ENABLED=true)
     meta_lab_country: str = "PE"
     meta_lab_pixel_id: str | None = None
     meta_lab_whatsapp: str | None = None   # business WhatsApp number linked to the Page, digits only
@@ -242,6 +244,7 @@ class Settings:
             tracker_write=_bool(g("TRACKER_WRITE")),
             meta_launch=_bool(g("META_LAUNCH_ENABLED")),
             meta_lab=_bool(g("META_LAB_ENABLED")),
+            gads_lab=_bool(g("GOOGLE_ADS_LAB_ENABLED")),
             meta_lab_country=((g("META_LAB_COUNTRY") or "PE").strip().upper()[:2] or "PE"),
             meta_lab_pixel_id=(g("META_LAB_PIXEL_ID") or "").strip() or None,
             meta_lab_whatsapp=re.sub(r"\D", "", g("META_LAB_WHATSAPP") or "") or None,
@@ -340,6 +343,21 @@ class Settings:
             raise ConfigError(f"Meta launch is off for '{self.client}'.", platform="Meta",
                               hint=f"Add META_LAUNCH_ENABLED=true to clients/{self.client}.env.")
         self._require("Meta", {"META_PAGE_ID": self.meta_page_id})
+
+    @property
+    def is_lab(self) -> bool:
+        """A lab profile (Meta or Google test account): daily sync, publish, health and parte skip it."""
+        return bool(self.meta_lab or self.gads_lab)
+
+    def require_gads_lab(self) -> None:
+        if not self.enable_writes:
+            raise ConfigError("Write tools are disabled.", platform="Google Ads",
+                              hint="Set VACHO_ENABLE_WRITES=true in .env and restart the server.")
+        if not self.gads_lab:
+            raise ConfigError(f"'{self.client}' is not a Google lab client.", platform="Google Ads",
+                              hint=f"The Google lab only runs on a Google Ads TEST account. Add "
+                                   f"GOOGLE_ADS_LAB_ENABLED=true to clients/{self.client}.env only for that account.")
+        self.require_google_ads()
 
     def require_meta_lab(self) -> None:
         self.require_meta_writes()

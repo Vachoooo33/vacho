@@ -276,7 +276,7 @@ def build_server(registry: Registry | None = None) -> FastMCP:
         why, opportunities, yesterday and pacing against the plan). No AI, no network."""
         from .parte import run
         clients = [client] if client else [c for c in reg.configs.list_clients()
-                                           if not reg.settings(c).meta_lab] or [None]
+                                           if not reg.settings(c).is_lab] or [None]
         out = run(reg, clients)
         return {"subject": out["subject"], "text": out["text"], "file": out["file"]}
 
@@ -289,7 +289,7 @@ def build_server(registry: Registry | None = None) -> FastMCP:
         from .parte import run
         if not confirm:
             return {"dry_run": True, "note": "Pide el «sí» del usuario y vuelve a llamar con confirm=true."}
-        clients = [c for c in reg.configs.list_clients() if not reg.settings(c).meta_lab] or [None]
+        clients = [c for c in reg.configs.list_clients() if not reg.settings(c).is_lab] or [None]
         out = run(reg, clients, send=True, force=force)
         out.pop("text", None)
         return out
@@ -889,6 +889,32 @@ def _register_lab(mcp: FastMCP, reg: Registry) -> None:
         from . import lab
         return lab.archive(reg, client, execute=not dry_run, confirm=confirm, reason=reason)
 
+
+    @mcp.tool(annotations=WRITE)
+    @_clear_errors
+    def google_lab_run(types: Annotated[list[str] | None, Field(default=None, max_length=4, description=(
+                           "Campaign types to try: search, display, pmax, demand_gen; default all"))] = None,
+                       mode: Annotated[str, Field(pattern="^(validar|crear)$", description=(
+                           "validar (default): Google checks budget + campaign and creates nothing; crear: "
+                           "creates them PAUSED and reads back what Google stored"))] = "validar",
+                       reason: Reason = "", client: Client = None, dry_run: bool = True,
+                       confirm: bool = False) -> dict:
+        """Google Ads lab (0.51): try each campaign type × bidding strategy on a Google Ads TEST account and
+        record what Google answers. Only for a client with GOOGLE_ADS_LAB_ENABLED=true whose account Google
+        reports as test_account (checked every time; test accounts never serve nor spend). dry_run=True
+        (default) shows the plan; executing (dry_run=False, confirm=True, reason) validates (or creates PAUSED)
+        one budget + campaign per combo, with no ad groups or ads. Show the plan and get a yes first."""
+        from . import gads_lab
+        return gads_lab.run(reg, client, types, mode, execute=not dry_run, confirm=confirm, reason=reason)
+
+    @mcp.tool(annotations=WRITE)
+    @_clear_errors
+    def google_lab_archive(reason: Reason = "", client: Client = None, dry_run: bool = True,
+                           confirm: bool = False) -> dict:
+        """Remove the campaigns the Google lab created in mode crear (only those, listed in its file). Same
+        lab-client and test-account checks. dry_run=True lists them; remove after the user's yes."""
+        from . import gads_lab
+        return gads_lab.archive(reg, client, execute=not dry_run, confirm=confirm, reason=reason)
 
     @mcp.tool(annotations=WRITE)
     @_clear_errors

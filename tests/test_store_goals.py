@@ -52,7 +52,10 @@ def test_quick_view_shows_the_goal_unit(home):
     assert out["totals_by_platform"]["meta"]["30d"]["by_goal"]["thruplays"]["count"] == 500.0
 
 
-def test_synced_before_037_asks_for_a_resync_instead_of_zero(home):
+def test_synced_before_037_asks_for_a_resync_instead_of_zero(home, monkeypatch):
+    from vacho.dates import parse_date_range
+    # the quick view reads "the last 7 days": pin today right after the fixture's data, not the real clock
+    monkeypatch.setattr("vacho.tools._dr", lambda reg, s, v: parse_date_range(v, today=date(2026, 12, 8)))
     reg = boosted(home, "json_object('optimization_goal', 'THRUPLAY', 'actions', json_object())")
     out = perf(reg)
     c2 = next(r for r in out["rows"] if r["entity_id"] == "c2")

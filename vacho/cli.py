@@ -22,6 +22,8 @@
                                                    objectives lab on a TEST ad account (always paused)
     vacho lab --en-vivo [--combo ID] [--estado] [--execute --reason TEXT]
                                                    live test: a few real ads for 24 h under a Meta spending limit
+    vacho lab --client LAB_GOOGLE [--tipo search] [--crear] [--archivar] [--matriz] [--execute --reason TEXT]
+                                                   Google lab: campaign type x bidding on a Google TEST account
     vacho update [--canal|--channel estable|beta] [--version X.Y.Z] [--dry-run]
                                                    plugin + terminal command + daily task, in one go
     vacho google-auth [--oauth-file secrets/google-oauth-client.json] [--mcc 123-456-7890]
@@ -44,12 +46,12 @@ from . import tools
 
 
 def _not_lab(reg, clients: list[str]) -> list[str]:
-    """Objectives-lab profiles (META_LAB_ENABLED=true) are test ad accounts: the daily sync, publish and
+    """Lab profiles (META_LAB_ENABLED or GOOGLE_ADS_LAB_ENABLED=true) are test ad accounts: the daily sync, publish and
     health skip them unless named with --client."""
     out = []
     for c in clients:
         try:
-            if reg.settings(c).meta_lab:
+            if reg.settings(c).is_lab:
                 continue
         except Exception:  # noqa: BLE001 - a broken profile is reported by the sync itself
             pass
@@ -253,6 +255,8 @@ def run(argv: list[str]) -> int:
     lb.add_argument("--en-vivo", dest="en_vivo", action="store_true",
                     help="Live test: real ads for 24 h on the lab account, under its Meta spending limit "
                          "(META_LAB_LIVE_CAP)")
+    lb.add_argument("--tipo", action="append", default=[],
+                    help="Google lab: only this campaign type: search, display, pmax, demand_gen (repeat)")
     lb.add_argument("--combo", action="append", default=[], help="With --en-vivo: only this combo (repeat)")
     lb.add_argument("--estado", action="store_true", help="With --en-vivo: review, delivery and results (read-only)")
     lb.add_argument("--execute", action="store_true", help="Run it (default: show the plan only)")
@@ -419,6 +423,16 @@ def run(argv: list[str]) -> int:
             return 0
         if a.cmd == "lab":
             from . import lab
+            if reg.settings(a.client).gads_lab:
+                from . import gads_lab
+                if a.matriz:
+                    _print(gads_lab.matrix_export(reg, a.client))
+                elif a.archivar:
+                    _print(gads_lab.archive(reg, a.client, a.execute, confirm=a.execute, reason=a.reason))
+                else:
+                    _print(gads_lab.run(reg, a.client, a.tipo or None, "crear" if a.crear else "validar",
+                                        execute=a.execute, confirm=a.execute, reason=a.reason))
+                return 0
             if a.en_vivo:
                 from . import lab_live
                 _print(lab_live.status(reg, a.client) if a.estado else

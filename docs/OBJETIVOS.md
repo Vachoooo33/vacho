@@ -111,7 +111,45 @@ Para actualizarla: `vacho lab --matriz` imprime las respuestas de tu PC con esa 
 | Condiciones de anuncios para clientes potenciales no aceptadas (subcódigo 1815089) | La página acepta las condiciones en facebook.com/ads/leadgen/tos |
 | El WhatsApp de la página es una cuenta personal (2446885) | Vincular a la página un número de WhatsApp Business (app o plataforma) |
 | Optimizar por valor no disponible en un portafolio nuevo (2446146) | Esperar unas semanas sin problemas de políticas o verificar el negocio |
+| Número de WhatsApp no vinculado a la cuenta (1487246) | Volver a vincular el número a la página (Configuración → Cuentas vinculadas → WhatsApp) |
 
 ### Qué dice y qué no
 
 El laboratorio dice qué **acepta** Meta con esta versión de la API, no qué **rinde**. Lo que rinde se prueba con presupuesto real, en un cliente real, con su KPI de negocio.
+
+## Laboratorio de Google (0.51)
+
+Lo mismo para Google Ads: prueba cada **tipo de campaña × estrategia de puja** (Búsqueda, Display, Máximo rendimiento y Generación de demanda; 23 combinaciones) en una **cuenta de prueba de Google** y guarda lo que Google responde.
+
+### Guardas
+
+- Solo un perfil marcado `GOOGLE_ADS_LAB_ENABLED=true` en su propio `clients/<cliente>.env` (nunca en el `.env` raíz).
+- Google tiene que decir que la cuenta es de prueba (`customer.test_account`) y que no es un administrador: se revisa en cada corrida. Las cuentas de prueba nunca publican ni gastan.
+- Por defecto Google solo **valida** presupuesto + campaña (`validate_only`) y no crea nada. `--crear` las crea **en pausa**, sin grupos de anuncios ni anuncios, y lee lo que Google guardó; `--archivar` elimina solo las que creó el laboratorio.
+- El sync diario, el portal, la salud y el parte ignoran los perfiles de laboratorio.
+
+### Armar la cuenta de prueba
+
+1. Con la cuenta de Google que Vacho ya usa, crea un **administrador de prueba** desde https://ads.google.com/nav/selectaccount?sf=mt (formulario «Confirma la información de tu empresa»; arriba sale «Cuenta de prueba»). Desde la página normal sale una cuenta real: esa no sirve.
+2. Dentro, **Cuentas → + → Crear cuenta nueva**, sin facturación.
+3. `clients/lab_google.env`:
+
+```
+GOOGLE_ADS_LAB_ENABLED=true
+GOOGLE_ADS_CUSTOMER_ID=<subcuenta de prueba>
+GOOGLE_ADS_LOGIN_CUSTOMER_ID=<administrador de prueba>
+```
+
+Las credenciales de OAuth vienen del `.env` raíz. Una cuenta de prueba no puede vivir dentro de un administrador real, por eso va su propio `GOOGLE_ADS_LOGIN_CUSTOMER_ID`.
+
+### Comandos
+
+```
+vacho lab --client lab_google                       # plan y guarda, sin tocar nada
+vacho lab --client lab_google --execute --reason "…"   # Google valida las 23
+vacho lab --client lab_google --tipo search --crear --execute --reason "…"
+vacho lab --client lab_google --matriz              # respuestas para la matriz de Vacho (vacho/gads_matrix.py)
+vacho lab --client lab_google --archivar --execute --reason "…"
+```
+
+Tools: `google_lab_run`, `google_lab_archive`. Resultados en `data/lab/google/<cliente>.json`.

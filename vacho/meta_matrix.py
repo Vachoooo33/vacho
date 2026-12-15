@@ -29,24 +29,26 @@ RESULTS: dict[str, dict] = {
     "traffic.website.landing_page_views": {"status": "ok"},
     "leads.website.offsite_conversions": {"status": "ok"},
     "sales.website.offsite_conversions": {"status": "ok"},
-    "traffic.whatsapp.link_clicks": {"status": "setup", "code": 100, "subcode": 2446885},
-    "engagement.whatsapp.conversations": {"status": "setup", "code": 100, "subcode": 2446885},
-    "leads.whatsapp.conversations": {"status": "setup", "code": 100, "subcode": 2446885},
-    "sales.whatsapp.conversations": {"status": "setup", "code": 100, "subcode": 2446885},
+    "traffic.whatsapp.link_clicks": {"status": "ok"},  # WhatsApp Business, 4th run
+    "engagement.whatsapp.conversations": {"status": "ok"},  # WhatsApp Business, 4th run
+    "leads.whatsapp.conversations": {"status": "ok"},  # WhatsApp Business, 4th run
+    "sales.whatsapp.conversations": {"status": "ok"},  # WhatsApp Business, 4th run
     "sales.website.value": {"status": "setup", "code": 100, "subcode": 2446146},
     "leads.whatsapp.messaging_appointment_conversion": {
         "status": "rejected", "code": 100, "subcode": 2490408,
-        "message": "El objetivo de rendimiento no está disponible con este objetivo de campaña (probado con un "
-                   "WhatsApp personal: falta repetirlo con WhatsApp Business)."},
+        "message": "El objetivo de rendimiento no está disponible con este objetivo de campaña, también con "
+                   "WhatsApp Business. Usa conversaciones; Meta podría habilitarlo solo en cuentas con eventos de "
+                   "mensajería configurados (sin confirmar)."},
     "sales.whatsapp.messaging_purchase_conversion": {
         "status": "rejected", "code": 100, "subcode": 2490408,
-        "message": "El objetivo de rendimiento no está disponible con este objetivo de campaña (probado con un "
-                   "WhatsApp personal: falta repetirlo con WhatsApp Business)."},
-    # 2026-12-15, third run: a lab Instagram account linked to the page (META_IG_USER_ID)
+        "message": "El objetivo de rendimiento no está disponible con este objetivo de campaña, también con "
+                   "WhatsApp Business. Usa conversaciones; Meta podría habilitarlo solo en cuentas con eventos de "
+                   "mensajería configurados (sin confirmar)."},
+    # 2026-12-15, third run: a lab Instagram account linked to the page (META_IG_USER_ID). Fourth run: a
+    # WhatsApp Business number linked to the page (the WhatsApp combos above went from setup to ok)
     "traffic.instagram_profile.visit_instagram_profile": {"status": "ok", "at": "2026-12-15"},
     "engagement.instagram_direct.conversations": {"status": "ok", "at": "2026-12-15"},
-    "engagement.messaging_instagram_direct_messenger_whatsapp.conversations": {
-        "status": "setup", "code": 100, "subcode": 2446885, "at": "2026-12-15"},
+    "engagement.messaging_instagram_direct_messenger_whatsapp.conversations": {"status": "ok"},
     "engagement.instagram_profile_and_facebook_page.profile_and_page_engagement": {
         "status": "setup", "code": 100, "subcode": 2016153, "at": "2026-12-15"},
 }

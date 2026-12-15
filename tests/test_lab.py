@@ -356,7 +356,9 @@ def test_whatsapp_personal_and_value_on_new_business_read_as_setup(home):
     g = objectives.guide(reg_of(home), objective="sales")
     combos = {c["id"]: c for c in g["objectives"][0]["combos"]}
     wa, value = combos["sales.whatsapp.conversations"], combos["sales.website.value"]
-    assert wa["status"] == "requiere configuración" and "WhatsApp Business" in wa["tested"]["fix"]
+    assert wa["status"] == "arranca"  # 0.50.2: tested with a WhatsApp Business number
+    personal = objectives._setup({"status": "rejected", "code": 100, "subcode": 2446885})
+    assert personal["status"] == "setup" and "WhatsApp Business" in personal["fix"]
     assert value["status"] == "requiere configuración" and "verificas el negocio" in value["tested"]["fix"]
     assert combos["sales.website.offsite_conversions"]["status"] == "arranca"
 

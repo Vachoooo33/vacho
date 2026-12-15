@@ -305,7 +305,10 @@ def leadgen_tos(lab: LabClient, page_id: str) -> dict:
         tok = next((x.get("access_token") for x in pages if str(x.get("id")) == str(page_id)), None)
         if not tok:
             return {**out, "leadgen_tos_accepted": None,
-                    "note": "El usuario del token del laboratorio no administra esta página (no aparece en me/accounts)."}
+                    "note": "Meta no deja leer la página con el token del laboratorio: le faltan permisos de página "
+                            "(pages_show_list, pages_read_engagement, pages_manage_ads, leads_retrieval) o su usuario "
+                            "no administra la página. Para formularios instantáneos por API, genera el token con esos "
+                            "permisos además de ads_management y ads_read, eligiendo la página al autorizar."}
         resp = lab.http.get(f"{lab.base}/{page_id}", params={"fields": "leadgen_tos_accepted", "access_token": tok},
                             timeout=60)
         data = resp.json() if resp.status_code < 400 else {}

@@ -165,9 +165,14 @@ def test_conversion_refusals_read_as_setup_with_the_fix():
     assert r["status"] == "setup" and "--preparar" in r["fix"]
     rows = {x["id"]: x for x in gads_lab.guide()}
     assert rows["search.manual_cpc"]["status"] == "arranca"
-    assert rows["search.maximize_conversions"]["status"] == "requiere configuración" and rows["search.maximize_conversions"]["arreglo"]
+    assert rows["search.maximize_conversions"]["status"] == "arranca"  # with a conversion action (--preparar)
+    assert rows["demand_gen.target_roas_std"]["status"] == "requiere configuración"
+    assert "historial" in rows["demand_gen.target_roas_std"]["arreglo"]
     assert rows["display.target_cpa"]["status"] == "rechazado"
-    assert rows["display.target_cpa_std"]["status"] == "por validar"
+    assert rows["display.target_cpa"]["en_su_lugar"] == "CPA objetivo (como estrategia propia)"
+    assert rows["display.target_cpa_std"]["status"] == "arranca"
+    assert sum(x["status"] == "arranca" for x in rows.values()) == 21
+    assert set(gads_matrix_ids()) == gads_lab.COMBO_IDS  # every combo has an answer
     assert set(gads_matrix_ids()) <= gads_lab.COMBO_IDS
 
 

@@ -70,9 +70,9 @@ SETUP_ERRORS: dict[str, str] = {
         "Crea una en Objetivos → Conversiones (en el laboratorio: `vacho lab --client <lab> --preparar`) y vuelve a "
         "correr."),
     "NOT_ENOUGH_CONVERSIONS": (
-        "Google pide historial de conversiones en la cuenta antes de habilitar esta estrategia (en Generación de "
-        "demanda, para pujar por valor). En una cuenta real se habilita al juntar conversiones; una cuenta de prueba "
-        "nunca las junta."),
+        "Google pide historial de conversiones en la cuenta antes de habilitar esta estrategia (pujar por valor o "
+        "ROAS en Display y Generación de demanda). En una cuenta real se habilita al juntar conversiones con valor; "
+        "una cuenta de prueba nunca las junta."),
 }
 PREP_NAME = f"{PREFIX} · conversión de prueba"
 
@@ -450,5 +450,6 @@ def guide() -> list[dict]:
     for c in COMBOS:
         r = _setup(RESULTS.get(c["id"]) or {})
         out.append({"id": c["id"], "tipo": TYPE_WORDS[c["type"]], "estrategia": STRATEGY_WORDS[c["strategy"]],
-                    "status": words[r.get("status")], **({"arreglo": r["fix"]} if r.get("fix") else {})})
+                    "status": words[r.get("status")], **({"arreglo": r["fix"]} if r.get("fix") else {}),
+                    **({"en_su_lugar": STRATEGY_WORDS[r["use"].split(".", 1)[1]]} if r.get("use") else {})})
     return out

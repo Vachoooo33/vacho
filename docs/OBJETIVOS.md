@@ -155,10 +155,11 @@ vacho lab --client lab_google --archivar --execute --reason "…"
 
 Tools: `google_lab_run`, `google_lab_prepare`, `google_lab_archive`. Resultados en `data/lab/google/<cliente>.json`.
 
-### Matriz de Google (0.51.1)
+### Matriz de Google (0.51.2)
 
-Primera corrida (API v26, solo validar, cuenta de prueba sin acciones de conversión): **12 de 23 arrancan**.
+Con una acción de conversión de prueba en la cuenta (`--preparar`), API v26, solo validar: **21 de 27 arrancan**.
 
-- Arrancan: Búsqueda con CPC manual, maximizar clics y cuota de impresiones; Display con CPC y CPM manual, maximizar clics y maximizar conversiones; las 4 de Máximo rendimiento; Generación de demanda con maximizar clics.
-- Requieren configuración: pujar por conversiones o por valor en Búsqueda, Display y Generación de demanda sin una acción de conversión en la cuenta (`CONVERSION_TRACKING_NOT_ENABLED`; en el laboratorio, `--preparar`). Generación de demanda por valor además pide historial de conversiones (`NOT_ENOUGH_CONVERSIONS`).
-- Rechazadas: el CPA objetivo dentro de «maximizar conversiones» en Display y Generación de demanda, y el ROAS objetivo dentro de «maximizar valor» en Generación de demanda (`OPERATION_NOT_PERMITTED_FOR_CONTEXT`). Desde 0.51.1 el laboratorio prueba también la forma «estrategia propia» (`target_cpa_std`, `target_roas_std`) para ver si esos tipos la aceptan.
+- Arrancan: las 7 de Búsqueda (CPC manual, maximizar clics, conversiones y valor, CPA y ROAS objetivo, cuota de impresiones); en Display, CPC y CPM manual, maximizar clics, conversiones y valor, ROAS dentro de maximizar valor y CPA objetivo como estrategia propia; las 4 de Máximo rendimiento; en Generación de demanda, maximizar clics y conversiones y CPA objetivo como estrategia propia.
+- Sin ninguna acción de conversión, Google rechaza toda puja por conversiones o valor fuera de Máximo rendimiento (salvo maximizar conversiones en Display): `CONVERSION_TRACKING_NOT_ENABLED`. Es el primer chequeo antes de pujar por resultado en un cliente real.
+- Requieren historial de conversiones con valor (`NOT_ENOUGH_CONVERSIONS`): ROAS objetivo como estrategia propia en Display, y maximizar valor y ROAS en Generación de demanda. Una cuenta de prueba nunca lo junta; en una real se habilita con el tiempo.
+- Rechazadas por la forma, no por el tipo (`OPERATION_NOT_PERMITTED_FOR_CONTEXT`): en Display y Generación de demanda el CPA objetivo va como estrategia propia (`target_cpa`), no dentro de maximizar conversiones; en Generación de demanda lo mismo con el ROAS. La guía dice cuál usar en su lugar.

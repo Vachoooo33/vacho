@@ -2,8 +2,11 @@
 strategy on a Google Ads test account. Filled from real runs pasted in the chat (`vacho lab --matriz` on the
 Google lab profile); a combo missing here is "por validar".
 
-Each entry: status (ok | rejected | setup), code / subcode (Google's error family and value), the mode and date.
-First run: 2026-12-15, API v26, validate_only, a test account with no conversion action yet.
+Each entry: status (ok | rejected | setup), code / subcode (Google's error family and value), the mode and date;
+`use` points a refused combo to the form Google does take.
+Runs: 2026-12-15, API v26, validate_only, a test account with one test conversion action (`--preparar`).
+Without any conversion action, every conversion or value strategy outside Performance Max (and Display's
+maximize conversions) fails with CONVERSION_TRACKING_NOT_ENABLED: SETUP_ERRORS in gads_lab says so.
 """
 UPDATED: str | None = "2026-12-15"
 _AT = {"at": "2026-12-15", "mode": "validar", "api_version": "v26"}
@@ -13,38 +16,42 @@ def _ok() -> dict:
     return {"status": "ok", **_AT}
 
 
-def _no_tracking() -> dict:
-    return {"status": "setup", "code": "campaign_error", "subcode": "CONVERSION_TRACKING_NOT_ENABLED", **_AT}
+def _history() -> dict:
+    return {"status": "setup", "code": "campaign_error", "subcode": "NOT_ENOUGH_CONVERSIONS", **_AT}
 
 
-def _context() -> dict:
+def _inside(use: str) -> dict:
+    """The target set inside maximize conversions / value: this type only takes it as its own strategy."""
     return {"status": "rejected", "code": "context_error", "subcode": "OPERATION_NOT_PERMITTED_FOR_CONTEXT",
-            "message": "The operation is not allowed for the given context.", **_AT}
+            "message": "The operation is not allowed for the given context.", "use": use, **_AT}
 
 
 RESULTS: dict[str, dict] = {
     "search.manual_cpc": _ok(),
     "search.maximize_clicks": _ok(),
-    "search.maximize_conversions": _no_tracking(),
-    "search.target_cpa": _no_tracking(),
-    "search.maximize_conversion_value": _no_tracking(),
-    "search.target_roas": _no_tracking(),
+    "search.maximize_conversions": _ok(),
+    "search.target_cpa": _ok(),
+    "search.maximize_conversion_value": _ok(),
+    "search.target_roas": _ok(),
     "search.target_impression_share": _ok(),
     "display.manual_cpc": _ok(),
     "display.manual_cpm": _ok(),
     "display.maximize_clicks": _ok(),
     "display.maximize_conversions": _ok(),
-    "display.target_cpa": _context(),          # target CPA inside maximize_conversions: not for Display
-    "display.maximize_conversion_value": _no_tracking(),
-    "display.target_roas": _no_tracking(),
+    "display.target_cpa": _inside("display.target_cpa_std"),
+    "display.maximize_conversion_value": _ok(),
+    "display.target_roas": _ok(),
+    "display.target_cpa_std": _ok(),
+    "display.target_roas_std": _history(),
     "pmax.maximize_conversions": _ok(),
     "pmax.target_cpa": _ok(),
     "pmax.maximize_conversion_value": _ok(),
     "pmax.target_roas": _ok(),
     "demand_gen.maximize_clicks": _ok(),
-    "demand_gen.maximize_conversions": _no_tracking(),
-    "demand_gen.target_cpa": _context(),       # same: try target_cpa_std
-    "demand_gen.maximize_conversion_value": {"status": "setup", "code": "campaign_error",
-                                             "subcode": "NOT_ENOUGH_CONVERSIONS", **_AT},
-    "demand_gen.target_roas": _context(),
+    "demand_gen.maximize_conversions": _ok(),
+    "demand_gen.target_cpa": _inside("demand_gen.target_cpa_std"),
+    "demand_gen.maximize_conversion_value": _history(),
+    "demand_gen.target_roas": _inside("demand_gen.target_roas_std"),
+    "demand_gen.target_cpa_std": _ok(),
+    "demand_gen.target_roas_std": _history(),
 }

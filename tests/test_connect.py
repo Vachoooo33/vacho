@@ -125,3 +125,42 @@ def test_server_runs_on_localhost_and_stops_on_done(home):
         assert json.load(r)["ok"]
     t.join(5)
     assert not t.is_alive()
+
+
+def test_test_saved_reports_each_platform_without_keys(home):
+    (home / ".env").write_text("GOOGLE_ADS_CLIENT_ID=cid\nGOOGLE_ADS_CLIENT_SECRET=s3cret-xyz\n"
+                               "GOOGLE_ADS_REFRESH_TOKEN=refresh-abc\n")
+    (home / "clients/tienda.env").write_text(f"META_ACCESS_TOKEN={TOKEN}\nMETA_AD_ACCOUNT_ID=act_868\n"
+                                            f"RESPONDIO_API_TOKEN={TOKEN}\nGA4_PROPERTY_ID=123\n"
+                                            "GOOGLE_ADS_CUSTOMER_ID=8223367517\n")
+    seen = {}
+
+    def gcheck(cid, secret, refresh):
+        seen["google"] = (cid, refresh)
+        return {"ok": True}
+    a = app(home, google_check=gcheck)
+    code, out = call(a, "test", {"client": "tienda"})
+    r = out["results"]
+    assert code == 200 and r["meta"]["ok"] and "Cuenta Tienda" in r["meta"]["message"]
+    assert r["google"]["ok"] and seen["google"] == ("cid", "refresh-abc")
+    assert r["respondio"]["ok"] and "4" in r["respondio"]["message"]
+    blob = json.dumps(out)
+    assert TOKEN not in blob and "s3cret" not in blob and "refresh-abc" not in blob
+    ids = call(a, "state", method="GET")[1]["ids"]
+    assert ids == {"meta": "act_868", "ga4": "123", "ads": "822-336-7517"}
+
+
+def test_test_saved_flags_write_tokens_and_failures(home):
+    (home / "clients/tienda.env").write_text(f"META_ACCESS_TOKEN={TOKEN}\nMETA_AD_ACCOUNT_ID=1\n"
+                                            f"RESPONDIO_API_TOKEN={TOKEN}\n")
+
+    def bad(t):
+        raise RuntimeError("401 " + TOKEN)
+    a = app(home, meta_check=lambda *x: {"name": "X", "can_write": True}, respondio_check=bad)
+    r = call(a, "test", {"client": "tienda"})[1]["results"]
+    assert r["meta"]["warn"] and not r["meta"]["ok"] and "ads_read" in r["meta"]["message"]
+    assert not r["respondio"]["ok"] and TOKEN not in r["respondio"]["message"]
+    assert "google" not in r
+    (home / "clients/tienda.env").write_text("")
+    out = call(app(home), "test", {"client": "tienda"})[1]
+    assert out["results"] == {} and out["message"]

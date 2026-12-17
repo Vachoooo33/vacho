@@ -71,6 +71,26 @@ def check_respondio(token: str) -> dict:
     return {"users": len(users)}
 
 
+def check_google(client_id: str, client_secret: str, refresh_token: str) -> dict:
+    """Asks Google for a fresh access token with the saved login (says nothing about which accounts it sees)."""
+    import requests
+    r = requests.post("https://oauth2.googleapis.com/token", timeout=30, data={
+        "grant_type": "refresh_token", "client_id": client_id, "client_secret": client_secret,
+        "refresh_token": refresh_token})
+    if r.status_code != 200:
+        try:
+            err = r.json().get("error") or r.status_code
+        except ValueError:
+            err = r.status_code
+        raise RuntimeError(f"Google: {err}")
+    return {"ok": True}
+
+
+def _ads_id(v: str | None) -> str | None:
+    d = re.sub(r"\D", "", v or "")
+    return f"{d[:3]}-{d[3:6]}-{d[6:]}" if len(d) == 10 else (d or None)
+
+
 # ---------------------------------------------------------------- texts
 
 T = {
@@ -98,6 +118,12 @@ T = {
         "e_google": "Google no terminó la conexión", "e_busy": "Ya hay una conexión con Google en curso.",
         "ok_meta": "Cuenta «{name}» ({currency}) conectada.", "ok_rio": "Respond.io conectado ({users} usuarios en el espacio).",
         "ok_ids": "Guardado.", "ok_file": "Archivo de la app guardado.", "save_ids": "Guardar",
+        "test": "Probar lo guardado", "testing": "Probando con cada plataforma…", "now": "Guardado ahora:",
+        "t_ok": "Funciona", "t_bad": "No funciona", "t_warn": "Revisar",
+        "t_meta_ok": "Cuenta «{name}» ({currency}), solo lectura.",
+        "t_meta_write": "Cuenta «{name}»: este token puede cambiar campañas. Cámbialo por uno solo de lectura (ads_read).",
+        "t_google_ok": "El inicio de sesión de Google sigue vigente.", "t_rio_ok": "Responde ({users} usuarios en el espacio).",
+        "t_none": "Nada guardado todavía.",
     },
     "en": {
         "title": "Connect accounts", "lead": "Paste your keys here: they go straight to your computer, not to the chat.",
@@ -123,6 +149,12 @@ T = {
         "e_google": "Google did not finish the connection", "e_busy": "A Google connection is already running.",
         "ok_meta": "Account «{name}» ({currency}) connected.", "ok_rio": "Respond.io connected ({users} users in the space).",
         "ok_ids": "Saved.", "ok_file": "App file saved.", "save_ids": "Save",
+        "test": "Test what's saved", "testing": "Testing with each platform…", "now": "Saved now:",
+        "t_ok": "Works", "t_bad": "Not working", "t_warn": "Check",
+        "t_meta_ok": "Account «{name}» ({currency}), read-only.",
+        "t_meta_write": "Account «{name}»: this token can change campaigns. Replace it with a read-only one (ads_read).",
+        "t_google_ok": "The Google login is still valid.", "t_rio_ok": "It answers ({users} users in the space).",
+        "t_none": "Nothing saved yet.",
     },
 }
 
@@ -147,13 +179,15 @@ def _clean_err(exc: Exception) -> str:
 class ConnectApp:
     def __init__(self, root: Path, lang: str = "es", client: str | None = None,
                  meta_check: Callable = check_meta, respondio_check: Callable = check_respondio,
-                 google_login: Callable | None = None, key: str | None = None):
+                 google_login: Callable | None = None, key: str | None = None,
+                 google_check: Callable = check_google):
         self.root = Path(root).resolve()
         self.lang = lang if lang in T else "es"
         self.t = T[self.lang]
         self.key = key or secrets.token_urlsafe(24)
         self.client = client
         self.meta_check, self.respondio_check = meta_check, respondio_check
+        self.google_check = google_check
         self.google_login = google_login or (lambda only: authorize(self.root, OAUTH_FILE, None, only=only))
         self.google = {"state": "idle", "error": None}
         self.done = threading.Event()
@@ -200,6 +234,10 @@ class ConnectApp:
                 "ads": bool(v.get("GOOGLE_ADS_CUSTOMER_ID")),
                 "sheet": bool(v.get("CRM_SHEET_ID")),
             }
+            acc = re.sub(r"^act_", "", (v.get("META_AD_ACCOUNT_ID") or "").strip())
+            # IDs are not secrets: showing them tells the person which account is connected
+            out["ids"] = {"meta": f"act_{acc}" if acc else None, "ga4": (v.get("GA4_PROPERTY_ID") or "").strip() or None,
+                          "ads": _ads_id(v.get("GOOGLE_ADS_CUSTOMER_ID"))}
         return out
 
     # --- actions
@@ -297,6 +335,35 @@ class ConnectApp:
         self._save(self._client_file(name), values)
         return {"ok": True, "message": self.t["ok_ids"]}
 
+    def test_saved(self, body: dict) -> dict:
+        """Tries every saved key with its platform; answers only works / check / not working."""
+        name = self._need_client(body.get("client"))
+        s = self._configs().settings(name)
+        t, res = self.t, {}
+        if s.meta_access_token and s.meta_ad_account_id:
+            try:
+                info = self.meta_check(s.meta_access_token, re.sub(r"^act_", "", s.meta_ad_account_id),
+                                       s.meta_app_secret or None, s.meta_api_version or "v24.0")
+                warn = bool(info.get("can_write"))
+                res["meta"] = {"ok": not warn, "warn": warn,
+                               "message": (t["t_meta_write"] if warn else t["t_meta_ok"]).format(
+                                   name=info.get("name"), currency=info.get("currency") or "—")}
+            except Exception as exc:
+                res["meta"] = {"ok": False, "message": f"{t['e_meta']}: {_clean_err(exc)}"}
+        if s.gads_client_id and s.gads_client_secret and s.gads_refresh_token:
+            try:
+                self.google_check(s.gads_client_id, s.gads_client_secret, s.gads_refresh_token)
+                res["google"] = {"ok": True, "message": t["t_google_ok"]}
+            except Exception as exc:
+                res["google"] = {"ok": False, "message": f"{t['e_google']}: {_clean_err(exc)}"}
+        if s.respondio_api_token:
+            try:
+                info = self.respondio_check(s.respondio_api_token)
+                res["respondio"] = {"ok": True, "message": t["t_rio_ok"].format(users=info.get("users", "?"))}
+            except Exception as exc:
+                res["respondio"] = {"ok": False, "message": f"{t['e_rio']}: {_clean_err(exc)}"}
+        return {"ok": True, "results": res, "message": "" if res else t["t_none"]}
+
     # --- HTTP, as a pure function
     def handle(self, method: str, path: str, headers: dict, body: bytes, port: int) -> tuple[int, str, bytes]:
         self.touched = time.monotonic()
@@ -330,7 +397,8 @@ class ConnectApp:
         except ValueError:
             return 400, "text/plain", b"bad json"
         routes = {"client": self.new_client, "meta": self.meta, "respondio": self.respondio,
-                  "google-file": self.google_file, "google": self.google_start, "google-ids": self.google_ids}
+                  "google-file": self.google_file, "google": self.google_start, "google-ids": self.google_ids,
+                  "test": self.test_saved}
         if action == "done":
             self.done.set()
             return 200, "application/json", json.dumps({"ok": True, "message": self.t["closed"]}).encode()
@@ -373,24 +441,24 @@ input:focus-visible,select:focus-visible,button:focus-visible,a:focus-visible{ou
 button{min-height:44px;padding:10px 16px;margin-top:12px;border:1px solid var(--ink);background:var(--ink);color:var(--bg);font:13px "JetBrains Mono",monospace;letter-spacing:.1em;text-transform:uppercase;cursor:pointer}
 button.ghost{background:transparent;color:var(--ink)}button:disabled{opacity:.5;cursor:wait}
 a{color:var(--olive2)}.row{display:flex;gap:16px;flex-wrap:wrap}.row label{display:flex;gap:6px;align-items:center;margin:8px 0;color:var(--ink)}
-.msg{min-height:1.5em;font-size:14px}.msg.ok{color:var(--olive2)}.msg.bad{color:var(--bad)}
+.msg{min-height:1.5em;font-size:14px}.msg.ok{color:var(--olive2)}.msg.bad{color:var(--bad)}.msg.warn{color:#E6C36A}
 .end{display:flex;justify-content:flex-end}
 </style></head><body><main>
 <p class="k">Vacho</p><h1><em>Vacho</em> · <span data-t="title"></span></h1><p class="lead" data-t="lead"></p>
 
-<section><div class="top"><h2 data-t="client"></h2></div>
-<label for="client" data-t="client"></label><select id="client"></select>
+<section><label for="client" class="k" data-t="client"></label><select id="client"></select>
 <label for="newc" data-t="new_client"></label><input id="newc" type="text" autocomplete="off" spellcheck="false">
-<button class="ghost" id="newc-b" data-t="create"></button><p class="msg" id="m-client" role="status"></p></section>
+<button class="ghost" id="newc-b" data-t="create"></button><p class="msg" id="m-client" role="status"></p>
+<button id="test-b" data-t="test"></button><p class="msg" id="m-test" role="status"></p></section>
 
 <section id="s-meta"><div class="top"><h2 data-t="meta_h"></h2><span class="st" data-st="meta"></span></div>
-<p data-t="meta_p"></p><p><a data-link="meta" target="_blank" rel="noopener" data-t="where"></a></p>
+<p class="msg" id="r-meta" role="status"></p><p data-t="meta_p"></p><p><a data-link="meta" target="_blank" rel="noopener" data-t="where"></a></p>
 <label for="meta-token" data-t="meta_token"></label><input id="meta-token" type="password" autocomplete="off">
 <label for="meta-acc" data-t="meta_account"></label><input id="meta-acc" type="text" autocomplete="off" inputmode="numeric">
 <button id="meta-b" data-t="save"></button><p class="msg" id="m-meta" role="status"></p></section>
 
 <section id="s-google"><div class="top"><h2 data-t="google_h"></h2><span class="st" data-st="google"></span></div>
-<p data-t="google_p"></p>
+<p class="msg" id="r-google" role="status"></p><p data-t="google_p"></p>
 <div id="g-file"><label for="g-json" data-t="google_file"></label><p class="k" data-t="google_file_p"></p><input id="g-json" type="file" accept=".json,application/json"></div>
 <fieldset style="border:0;padding:0;margin:8px 0"><legend class="k" data-t="scopes"></legend><div class="row">
 <label><input type="checkbox" id="g-ads" checked> <span data-t="s_ads"></span></label>
@@ -402,7 +470,7 @@ a{color:var(--olive2)}.row{display:flex;gap:16px;flex-wrap:wrap}.row label{displ
 <button class="ghost" id="ids-b" data-t="save_ids"></button><p class="msg" id="m-ids" role="status"></p></section>
 
 <section id="s-rio"><div class="top"><h2 data-t="rio_h"></h2><span class="st" data-st="respondio"></span></div>
-<p data-t="rio_p"></p><p><a data-link="respondio" target="_blank" rel="noopener" data-t="where"></a></p>
+<p class="msg" id="r-respondio" role="status"></p><p data-t="rio_p"></p><p><a data-link="respondio" target="_blank" rel="noopener" data-t="where"></a></p>
 <label for="rio-token" data-t="rio_token"></label><input id="rio-token" type="password" autocomplete="off">
 <button id="rio-b" data-t="save"></button><p class="msg" id="m-rio" role="status"></p></section>
 
@@ -427,6 +495,7 @@ function load(){fetch(base+'/state'+(cl()?'?client='+encodeURIComponent(cl()):''
   if(cur&&s.clients.indexOf(cur)>=0)sel.value=cur;
   var x=s.status||{};st('meta',x.meta);st('respondio',x.respondio);st('google',s.google_login&&(x.ga4||x.ads));
   $('g-file').hidden=!!s.google_file;
+  var ids=s.ids||{};[['meta-acc','meta'],['ga4','ga4'],['ads','ads']].forEach(function(p){$(p[0]).placeholder=ids[p[1]]?T.now+' '+ids[p[1]]:'';});
   document.querySelectorAll('[data-link]').forEach(function(a){a.href=s.links[a.getAttribute('data-link')];});
   if(s.google.state==='waiting'){say('m-google',T.google_wait,true);setTimeout(load,2000);}
   else if(s.google.state==='ok')say('m-google',T.google_ok,true);
@@ -439,6 +508,12 @@ $('rio-b').onclick=function(){post('respondio',{client:cl(),token:$('rio-token')
 $('ids-b').onclick=function(){post('google-ids',{client:cl(),ga4:$('ga4').value,ads:$('ads').value},'m-ids',this);};
 $('g-json').onchange=function(){var f=this.files[0];if(!f)return;f.text().then(function(t){post('google-file',{json:t},'m-google',null);});};
 $('g-b').onclick=function(){post('google',{ads:$('g-ads').checked,ga4:$('g-ga4').checked,sheets:$('g-sheets').checked},'m-google',this);};
+$('test-b').onclick=function(){var b=this;b.disabled=true;say('m-test',T.testing,true);['meta','google','respondio'].forEach(function(k){say('r-'+k,'',true);});
+  fetch(base+'/test',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({client:cl()})})
+  .then(function(r){return r.json();}).then(function(d){say('m-test',d.message||'',d.ok);
+    Object.keys(d.results||{}).forEach(function(k){var x=d.results[k],m=$('r-'+k);
+      m.textContent=(x.warn?T.t_warn:x.ok?T.t_ok:T.t_bad)+' · '+x.message;m.className='msg '+(x.warn?'warn':x.ok?'ok':'bad');});})
+  .catch(function(e){say('m-test',String(e),false);}).finally(function(){b.disabled=false;});};
 $('done-b').onclick=function(){post('done',{},'m-done',this);};
 load();
 })();

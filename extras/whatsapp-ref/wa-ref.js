@@ -21,10 +21,14 @@
   IDS.forEach(function (k) { var x = q.get(k); if (x) { got[k] = x.slice(0, 300); any = true; } });
   if (any) store(got);
 
-  function code() {
-    var b = new Uint8Array(5), s = "";
+  // First letter says where the visit came from: "G" = a Google Ads click id is on record
+  // (gclid/gbraid/wbraid, last 90 days); any other first letter = no ad click.
+  var NOG = ABC.replace("G", "");
+  function code(ads) {
+    var b = new Uint8Array(5);
     (window.crypto || window.msCrypto).getRandomValues(b);
-    for (var i = 0; i < 5; i++) s += ABC[b[i] % ABC.length];
+    var s = ads ? "G" : NOG[b[0] % NOG.length];
+    for (var i = 1; i < 5; i++) s += ABC[b[i] % ABC.length];
     return s;
   }
 
@@ -38,14 +42,14 @@
       a.setAttribute("href", to);
     }
     if (!WA.test(a.getAttribute("href"))) return;
-    var ref = code(), u;
+    var c = load() || {}, ref = code(!!(c.gclid || c.gbraid || c.wbraid)), u;
     try { u = new URL(a.href); } catch (e) { return; }
     var text = (u.searchParams.get("text") || "").replace(TAG, "");
     u.searchParams.delete("text");
     // %20, not "+": WhatsApp does not read "+" as a space everywhere
     a.href = u.protocol + "//" + u.host + u.pathname + (u.search ? u.search + "&" : "?") + "text=" +
       encodeURIComponent((text ? text + " " : "") + "(ref " + ref + ")") + u.hash;  // followed after this handler
-    var c = load() || {}, row = { ref: ref, page: location.pathname };
+    var row = { ref: ref, page: location.pathname };
     IDS.forEach(function (k) { row[k] = c[k] || ""; });
     row.landing = c.landing || "";
     if (cfg.endpoint) {

@@ -36,6 +36,8 @@ No viaja ningún dato personal: solo el código, los ids de clic, las UTM y la r
    Los botones que abren WhatsApp con JavaScript (sin `<a href>`) no se ven: conviértelos en links.
 4. **CRM (ejemplo Respond.io).** Un flujo al abrirse la conversación guarda
    `{{$conversation.first_incoming_message}}` en un campo del contacto si contiene `ref `.
+   Si contiene `(ref G`, la visita traía un clic de Google Ads (gclid, gbraid o wbraid de los
+   últimos 90 días): ponle una etiqueta, por ejemplo «Google Ads». Los demás códigos nunca empiezan con G.
    Otro flujo, al pasar a la etapa de agendado, agrega una fila a `Agendados` con fecha,
    id del contacto, ese campo y la etapa.
 5. **Google Ads.** Objetivos → Conversiones → nueva acción de **importación** (clics, otras fuentes
@@ -51,7 +53,7 @@ usa un clic real.
 
 ## Límites
 
-- Si el paciente borra el `(ref …)` del mensaje, ese contacto queda sin rastro.
+- Si la persona borra el `(ref …)` del mensaje, ese contacto queda sin rastro.
 - iPhone: a veces Google manda `gbraid`/`wbraid` en lugar de `gclid`. Se guardan en `Clics`, pero la
   subida desde Sheets solo usa `gclid`.
 - El clic y la conversión deben estar a menos de 90 días.

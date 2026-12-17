@@ -30,6 +30,9 @@ No viaja ningún dato personal: solo el código, los ids de clic, las UTM y la r
 3. **Web.** Antes del script:
    `<script>window.WAREF={endpoint:"https://script.google.com/macros/s/…/exec"}</script>`
    Funciona con links `wa.me`, `api.whatsapp.com`, `web.whatsapp.com` y `whatsapp://`.
+   Los links cortos (`wa.link/…`) redirigen y el código no viaja en ellos: agrega cada uno con su
+   destino real en `WAREF.links`, por ejemplo `links:{"wa.link/abc123":"https://api.whatsapp.com/send?phone=…&text=…"}`
+   (el destino es la dirección que queda en el navegador al abrir el link corto).
    Los botones que abren WhatsApp con JavaScript (sin `<a href>`) no se ven: conviértelos en links.
 4. **CRM (ejemplo Respond.io).** Un flujo al abrirse la conversación guarda
    `{{$conversation.first_incoming_message}}` en un campo del contacto si contiene `ref `.

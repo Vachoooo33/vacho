@@ -2,6 +2,8 @@
    the visitor. Each click on a WhatsApp link gets a short code, e.g. "(ref K7P2Q)", added to the
    pre-filled message, and the pair code <-> gclid/UTM is sent to your logger (Apps Script, Code.gs).
    Config, before this script:  <script>window.WAREF={endpoint:"https://script.google.com/macros/s/…/exec"}</script>
+   Short links (wa.link/…) redirect elsewhere, so the code can't ride on them: map each one to its
+   real target in WAREF.links, e.g. links:{"wa.link/abc123":"https://api.whatsapp.com/send?phone=…&text=…"}.
    No personal data is read or sent: only the code, click ids, UTM tags and the page path. */
 (function () {
   var cfg = window.WAREF || {}, KEY = "waref_click", DAYS = 90;
@@ -28,7 +30,14 @@
 
   document.addEventListener("click", function (ev) {
     var a = ev.target && ev.target.closest ? ev.target.closest("a[href]") : null;
-    if (!a || !WA.test(a.getAttribute("href"))) return;
+    if (!a) return;
+    var h = a.getAttribute("href") || "";
+    if (/^https?:\/\/wa\.link\//i.test(h)) {  // short link: swap in its real target, if mapped
+      var to = (cfg.links || {})[h.replace(/^https?:\/\//i, "").replace(/\/+$/, "").toLowerCase()];
+      if (!to) return;
+      a.setAttribute("href", to);
+    }
+    if (!WA.test(a.getAttribute("href"))) return;
     var ref = code(), u;
     try { u = new URL(a.href); } catch (e) { return; }
     var text = (u.searchParams.get("text") || "").replace(TAG, "");

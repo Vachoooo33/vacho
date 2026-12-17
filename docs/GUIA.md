@@ -98,6 +98,8 @@ El nombre del archivo es el nombre del cliente (`client="tienda_demo"` en las to
 
 Si manejas un solo cliente, puedes poner las credenciales directamente en `.env` y no crear la carpeta `clients/`.
 
+> **Desde la 0.58, pega las claves con `vacho conectar`:** abre una página local en tu navegador donde pegas el token de Meta, el de Respond.io, el archivo de la app de Google y los IDs de GA4 y Google Ads. Vacho prueba cada uno con la plataforma y lo guarda en `clients/<cliente>.env` (Google: en el `.env` raíz, como `google-auth`), sin mostrarlo de vuelta. Rechaza tokens de Meta con `ads_management`. Los pasos de abajo siguen siendo cómo **crear** cada clave.
+
 ### 4. Meta Marketing API
 
 1. Entra a [developers.facebook.com](https://developers.facebook.com), crea una app de tipo **Business** y agrega el producto **Marketing API**.

@@ -32,6 +32,7 @@
                                                    Google lab: campaign type x bidding on a Google TEST account
     vacho update [--canal|--channel estable|beta] [--version X.Y.Z] [--dry-run]
                                                    plugin + terminal command + daily task, in one go
+    vacho conectar [--client <name>] [--lang es|en] [--no-browser]   (keys go in a local page, not the chat)
     vacho google-auth [--oauth-file secrets/google-oauth-client.json] [--mcc 123-456-7890]
 
 Without --client, sync runs for every configured client.
@@ -285,6 +286,12 @@ def run(argv: list[str]) -> int:
     up.add_argument("--version", dest="to_version", metavar="X.Y.Z", default=None,
                     help="Go back to (or install) this exact version, e.g. 0.43.1; only this run (from 0.38.0)")
     up.add_argument("--dry-run", action="store_true", help="Show what would run, change nothing")
+    cn = sub.add_parser("conectar",
+                        help="Connect Meta, Google and Respond.io in a local browser page (keys never go to the chat)")
+    cn.add_argument("--client", default=None, help="Client profile to fill (it can also be created on the page)")
+    cn.add_argument("--lang", choices=["es", "en"], default="es")
+    cn.add_argument("--port", type=int, default=0, help="Local port (default: any free one)")
+    cn.add_argument("--no-browser", action="store_true", help="Only print the address, do not open the browser")
     ga = sub.add_parser("google-auth", help="Authorise Google (Ads, GA4, Sheets) once (saves to .env, prints no secret)")
     ga.add_argument("--oauth-file", default="secrets/google-oauth-client.json")
     ga.add_argument("--mcc", help="Your manager account id; saved as GOOGLE_ADS_LOGIN_CUSTOMER_ID")
@@ -294,6 +301,10 @@ def run(argv: list[str]) -> int:
 
     reg = Registry()
     try:
+        if a.cmd == "conectar":
+            from .connect import serve
+            _print(serve(reg.configs.root, a.client, a.lang, a.port, open_browser=not a.no_browser))
+            return 0
         if a.cmd == "google-auth":
             from .google_auth import authorize
             _print(authorize(reg.configs.root.resolve(), a.oauth_file, a.mcc, only=a.only))

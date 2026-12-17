@@ -69,10 +69,10 @@ def first_steps(configs: ClientConfigs, coverage: list[dict] | None, schedule_ti
             per_client[name] = {k: False for k in PLATFORMS}
     any_conn = {n: [k for k, ok in c.items() if ok] for n, c in per_client.items()}
     steps.append(_step("cliente", bool(clients) or bool(any_conn.get("default")), "Un cliente configurado (clients/<nombre>.env)",
-                       "En /vacho:setup, dile el nombre del cliente: crea su perfil.",
+                       "En /vacho:setup dile el nombre del cliente, o créalo en `vacho conectar`.",
                        detail=clients or None))
     steps.append(_step("cuentas", any(any_conn.values()), "Al menos una cuenta conectada (Meta, Google Ads, GA4 o CRM)",
-                       "Sigue /vacho:setup o docs/CONECTAR.md: credenciales de solo lectura, nunca en el chat.",
+                       "Corre `vacho conectar`: una página en tu navegador donde pegas cada clave de solo lectura, se prueba y se guarda (nunca en el chat). Cómo crear cada clave: docs/CONECTAR.md.",
                        detail={n: c for n, c in per_client.items()} or None))
 
     synced = {}

@@ -21,7 +21,19 @@ Los menús de Meta y Google cambian de nombre seguido. Si un botón no se llama 
 - **Solo cuentas tuyas o de clientes que te autorizaron.** No conectes cuentas de tu empleador sin su permiso.
 - **Regla de oro: los tokens van en tu archivo, nunca en el chat.** Ni con Claude, ni por WhatsApp, ni en una captura. Si uno se filtra, genéralo de nuevo ese mismo día.
 
-### Dónde pegar las credenciales
+### La forma fácil: `vacho conectar` (desde la 0.58)
+
+Pídele a Claude «abre vacho conectar» o corre en tu carpeta de Vacho:
+
+```bash
+vacho conectar
+```
+
+Se abre una página en tu navegador (solo funciona en tu computadora). Ahí eliges o creas el cliente y pegas cada clave: Vacho la prueba con la plataforma, te dice el nombre de la cuenta que encontró y la guarda en el archivo del cliente. Nunca la muestra de vuelta. Para Google, sube el archivo de la app de Google (la parte 2 de esta guía, o te lo da tu agencia) y toca «Conectar Google». Cuando termines, toca «Listo».
+
+Las partes de abajo siguen sirviendo para **crear** cada clave; `vacho conectar` es el lugar para **pegarla**. Si prefieres editar el archivo a mano, sigue leyendo.
+
+### Dónde pegar las credenciales (a mano)
 
 En tu carpeta de Vacho (Windows: `Documentos\vacho`; Mac y Linux: `~/Documents/vacho` o `~/vacho`) está `clients/<tu-cliente>.env`. Ábrelo así:
 

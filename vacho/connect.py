@@ -1,0 +1,503 @@
+"""`vacho conectar`: connect the accounts in one local browser page, without pasting keys into a chat.
+
+Decisions:
+- A small web server on 127.0.0.1 only, with a random key in every path: other sites and other
+  people on the network cannot reach it, and a page from another site cannot post to it (the key,
+  the Host and the Origin are all checked).
+- Keys go from the page straight into the .env files, the same ones `/vacho:setup` uses. The page and
+  this command never show a key back: only whether it is saved and what the platform answered
+  (account name, currency), so nothing ends up in a terminal log or in a chat with Claude.
+- Every key is tried before it is saved. A Meta token that can change campaigns (ads_management) is
+  refused: Vacho reads with a read-only token, and changes go through a separate token.
+- Google uses the same login as `vacho google-auth` (a browser tab opens on Google's own page).
+- It stops when the person clicks «Listo» or after 20 minutes without use.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import secrets
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Callable
+from urllib.parse import parse_qs
+
+from .config import CLIENT_RE, ClientConfigs, env_values
+from .errors import VachoError
+from .google_auth import authorize, read_oauth_client, upsert_env
+
+OAUTH_FILE = "secrets/google-oauth-client.json"
+IDLE_SECONDS = 20 * 60
+MAX_BODY = 64 * 1024
+TOKEN_RE = re.compile(r"^[A-Za-z0-9_.\-|=:+/]{20,600}$")
+
+# Where each key is created (also in docs/CONECTAR.md).
+LINKS = {
+    "meta": "https://business.facebook.com/latest/settings/system_users",
+    "respondio": "https://app.respond.io/space/settings/integrations/developer-api",
+    "ga4": "https://analytics.google.com/analytics/web/#/a/admin",
+    "ads": "https://ads.google.com/aw/overview",
+}
+
+
+class ConnectError(Exception):
+    """A message for the person, in their language (already translated)."""
+
+
+# ---------------------------------------------------------------- checks (real calls, injectable)
+
+def check_meta(token: str, account: str, app_secret: str | None = None, version: str = "v24.0") -> dict:
+    """Reads the ad account's name with the token; refuses tokens that can change campaigns."""
+    from .sources.meta_http import MetaReadClient
+    c = MetaReadClient(token, app_secret, version)
+    info = c.get(f"act_{account}", {"fields": "name,currency"})
+    perms = None
+    try:
+        perms = {p.get("permission") for p in c.get("me/permissions").get("data", [])
+                 if p.get("status") == "granted"}
+    except Exception:  # some system-user tokens cannot list their permissions; the account read is enough
+        perms = None
+    return {"name": info.get("name") or f"act_{account}", "currency": info.get("currency"),
+            "can_write": bool(perms and "ads_management" in perms)}
+
+
+def check_respondio(token: str) -> dict:
+    from .sources.crm import RespondioSource
+    users = RespondioSource(token).users()
+    return {"users": len(users)}
+
+
+# ---------------------------------------------------------------- texts
+
+T = {
+    "es": {
+        "title": "Conectar cuentas", "lead": "Pega aquí tus claves: van directo a tu computadora, no al chat.",
+        "client": "Cliente", "new_client": "Nuevo cliente (nombre corto: minúsculas, números, _ o -)",
+        "create": "Crear", "saved": "Guardado", "missing": "Falta", "save": "Probar y guardar",
+        "meta_h": "Meta Ads", "meta_p": "Token de solo lectura (permiso ads_read) y el ID de la cuenta publicitaria.",
+        "meta_token": "Token", "meta_account": "ID de la cuenta publicitaria (act_… o solo números)",
+        "google_h": "Google Ads y GA4", "google_p": "Inicia sesión con tu correo de Google: se abre la página de Google en otra pestaña.",
+        "google_file": "Archivo de la app de Google (.json)", "google_file_p": "Te lo da tu agencia, o lo creas con la guía docs/CONECTAR.md.",
+        "google_login": "Conectar Google", "google_wait": "Esperando a Google en la otra pestaña…",
+        "google_ok": "Google conectado", "ga4": "ID de la propiedad de GA4 (solo números)",
+        "ads": "ID de la cuenta de Google Ads (123-456-7890)",
+        "scopes": "Permisos", "s_ads": "Google Ads", "s_ga4": "GA4", "s_sheets": "Hoja de resultados (Sheets)",
+        "rio_h": "Respond.io", "rio_p": "Token de la Developer API. Vacho solo lee contactos y etapas.",
+        "rio_token": "Token", "where": "Dónde se saca", "done": "Listo, cerrar",
+        "closed": "Listo. Puedes cerrar esta pestaña y volver a Claude.",
+        "e_client": "Elige o crea un cliente primero.", "e_name": "Nombre no válido: usa minúsculas, números, _ o -.",
+        "e_token": "Eso no parece un token: revisa que lo copiaste completo.",
+        "e_account": "El ID de la cuenta son solo números (con o sin act_).",
+        "e_write": "Este token puede cambiar campañas (ads_management). Vacho necesita uno solo de lectura (ads_read): genera otro.",
+        "e_meta": "Meta no aceptó el token o la cuenta", "e_rio": "Respond.io no aceptó el token",
+        "e_file": "Ese archivo no es el de una app de escritorio de Google", "e_ids": "Revisa los números: solo dígitos.",
+        "e_google": "Google no terminó la conexión", "e_busy": "Ya hay una conexión con Google en curso.",
+        "ok_meta": "Cuenta «{name}» ({currency}) conectada.", "ok_rio": "Respond.io conectado ({users} usuarios en el espacio).",
+        "ok_ids": "Guardado.", "ok_file": "Archivo de la app guardado.", "save_ids": "Guardar",
+    },
+    "en": {
+        "title": "Connect accounts", "lead": "Paste your keys here: they go straight to your computer, not to the chat.",
+        "client": "Client", "new_client": "New client (short name: lowercase, numbers, _ or -)",
+        "create": "Create", "saved": "Saved", "missing": "Missing", "save": "Test and save",
+        "meta_h": "Meta Ads", "meta_p": "A read-only token (ads_read permission) and the ad account ID.",
+        "meta_token": "Token", "meta_account": "Ad account ID (act_… or just the numbers)",
+        "google_h": "Google Ads and GA4", "google_p": "Sign in with your Google account: Google's page opens in another tab.",
+        "google_file": "Google app file (.json)", "google_file_p": "Your agency gives it to you, or you create it with docs/CONECTAR.md.",
+        "google_login": "Connect Google", "google_wait": "Waiting for Google in the other tab…",
+        "google_ok": "Google connected", "ga4": "GA4 property ID (numbers only)",
+        "ads": "Google Ads account ID (123-456-7890)",
+        "scopes": "Permissions", "s_ads": "Google Ads", "s_ga4": "GA4", "s_sheets": "Results sheet (Sheets)",
+        "rio_h": "Respond.io", "rio_p": "Developer API token. Vacho only reads contacts and stages.",
+        "rio_token": "Token", "where": "Where to get it", "done": "Done, close",
+        "closed": "Done. You can close this tab and go back to Claude.",
+        "e_client": "Choose or create a client first.", "e_name": "Invalid name: use lowercase, numbers, _ or -.",
+        "e_token": "That doesn't look like a token: check you copied all of it.",
+        "e_account": "The account ID is just numbers (with or without act_).",
+        "e_write": "This token can change campaigns (ads_management). Vacho needs a read-only one (ads_read): create another.",
+        "e_meta": "Meta did not accept the token or the account", "e_rio": "Respond.io did not accept the token",
+        "e_file": "That file is not a Google desktop app file", "e_ids": "Check the numbers: digits only.",
+        "e_google": "Google did not finish the connection", "e_busy": "A Google connection is already running.",
+        "ok_meta": "Account «{name}» ({currency}) connected.", "ok_rio": "Respond.io connected ({users} users in the space).",
+        "ok_ids": "Saved.", "ok_file": "App file saved.", "save_ids": "Save",
+    },
+}
+
+
+def _private(path: Path) -> None:
+    if os.name != "nt":
+        try:
+            path.chmod(0o600)
+        except OSError:
+            pass
+
+
+def _clean_err(exc: Exception) -> str:
+    """The platform's reason, without anything that looks like a key."""
+    msg = str(getattr(exc, "message", None) or exc)
+    msg = re.sub(r"[A-Za-z0-9_\-]{30,}", "…", msg)
+    return msg[:240]
+
+
+# ---------------------------------------------------------------- the app (no sockets: easy to test)
+
+class ConnectApp:
+    def __init__(self, root: Path, lang: str = "es", client: str | None = None,
+                 meta_check: Callable = check_meta, respondio_check: Callable = check_respondio,
+                 google_login: Callable | None = None, key: str | None = None):
+        self.root = Path(root).resolve()
+        self.lang = lang if lang in T else "es"
+        self.t = T[self.lang]
+        self.key = key or secrets.token_urlsafe(24)
+        self.client = client
+        self.meta_check, self.respondio_check = meta_check, respondio_check
+        self.google_login = google_login or (lambda only: authorize(self.root, OAUTH_FILE, None, only=only))
+        self.google = {"state": "idle", "error": None}
+        self.done = threading.Event()
+        self.touched = time.monotonic()
+        self._lock = threading.Lock()
+
+    # --- helpers
+    def _configs(self) -> ClientConfigs:
+        return ClientConfigs(self.root)
+
+    def _client_file(self, name: str) -> Path:
+        return self._configs().clients_dir / f"{name}.env"
+
+    def _need_client(self, name: str | None) -> str:
+        name = (name or self.client or "").strip().lower()
+        if not name or not CLIENT_RE.match(name) or not self._client_file(name).is_file():
+            raise ConnectError(self.t["e_client"])
+        self.client = name
+        return name
+
+    def _save(self, path: Path, values: dict[str, str]) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with self._lock:
+            upsert_env(path, values)
+        _private(path)
+
+    # --- state (booleans and names only, never a key)
+    def state(self) -> dict:
+        cfg = self._configs()
+        clients = cfg.list_clients()
+        name = self.client if self.client in clients else (clients[0] if len(clients) == 1 else None)
+        self.client = name
+        root_env = env_values(self.root / ".env")
+        out = {"clients": clients, "client": name, "google": dict(self.google),
+               "google_file": (self.root / OAUTH_FILE).is_file(),
+               "google_login": bool(root_env.get("GOOGLE_ADS_REFRESH_TOKEN")),
+               "links": LINKS}
+        if name:
+            v = env_values(self._client_file(name))
+            out["status"] = {
+                "meta": bool(v.get("META_ACCESS_TOKEN") and v.get("META_AD_ACCOUNT_ID")),
+                "respondio": bool(v.get("RESPONDIO_API_TOKEN")),
+                "ga4": bool(v.get("GA4_PROPERTY_ID")),
+                "ads": bool(v.get("GOOGLE_ADS_CUSTOMER_ID")),
+                "sheet": bool(v.get("CRM_SHEET_ID")),
+            }
+        return out
+
+    # --- actions
+    def new_client(self, body: dict) -> dict:
+        name = str(body.get("name") or "").strip().lower()
+        if not CLIENT_RE.match(name) or name == "default":
+            raise ConnectError(self.t["e_name"])
+        path = self._client_file(name)
+        if not path.is_file():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("# Perfil creado con `vacho conectar`. Todas las opciones: clients/_template.env.example\n",
+                            encoding="utf-8")
+            _private(path)
+        self.client = name
+        return {"ok": True}
+
+    def meta(self, body: dict) -> dict:
+        name = self._need_client(body.get("client"))
+        token = str(body.get("token") or "").strip()
+        account = re.sub(r"^act_", "", str(body.get("account") or "").strip())
+        if not TOKEN_RE.match(token):
+            raise ConnectError(self.t["e_token"])
+        if not account.isdigit():
+            raise ConnectError(self.t["e_account"])
+        s = self._configs().base
+        try:
+            info = self.meta_check(token, account, s.get("META_APP_SECRET") or None,
+                                   s.get("META_API_VERSION") or "v24.0")
+        except Exception as exc:
+            raise ConnectError(f"{self.t['e_meta']}: {_clean_err(exc)}") from None
+        if info.get("can_write"):
+            raise ConnectError(self.t["e_write"])
+        self._save(self._client_file(name), {"META_ACCESS_TOKEN": token, "META_AD_ACCOUNT_ID": account})
+        return {"ok": True, "message": self.t["ok_meta"].format(name=info.get("name"),
+                                                                currency=info.get("currency") or "—")}
+
+    def respondio(self, body: dict) -> dict:
+        name = self._need_client(body.get("client"))
+        token = str(body.get("token") or "").strip()
+        if not TOKEN_RE.match(token):
+            raise ConnectError(self.t["e_token"])
+        try:
+            info = self.respondio_check(token)
+        except Exception as exc:
+            raise ConnectError(f"{self.t['e_rio']}: {_clean_err(exc)}") from None
+        self._save(self._client_file(name), {"RESPONDIO_API_TOKEN": token})
+        return {"ok": True, "message": self.t["ok_rio"].format(users=info.get("users", "?"))}
+
+    def google_file(self, body: dict) -> dict:
+        text = str(body.get("json") or "")
+        if len(text) > 20000:
+            raise ConnectError(self.t["e_file"])
+        path = self.root / OAUTH_FILE
+        tmp = path.with_suffix(".tmp")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp.write_text(text, encoding="utf-8")
+        try:
+            read_oauth_client(tmp)
+        except Exception:
+            tmp.unlink(missing_ok=True)
+            raise ConnectError(self.t["e_file"]) from None
+        tmp.replace(path)
+        _private(path)
+        return {"ok": True, "message": self.t["ok_file"]}
+
+    def google_start(self, body: dict) -> dict:
+        only = ",".join(k for k in ("ads", "ga4", "sheets") if body.get(k)) or "ads,ga4"
+        if not (self.root / OAUTH_FILE).is_file():
+            raise ConnectError(self.t["e_file"])
+        with self._lock:
+            if self.google["state"] == "waiting":
+                raise ConnectError(self.t["e_busy"])
+            self.google = {"state": "waiting", "error": None}
+
+        def run():
+            try:
+                self.google_login(only)
+                self.google = {"state": "ok", "error": None}
+            except Exception as exc:
+                self.google = {"state": "error", "error": f"{self.t['e_google']}: {_clean_err(exc)}"}
+        threading.Thread(target=run, daemon=True).start()
+        return {"ok": True, "message": self.t["google_wait"]}
+
+    def google_ids(self, body: dict) -> dict:
+        name = self._need_client(body.get("client"))
+        ga4 = str(body.get("ga4") or "").strip()
+        ads = re.sub(r"[\s-]", "", str(body.get("ads") or ""))
+        if (ga4 and not ga4.isdigit()) or (ads and not ads.isdigit()) or not (ga4 or ads):
+            raise ConnectError(self.t["e_ids"])
+        values = {}
+        if ga4:
+            values["GA4_PROPERTY_ID"] = ga4
+        if ads:
+            values["GOOGLE_ADS_CUSTOMER_ID"] = ads
+        self._save(self._client_file(name), values)
+        return {"ok": True, "message": self.t["ok_ids"]}
+
+    # --- HTTP, as a pure function
+    def handle(self, method: str, path: str, headers: dict, body: bytes, port: int) -> tuple[int, str, bytes]:
+        self.touched = time.monotonic()
+        hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
+        if (headers.get("host") or "").lower() not in hosts:
+            return 403, "text/plain", b"forbidden"
+        parts = path.split("?")[0].strip("/").split("/")
+        if not parts or not secrets.compare_digest(parts[0].encode(), self.key.encode()):
+            return 404, "text/plain", b"not found"
+        action = parts[1] if len(parts) > 1 else ""
+        if method == "GET" and action == "":
+            return 200, "text/html; charset=utf-8", page(self.t, self.lang).encode()
+        if method == "GET" and action == "state":
+            want = (parse_qs(path.split("?", 1)[1]).get("client") or [""])[0] if "?" in path else ""
+            if want and CLIENT_RE.match(want) and self._client_file(want).is_file():
+                self.client = want
+            return 200, "application/json", json.dumps(self.state()).encode()
+        if method != "POST":
+            return 405, "text/plain", b"method not allowed"
+        origin = headers.get("origin")
+        if origin and origin.lower() not in {f"http://{h}" for h in hosts}:
+            return 403, "text/plain", b"forbidden"
+        if "application/json" not in (headers.get("content-type") or ""):
+            return 415, "text/plain", b"json only"
+        if len(body) > MAX_BODY:
+            return 413, "text/plain", b"too large"
+        try:
+            data = json.loads(body or b"{}")
+            if not isinstance(data, dict):
+                raise ValueError
+        except ValueError:
+            return 400, "text/plain", b"bad json"
+        routes = {"client": self.new_client, "meta": self.meta, "respondio": self.respondio,
+                  "google-file": self.google_file, "google": self.google_start, "google-ids": self.google_ids}
+        if action == "done":
+            self.done.set()
+            return 200, "application/json", json.dumps({"ok": True, "message": self.t["closed"]}).encode()
+        if action not in routes:
+            return 404, "text/plain", b"not found"
+        try:
+            out = routes[action](data)
+            return 200, "application/json", json.dumps(out).encode()
+        except ConnectError as exc:
+            return 400, "application/json", json.dumps({"ok": False, "message": str(exc)}).encode()
+        except VachoError as exc:
+            return 400, "application/json", json.dumps({"ok": False, "message": _clean_err(exc)}).encode()
+
+
+# ---------------------------------------------------------------- page
+
+def page(t: dict, lang: str) -> str:
+    texts = json.dumps(t, ensure_ascii=False).replace("</", "<\\/")
+    return PAGE.replace("{{lang}}", lang).replace("{{title}}", t["title"]).replace("{{T}}", texts)
+
+
+PAGE = r"""<!DOCTYPE html>
+<html lang="{{lang}}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer"><title>Vacho · {{title}}</title>
+<style>
+:root{--ink:#F2EFE8;--bg:#0F0F0F;--olive:#4D6040;--olive2:#8FA67A;--muted:#A6A29A;--line:#2A2A2A;--bad:#E0907A}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif}
+main{max-width:720px;margin:0 auto;padding:32px 20px 64px}
+h1,h2{font-family:"Barlow Condensed","Arial Narrow",sans-serif;text-transform:uppercase;margin:0}
+h1{font-size:44px;line-height:1}h1 em{color:var(--olive2);font-style:normal}h2{font-size:24px}
+.k{font:12px/1.4 "JetBrains Mono",ui-monospace,monospace;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+.lead{color:var(--muted);margin:8px 0 24px}
+section{border:1px solid var(--line);padding:20px;margin:0 0 16px}
+.top{display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap}
+.st{font:12px "JetBrains Mono",monospace;letter-spacing:.08em;text-transform:uppercase;padding:2px 8px;border:1px solid var(--line);color:var(--muted)}
+.st.on{border-color:var(--olive2);color:var(--olive2)}
+p{margin:8px 0}label{display:block;margin:12px 0 4px;font-size:14px;color:var(--muted)}
+input[type=text],input[type=password],select{width:100%;min-height:44px;padding:10px 12px;background:#161616;color:var(--ink);border:1px solid var(--line);font:inherit}
+input:focus-visible,select:focus-visible,button:focus-visible,a:focus-visible{outline:2px solid var(--olive2);outline-offset:2px}
+button{min-height:44px;padding:10px 16px;margin-top:12px;border:1px solid var(--ink);background:var(--ink);color:var(--bg);font:13px "JetBrains Mono",monospace;letter-spacing:.1em;text-transform:uppercase;cursor:pointer}
+button.ghost{background:transparent;color:var(--ink)}button:disabled{opacity:.5;cursor:wait}
+a{color:var(--olive2)}.row{display:flex;gap:16px;flex-wrap:wrap}.row label{display:flex;gap:6px;align-items:center;margin:8px 0;color:var(--ink)}
+.msg{min-height:1.5em;font-size:14px}.msg.ok{color:var(--olive2)}.msg.bad{color:var(--bad)}
+.end{display:flex;justify-content:flex-end}
+</style></head><body><main>
+<p class="k">Vacho</p><h1><em>Vacho</em> · <span data-t="title"></span></h1><p class="lead" data-t="lead"></p>
+
+<section><div class="top"><h2 data-t="client"></h2></div>
+<label for="client" data-t="client"></label><select id="client"></select>
+<label for="newc" data-t="new_client"></label><input id="newc" type="text" autocomplete="off" spellcheck="false">
+<button class="ghost" id="newc-b" data-t="create"></button><p class="msg" id="m-client" role="status"></p></section>
+
+<section id="s-meta"><div class="top"><h2 data-t="meta_h"></h2><span class="st" data-st="meta"></span></div>
+<p data-t="meta_p"></p><p><a data-link="meta" target="_blank" rel="noopener" data-t="where"></a></p>
+<label for="meta-token" data-t="meta_token"></label><input id="meta-token" type="password" autocomplete="off">
+<label for="meta-acc" data-t="meta_account"></label><input id="meta-acc" type="text" autocomplete="off" inputmode="numeric">
+<button id="meta-b" data-t="save"></button><p class="msg" id="m-meta" role="status"></p></section>
+
+<section id="s-google"><div class="top"><h2 data-t="google_h"></h2><span class="st" data-st="google"></span></div>
+<p data-t="google_p"></p>
+<div id="g-file"><label for="g-json" data-t="google_file"></label><p class="k" data-t="google_file_p"></p><input id="g-json" type="file" accept=".json,application/json"></div>
+<fieldset style="border:0;padding:0;margin:8px 0"><legend class="k" data-t="scopes"></legend><div class="row">
+<label><input type="checkbox" id="g-ads" checked> <span data-t="s_ads"></span></label>
+<label><input type="checkbox" id="g-ga4" checked> <span data-t="s_ga4"></span></label>
+<label><input type="checkbox" id="g-sheets"> <span data-t="s_sheets"></span></label></div></fieldset>
+<button id="g-b" data-t="google_login"></button><p class="msg" id="m-google" role="status"></p>
+<label for="ga4" data-t="ga4"></label><input id="ga4" type="text" inputmode="numeric" autocomplete="off">
+<label for="ads" data-t="ads"></label><input id="ads" type="text" inputmode="numeric" autocomplete="off">
+<button class="ghost" id="ids-b" data-t="save_ids"></button><p class="msg" id="m-ids" role="status"></p></section>
+
+<section id="s-rio"><div class="top"><h2 data-t="rio_h"></h2><span class="st" data-st="respondio"></span></div>
+<p data-t="rio_p"></p><p><a data-link="respondio" target="_blank" rel="noopener" data-t="where"></a></p>
+<label for="rio-token" data-t="rio_token"></label><input id="rio-token" type="password" autocomplete="off">
+<button id="rio-b" data-t="save"></button><p class="msg" id="m-rio" role="status"></p></section>
+
+<div class="end"><button class="ghost" id="done-b" data-t="done"></button></div><p class="msg ok" id="m-done" role="status"></p>
+</main>
+<script>
+(function(){
+var T={{T}}, base=location.pathname.replace(/\/$/,''), S={};
+document.querySelectorAll('[data-t]').forEach(function(e){e.textContent=T[e.getAttribute('data-t')]||'';});
+function $(id){return document.getElementById(id);}
+function say(id,txt,ok){var m=$(id);m.textContent=txt||'';m.className='msg '+(ok?'ok':'bad');}
+function post(a,body,msg,btn,after){if(btn)btn.disabled=true;
+  fetch(base+'/'+a,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
+  .then(function(r){return r.json().catch(function(){return {ok:false,message:r.status+''};});})
+  .then(function(d){say(msg,d.message||'',d.ok);if(d.ok&&after)after();load();})
+  .catch(function(e){say(msg,String(e),false);}).finally(function(){if(btn)btn.disabled=false;});}
+function cl(){return $('client').value;}
+function st(k,on){var e=document.querySelector('[data-st="'+k+'"]');e.textContent=on?T.saved:T.missing;e.className='st'+(on?' on':'');}
+function load(){fetch(base+'/state'+(cl()?'?client='+encodeURIComponent(cl()):'')).then(function(r){return r.json();}).then(function(s){S=s;
+  var sel=$('client'),cur=sel.value||s.client;sel.innerHTML='';
+  s.clients.forEach(function(c){var o=document.createElement('option');o.value=c;o.textContent=c;sel.appendChild(o);});
+  if(cur&&s.clients.indexOf(cur)>=0)sel.value=cur;
+  var x=s.status||{};st('meta',x.meta);st('respondio',x.respondio);st('google',s.google_login&&(x.ga4||x.ads));
+  $('g-file').hidden=!!s.google_file;
+  document.querySelectorAll('[data-link]').forEach(function(a){a.href=s.links[a.getAttribute('data-link')];});
+  if(s.google.state==='waiting'){say('m-google',T.google_wait,true);setTimeout(load,2000);}
+  else if(s.google.state==='ok')say('m-google',T.google_ok,true);
+  else if(s.google.state==='error')say('m-google',s.google.error,false);
+});}
+$('client').onchange=load;
+$('newc-b').onclick=function(){post('client',{name:$('newc').value},'m-client',this,function(){$('client').value=$('newc').value.trim().toLowerCase();$('newc').value='';});};
+$('meta-b').onclick=function(){post('meta',{client:cl(),token:$('meta-token').value,account:$('meta-acc').value},'m-meta',this,function(){$('meta-token').value='';});};
+$('rio-b').onclick=function(){post('respondio',{client:cl(),token:$('rio-token').value},'m-rio',this,function(){$('rio-token').value='';});};
+$('ids-b').onclick=function(){post('google-ids',{client:cl(),ga4:$('ga4').value,ads:$('ads').value},'m-ids',this);};
+$('g-json').onchange=function(){var f=this.files[0];if(!f)return;f.text().then(function(t){post('google-file',{json:t},'m-google',null);});};
+$('g-b').onclick=function(){post('google',{ads:$('g-ads').checked,ga4:$('g-ga4').checked,sheets:$('g-sheets').checked},'m-google',this);};
+$('done-b').onclick=function(){post('done',{},'m-done',this);};
+load();
+})();
+</script></body></html>
+"""
+
+
+# ---------------------------------------------------------------- server
+
+def serve(root: Path, client: str | None = None, lang: str = "es", port: int = 0,
+          open_browser: bool = True, idle: int = IDLE_SECONDS, out=print) -> dict:
+    app = ConnectApp(root, lang, client)
+
+    class Handler(BaseHTTPRequestHandler):
+        def _go(self, method):
+            n = int(self.headers.get("Content-Length") or 0)
+            body = self.rfile.read(min(n, MAX_BODY + 1)) if n else b""
+            hdr = {k.lower(): v for k, v in self.headers.items()}
+            code, ctype, data = app.handle(method, self.path, hdr, body, self.server.server_address[1])
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Content-Security-Policy",
+                             "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; "
+                             "connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'")
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_GET(self):
+            self._go("GET")
+
+        def do_POST(self):
+            self._go("POST")
+
+        def log_message(self, *args):  # no request log: paths carry the key
+            pass
+
+    httpd = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    url = f"http://127.0.0.1:{httpd.server_address[1]}/{app.key}/"
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    out(("Abre esta dirección si no se abrió sola (solo funciona en esta computadora):\n" if lang == "es" else
+         "Open this address if it did not open by itself (it only works on this computer):\n") + url)
+    if open_browser:
+        import webbrowser
+        webbrowser.open(url)
+    try:
+        while not app.done.wait(1):
+            if time.monotonic() - app.touched > idle:
+                break
+    except KeyboardInterrupt:
+        pass
+    finally:
+        time.sleep(0.3)  # let the last answer reach the page
+        httpd.shutdown()
+        httpd.server_close()
+    st = app.state()
+    return {"ok": True, "client": st.get("client"), "status": st.get("status", {}),
+            "google_login": st["google_login"],
+            "next": ("Prueba con `vacho sync --client <cliente>` o pregúntale a Claude cómo van las campañas."
+                     if lang == "es" else
+                     "Try `vacho sync --client <client>` or ask Claude how the campaigns are doing.")}

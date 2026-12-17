@@ -37,6 +37,8 @@ Si esa carpeta es un repo de git, comprueba que `.env`, `clients/` y `data/` est
 
 Pregunta el nombre corto del cliente (minúsculas, números, `_` o `-`; por ejemplo `clinica_sur`). Copia `${CLAUDE_PLUGIN_ROOT}/clients/_template.env.example` a `${user_config.vacho_home}/clients/<cliente>.env` y pide al usuario que **lo abra y lo complete él mismo**. Explica qué va en cada bloque:
 
+**Para pegar las claves, ofrece `vacho conectar`** (0.58): abre en el navegador del usuario una página local donde pega cada clave; Vacho la prueba y la guarda en `clients/<cliente>.env` sin que pase por el chat. Con permiso, córrelo en segundo plano desde la carpeta de Vacho (`cd "${user_config.vacho_home}" && vacho conectar --client <cliente>`): queda abierto hasta que el usuario toca «Listo» (o 20 minutos sin uso) y al cerrar imprime qué quedó conectado (solo sí/no). Si la página no se abrió sola, dale la dirección que imprimió. Si el usuario prefiere editar el archivo, sigue como antes.
+
 Sigue `${CLAUDE_PLUGIN_ROOT}/docs/CONECTAR.md`: es la guía para quien conecta por primera vez, con cada clic. Ve en este orden y una parte a la vez; con solo Meta ya funciona:
 
 | Plataforma | Qué crear | Permiso mínimo |

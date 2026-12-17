@@ -1324,7 +1324,7 @@ def _root_env() -> dict:
         return {}
 
 
-CLI_COMMANDS = ("update", "lanzar", "sync", "atencion", "status", "export", "publish", "schedule", "google-auth", "freeroam", "backup",
+CLI_COMMANDS = ("update", "conectar", "lanzar", "sync", "atencion", "status", "export", "publish", "schedule", "google-auth", "freeroam", "backup",
                 "health", "parte", "notes", "informe", "presentacion", "contexto", "objetivos", "lab")
 
 

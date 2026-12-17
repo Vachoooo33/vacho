@@ -1,0 +1,50 @@
+/* Vacho · WhatsApp ref (Apache-2.0). Ties a WhatsApp click on your site to the ad click that brought
+   the visitor. Each click on a WhatsApp link gets a short code, e.g. "(ref K7P2Q)", added to the
+   pre-filled message, and the pair code <-> gclid/UTM is sent to your logger (Apps Script, Code.gs).
+   Config, before this script:  <script>window.WAREF={endpoint:"https://script.google.com/macros/s/…/exec"}</script>
+   No personal data is read or sent: only the code, click ids, UTM tags and the page path. */
+(function () {
+  var cfg = window.WAREF || {}, KEY = "waref_click", DAYS = 90;
+  var IDS = ["gclid", "gbraid", "wbraid", "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content"];
+  var WA = /^(https?:\/\/(wa\.me|api\.whatsapp\.com|web\.whatsapp\.com)\/|whatsapp:\/\/send)/i;
+  var ABC = "ABCDEFGHJKMNPQRSTUVWXYZ23456789", TAG = /\s*\(ref [A-Z0-9]{5}\)/g;
+
+  function store(v) { try { localStorage.setItem(KEY, JSON.stringify(v)); } catch (e) {} }
+  function load() {
+    try { var v = JSON.parse(localStorage.getItem(KEY) || "null");
+      return v && Date.now() - v.t < DAYS * 864e5 ? v : null; } catch (e) { return null; }
+  }
+  // last ad click wins, like Google Ads' own last-click
+  var q = new URLSearchParams(location.search), got = { t: Date.now(), landing: location.pathname }, any = false;
+  IDS.forEach(function (k) { var x = q.get(k); if (x) { got[k] = x.slice(0, 300); any = true; } });
+  if (any) store(got);
+
+  function code() {
+    var b = new Uint8Array(5), s = "";
+    (window.crypto || window.msCrypto).getRandomValues(b);
+    for (var i = 0; i < 5; i++) s += ABC[b[i] % ABC.length];
+    return s;
+  }
+
+  document.addEventListener("click", function (ev) {
+    var a = ev.target && ev.target.closest ? ev.target.closest("a[href]") : null;
+    if (!a || !WA.test(a.getAttribute("href"))) return;
+    var ref = code(), u;
+    try { u = new URL(a.href); } catch (e) { return; }
+    var text = (u.searchParams.get("text") || "").replace(TAG, "");
+    u.searchParams.delete("text");
+    // %20, not "+": WhatsApp does not read "+" as a space everywhere
+    a.href = u.protocol + "//" + u.host + u.pathname + (u.search ? u.search + "&" : "?") + "text=" +
+      encodeURIComponent((text ? text + " " : "") + "(ref " + ref + ")") + u.hash;  // followed after this handler
+    var c = load() || {}, row = { ref: ref, page: location.pathname };
+    IDS.forEach(function (k) { row[k] = c[k] || ""; });
+    row.landing = c.landing || "";
+    if (cfg.endpoint) {
+      var body = JSON.stringify(row);  // text/plain: no CORS preflight, Apps Script reads postData.contents
+      if (!(navigator.sendBeacon && navigator.sendBeacon(cfg.endpoint, new Blob([body], { type: "text/plain" })))) {
+        fetch(cfg.endpoint, { method: "POST", body: body, mode: "no-cors", keepalive: true }).catch(function () {});
+      }
+    }
+    (window.dataLayer = window.dataLayer || []).push({ event: "waref_click", waref: ref });
+  }, true);
+})();

@@ -124,6 +124,8 @@ T = {
         "t_meta_write": "Cuenta «{name}»: este token puede cambiar campañas. Cámbialo por uno solo de lectura (ads_read).",
         "t_google_ok": "El inicio de sesión de Google sigue vigente.", "t_rio_ok": "Responde ({users} usuarios en el espacio).",
         "t_none": "Nada guardado todavía.",
+        "in_use": "Ya en uso: {list}. Si desmarcas uno, esos clientes lo pierden al volver a conectar Google: el inicio de sesión es uno para todos.",
+        "in": "en",
     },
     "en": {
         "title": "Connect accounts", "lead": "Paste your keys here: they go straight to your computer, not to the chat.",
@@ -155,6 +157,8 @@ T = {
         "t_meta_write": "Account «{name}»: this token can change campaigns. Replace it with a read-only one (ads_read).",
         "t_google_ok": "The Google login is still valid.", "t_rio_ok": "It answers ({users} users in the space).",
         "t_none": "Nothing saved yet.",
+        "in_use": "Already in use: {list}. If you untick one, those clients lose it when you connect Google again: there is one login for all of them.",
+        "in": "for",
     },
 }
 
@@ -225,6 +229,15 @@ class ConnectApp:
                "google_file": (self.root / OAUTH_FILE).is_file(),
                "google_login": bool(root_env.get("GOOGLE_ADS_REFRESH_TOKEN")),
                "links": LINKS}
+        # one Google login serves every client: a new one replaces it with only the ticked scopes,
+        # so tick what any client already uses
+        in_use: dict[str, list[str]] = {"ads": [], "ga4": [], "sheets": []}
+        for c in clients:
+            cv = env_values(self._client_file(c))
+            for scope, key in (("ads", "GOOGLE_ADS_CUSTOMER_ID"), ("ga4", "GA4_PROPERTY_ID"), ("sheets", "CRM_SHEET_ID")):
+                if (cv.get(key) or "").strip():
+                    in_use[scope].append(c)
+        out["in_use"] = in_use
         if name:
             v = env_values(self._client_file(name))
             out["status"] = {
@@ -464,6 +477,7 @@ a{color:var(--olive2)}.row{display:flex;gap:16px;flex-wrap:wrap}.row label{displ
 <label><input type="checkbox" id="g-ads" checked> <span data-t="s_ads"></span></label>
 <label><input type="checkbox" id="g-ga4" checked> <span data-t="s_ga4"></span></label>
 <label><input type="checkbox" id="g-sheets"> <span data-t="s_sheets"></span></label></div></fieldset>
+<p class="msg warn" id="g-use"></p>
 <button id="g-b" data-t="google_login"></button><p class="msg" id="m-google" role="status"></p>
 <label for="ga4" data-t="ga4"></label><input id="ga4" type="text" inputmode="numeric" autocomplete="off">
 <label for="ads" data-t="ads"></label><input id="ads" type="text" inputmode="numeric" autocomplete="off">
@@ -478,7 +492,7 @@ a{color:var(--olive2)}.row{display:flex;gap:16px;flex-wrap:wrap}.row label{displ
 </main>
 <script>
 (function(){
-var T={{T}}, base=location.pathname.replace(/\/$/,''), S={};
+var T={{T}}, base=location.pathname.replace(/\/$/,''), S={}, ticked=false;
 document.querySelectorAll('[data-t]').forEach(function(e){e.textContent=T[e.getAttribute('data-t')]||'';});
 function $(id){return document.getElementById(id);}
 function say(id,txt,ok){var m=$(id);m.textContent=txt||'';m.className='msg '+(ok?'ok':'bad');}
@@ -495,6 +509,9 @@ function load(){fetch(base+'/state'+(cl()?'?client='+encodeURIComponent(cl()):''
   if(cur&&s.clients.indexOf(cur)>=0)sel.value=cur;
   var x=s.status||{};st('meta',x.meta);st('respondio',x.respondio);st('google',s.google_login&&(x.ga4||x.ads));
   $('g-file').hidden=!!s.google_file;
+  var u=s.in_use||{},parts=[];['ads','ga4','sheets'].forEach(function(k){var c=u[k]||[];if(!c.length)return;
+    if(!ticked)$('g-'+k).checked=true;parts.push(T['s_'+k]+' '+T['in']+' '+c.join(', '));});
+  ticked=true;$('g-use').textContent=parts.length?T.in_use.replace('{list}',parts.join(' · ')):'';
   var ids=s.ids||{};[['meta-acc','meta'],['ga4','ga4'],['ads','ads']].forEach(function(p){$(p[0]).placeholder=ids[p[1]]?T.now+' '+ids[p[1]]:'';});
   document.querySelectorAll('[data-link]').forEach(function(a){a.href=s.links[a.getAttribute('data-link')];});
   if(s.google.state==='waiting'){say('m-google',T.google_wait,true);setTimeout(load,2000);}

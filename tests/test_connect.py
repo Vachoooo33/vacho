@@ -164,3 +164,12 @@ def test_test_saved_flags_write_tokens_and_failures(home):
     (home / "clients/tienda.env").write_text("")
     out = call(app(home), "test", {"client": "tienda"})[1]
     assert out["results"] == {} and out["message"]
+
+
+def test_state_lists_google_scopes_any_client_uses(home):
+    # one Google login serves every client, so the page ticks what any of them already uses
+    (home / "clients/otra.env").write_text("CRM_SHEET_ID=1abc\nGA4_PROPERTY_ID=99\n")
+    (home / "clients/tienda.env").write_text("GOOGLE_ADS_CUSTOMER_ID=8223367517\nGA4_PROPERTY_ID=12\n")
+    use = call(app(home), "state", method="GET")[1]["in_use"]
+    assert use == {"ads": ["tienda"], "ga4": ["otra", "tienda"], "sheets": ["otra"]}
+    assert "1abc" not in json.dumps(use)

@@ -1,4 +1,5 @@
 import json
+import os
 import threading
 import urllib.request
 
@@ -36,7 +37,10 @@ def call(a, action, body=None, method="POST", headers=None):
 def test_rejects_other_hosts_keys_and_origins(home):
     a = app(home)
     assert a.handle("GET", f"/{a.key}/", {"host": "evil.com"}, b"", PORT)[0] == 403
-    assert a.handle("GET", "/wrong-key/", H, b"", PORT)[0] == 404
+    code, ctype, html = a.handle("GET", "/wrong-key/", H, b"", PORT)
+    assert code == 404 and b"vacho conectar" in html and a.key.encode() not in html
+    assert a.handle("GET", "/", H, b"", PORT)[0] == 404
+    assert a.handle("POST", "/wrong-key/meta", H, b"{}", PORT)[:2] == (404, "text/plain")
     assert call(a, "meta", {}, headers={**H, "origin": "https://evil.com"})[0] == 403
     assert call(a, "meta", {}, headers={**H, "content-type": "text/plain"})[0] == 415
     code, ctype, html = a.handle("GET", f"/{a.key}/", H, b"", PORT)
@@ -173,3 +177,22 @@ def test_state_lists_google_scopes_any_client_uses(home):
     use = call(app(home), "state", method="GET")[1]["in_use"]
     assert use == {"ads": ["tienda"], "ga4": ["otra", "tienda"], "sheets": ["otra"]}
     assert "1abc" not in json.dumps(use)
+
+
+def test_link_reaches_a_pipe_right_away(home):
+    # Claude runs vacho conectar in the background: the link must not sit in a pipe buffer
+    import subprocess
+    import sys
+    code = ("from pathlib import Path; from vacho import connect as cn; import sys; "
+            "cn.serve(Path(sys.argv[1]), 'tienda', open_browser=False, idle=60)")
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONUNBUFFERED"}
+    p = subprocess.Popen([sys.executable, "-c", code, str(home)], stdout=subprocess.PIPE, text=True, env=env)
+    lines = []
+    reader = threading.Thread(target=lambda: lines.extend([p.stdout.readline(), p.stdout.readline()]), daemon=True)
+    reader.start()
+    try:
+        reader.join(10)
+        assert len(lines) == 2 and lines[1].startswith("http://127.0.0.1:")
+    finally:
+        p.kill()
+        p.wait(5)

@@ -1794,7 +1794,7 @@ wheels = [
 
 [[package]]
 name = "vacho"
-version = "0.58.3"
+version = "0.58.4"
 source = { editable = "." }
 dependencies = [
     { name = "duckdb" },

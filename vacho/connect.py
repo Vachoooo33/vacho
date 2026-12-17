@@ -385,6 +385,8 @@ class ConnectApp:
             return 403, "text/plain", b"forbidden"
         parts = path.split("?")[0].strip("/").split("/")
         if not parts or not secrets.compare_digest(parts[0].encode(), self.key.encode()):
+            if method == "GET":  # someone typed the address without the long part: say so, never the key
+                return 404, "text/html; charset=utf-8", lost_page(self.lang).encode()
             return 404, "text/plain", b"not found"
         action = parts[1] if len(parts) > 1 else ""
         if method == "GET" and action == "":
@@ -539,10 +541,31 @@ load();
 """
 
 
+def lost_page(lang: str) -> str:
+    es = lang == "es"
+    title = "Falta la parte larga del link" if es else "The long part of the link is missing"
+    text = ("Esta página solo abre con el link completo que te dio Vacho: termina en una parte larga "
+            "de letras y números. Cópialo entero, o vuelve a correr <code>vacho conectar</code>."
+            if es else
+            "This page only opens with the full link Vacho gave you: it ends in a long run of letters "
+            "and numbers. Copy all of it, or run <code>vacho conectar</code> again.")
+    return (f'<!doctype html><html lang="{lang}"><head><meta charset="utf-8">'
+            f'<meta name="viewport" content="width=device-width,initial-scale=1"><title>Vacho</title>'
+            '<style>body{margin:0;background:#0F0F0F;color:#F1EEE6;font:17px/1.6 system-ui,sans-serif}'
+            'main{max-width:640px;margin:0 auto;padding:48px 20px}h1{font-size:28px;margin:0 0 12px}'
+            'code{font-family:monospace;color:#A3B58A}</style></head>'
+            f'<body><main><h1>{title}</h1><p>{text}</p></main></body></html>')
+
+
+def _say(msg: str) -> None:
+    # flush: when Claude runs this in the background, stdout is a pipe and would hold the link back
+    print(msg, flush=True)
+
+
 # ---------------------------------------------------------------- server
 
 def serve(root: Path, client: str | None = None, lang: str = "es", port: int = 0,
-          open_browser: bool = True, idle: int = IDLE_SECONDS, out=print) -> dict:
+          open_browser: bool = True, idle: int = IDLE_SECONDS, out=_say) -> dict:
     app = ConnectApp(root, lang, client)
 
     class Handler(BaseHTTPRequestHandler):

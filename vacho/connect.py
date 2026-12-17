@@ -502,7 +502,8 @@ function load(){fetch(base+'/state'+(cl()?'?client='+encodeURIComponent(cl()):''
   else if(s.google.state==='error')say('m-google',s.google.error,false);
 });}
 $('client').onchange=load;
-$('newc-b').onclick=function(){post('client',{name:$('newc').value},'m-client',this,function(){$('client').value=$('newc').value.trim().toLowerCase();$('newc').value='';});};
+$('newc').oninput=function(){say('m-client','',true);};
+$('newc-b').onclick=function(){if(!$('newc').value.trim()){say('m-client','',true);$('newc').focus();return;}post('client',{name:$('newc').value},'m-client',this,function(){$('client').value=$('newc').value.trim().toLowerCase();$('newc').value='';});};
 $('meta-b').onclick=function(){post('meta',{client:cl(),token:$('meta-token').value,account:$('meta-acc').value},'m-meta',this,function(){$('meta-token').value='';});};
 $('rio-b').onclick=function(){post('respondio',{client:cl(),token:$('rio-token').value},'m-rio',this,function(){$('rio-token').value='';});};
 $('ids-b').onclick=function(){post('google-ids',{client:cl(),ga4:$('ga4').value,ads:$('ads').value},'m-ids',this);};

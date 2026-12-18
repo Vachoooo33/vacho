@@ -92,6 +92,11 @@ CREATE TABLE IF NOT EXISTS fact_segment (
   spend DOUBLE, impressions BIGINT, clicks BIGINT, results DOUBLE, synced_at TIMESTAMP NOT NULL,
   PRIMARY KEY (client, platform, account_id, date, campaign_id, dim, value)
 );
+CREATE TABLE IF NOT EXISTS account_funds (
+  client VARCHAR NOT NULL, platform VARCHAR NOT NULL, account_id VARCHAR NOT NULL, kind VARCHAR,
+  currency VARCHAR, remaining DOUBLE, spend_limit DOUBLE, spent DOUBLE, detail VARCHAR,
+  checked_at TIMESTAMP NOT NULL, PRIMARY KEY (client, platform, account_id)
+);
 CREATE TABLE IF NOT EXISTS sync_runs (
   client VARCHAR, platform VARCHAR, start_date DATE, end_date DATE, rows BIGINT,
   status VARCHAR, error VARCHAR, started_at TIMESTAMP, finished_at TIMESTAMP
@@ -313,6 +318,21 @@ class Store:
         if rows:
             con.executemany(f"INSERT INTO fact_segment ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})",
                             [[r.get(c) for c in cols] for r in rows])
+
+    def save_funds(self, con, client: str, platform: str, account_id: str, f: dict, checked_at) -> None:
+        """0.58.6: the last reading of what is left to spend in one ad account (one row per account)."""
+        con.execute("DELETE FROM account_funds WHERE client=? AND platform=? AND account_id=?",
+                    [client, platform, account_id])
+        con.execute("INSERT INTO account_funds (client, platform, account_id, kind, currency, remaining, spend_limit, "
+                    "spent, detail, checked_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    [client, platform, account_id, f.get("kind"), f.get("currency"), f.get("remaining"),
+                     f.get("limit"), f.get("spent"), f.get("detail"), checked_at])
+
+    def funds(self, con, client: str) -> list[dict]:
+        cols = ("platform", "account_id", "kind", "currency", "remaining", "spend_limit", "spent", "detail",
+                "checked_at")
+        return [dict(zip(cols, r)) for r in con.execute(
+            f"SELECT {', '.join(cols)} FROM account_funds WHERE client = ? ORDER BY platform", [client]).fetchall()]
 
     def replace_ga4(self, con, client: str, property_id: str, start: date, end: date,
                     rows: list[dict]) -> None:

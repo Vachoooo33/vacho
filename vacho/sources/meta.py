@@ -123,6 +123,23 @@ class MetaSource:
                   "time_increment": 1, "use_unified_attribution_setting": "true", "limit": 500}
         return self.client.get_all(f"{self.account}/insights", params)
 
+    def funds_raw(self) -> dict:
+        """0.58.6: the account fields that say what is left to spend (see vacho.funds)."""
+        from ..funds import META_FIELDS
+        try:
+            return self.client.get(self.account, {"fields": META_FIELDS})
+        except APIError:
+            # some tokens or account types refuse one of the fields: read them one by one, keep what answers
+            got: dict = {}
+            for f in META_FIELDS.split(","):
+                try:
+                    got.update(self.client.get(self.account, {"fields": f}))
+                except APIError:
+                    continue
+            if not got:
+                raise
+            return got
+
     def segment_raw(self, dr: DateRange, dim: str) -> list[dict]:
         """0.56: campaign insights per day broken down by gender or region."""
         params = {"level": "campaign", "breakdowns": dim,

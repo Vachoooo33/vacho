@@ -556,6 +556,19 @@ Cómo se activa (en el `.env` de la carpeta de Vacho, nunca en `clients/`): `PAR
 
 **El porqué de cada alerta (0.49):** cuando el costo por resultado se dispara, el parte dice qué lo movió más, descomponiéndolo en costo de mostrar los anuncios (CPM), clics por impresión (CTR) y clic → resultado. Por ejemplo: «Lo que más pesó: menos gente hizo clic (CTR −50%)». Si una plataforma gastó con 10+ clics y ningún resultado, apunta al formulario, al WhatsApp o al tracking.
 
+## Saldo de cuenta (0.58.6)
+
+Cuánta plata le queda a cada cuenta publicitaria antes de que los anuncios se detengan. No es el plan del mes (eso es el ritmo del parte): es el dinero cargado o el tope de la cuenta.
+
+| Plataforma | Qué lee | Si no hay dato |
+|---|---|---|
+| Meta | Saldo prepago (el texto «Saldo disponible (…)» de la cuenta) y el límite de gasto de la cuenta (límite − gastado). Si hay los dos, manda el menor. | Sin prepago ni límite: «sin límite» (se cobra a la tarjeta). Prepago sin texto legible: lo muestra tal cual. |
+| Google Ads | El presupuesto de la cuenta activo (pedido de presupuesto): límite aprobado o ajustado − lo servido. | Pago por adelantado (pagos manuales): Google no publica ese saldo por API; Vacho lo dice y da el link a Facturación. |
+
+- **Al momento:** `vacho saldo [--client]` en la terminal, o `/vacho:saldo` en Claude (tool `account_funds`). Lee en vivo, no cambia nada y dice para cuántos días alcanza con el gasto promedio de los últimos 7 días.
+- **Cada mañana:** el sync guarda la lectura (tabla `account_funds` de la base local) y el parte avisa en «Ojo hoy» cuando alcanza para 3 días o menos o llegó a 0. En «Lo técnico» muestra el saldo y, si hay plan del mes, cuánto falta cargar para terminarlo.
+- Los dígitos de una tarjeta nunca se leen como plata ni se guardan.
+
 ## Alertas de salud (0.13)
 
 Después de cada `vacho sync` (también el programado), Vacho revisa el almacén local, sin llamar a ninguna API, y deja `reports/health/<cliente>/<fecha>.md` y `.json`. Tool `health_check`, comando `vacho health [--client]`.

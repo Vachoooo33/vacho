@@ -315,6 +315,17 @@ def build_server(registry: Registry | None = None) -> FastMCP:
         out.pop("text", None)
         return out
 
+    @mcp.tool(annotations=LOCAL)
+    @_clear_errors
+    def account_funds(client: Client = None) -> dict:
+        """What is left to spend in the client's ad accounts right now, before the ads stop: Meta prepaid
+        balance or the account's spending limit; Google Ads active account budget (Google does not publish a
+        prepaid balance by API: then kind 'no_disponible' and the Billing link). Also how many days it lasts at
+        the last 7 days' spend. Reads the platforms and keeps the reading in the local store for the parte;
+        never changes anything in the accounts. Not the month's media plan (that is the parte's pacing)."""
+        from .funds import check
+        return check(reg, client)
+
     @mcp.tool(annotations=STORE)
     @_clear_errors
     def vacho_errors(days: Annotated[int, Field(ge=1, le=90)] = 14) -> dict:
@@ -1325,7 +1336,7 @@ def _root_env() -> dict:
 
 
 CLI_COMMANDS = ("update", "conectar", "lanzar", "sync", "atencion", "status", "export", "publish", "schedule", "google-auth", "freeroam", "backup",
-                "health", "parte", "notes", "informe", "presentacion", "contexto", "objetivos", "lab")
+                "health", "saldo", "parte", "notes", "informe", "presentacion", "contexto", "objetivos", "lab")
 
 
 def main(argv: list[str] | None = None) -> None:

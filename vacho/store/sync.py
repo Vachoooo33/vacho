@@ -13,7 +13,8 @@ Decisions:
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from ..dates import DateRange, parse_date_range, today_in
 from ..errlog import clean
@@ -188,7 +189,27 @@ class Syncer:
             out["ages"] = self._ages(con, s, platform, src, account, dr)
             for dim in ("gender", "region"):
                 out[dim] = self._segment(con, s, platform, src, account, dr, dim)
+            out["funds"] = self._funds(con, s, platform, src, account)
         return out
+
+    def _funds(self, con, s, platform: str, src, account: str) -> dict:
+        """0.58.6: what is left to spend in the account (prepaid balance, spending limit or account budget).
+        Never fails the sync."""
+        from ..funds import from_gads, from_meta
+        fetch = getattr(src, "funds_raw" if platform == "meta" else "funds_records", None)
+        if fetch is None:
+            return {"status": "skipped"}
+        try:
+            if platform == "meta":
+                f = from_meta(fetch())
+            else:
+                recs, cur = fetch()
+                f = from_gads(recs, cur, datetime.now(ZoneInfo(s.timezone)))
+            self.store.save_funds(con, s.client, platform, account, f, now())
+        except Exception as exc:  # noqa: BLE001 - extra data: the sync already worked
+            msg = str(exc) if isinstance(exc, VachoError) else f"{type(exc).__name__}: {str(exc)[:200]}"
+            return {"status": "error", "error": clean(msg)[:200]}
+        return {"status": "ok", "kind": f["kind"], "remaining": f["remaining"], "currency": f["currency"]}
 
     def _segment(self, con, s, platform: str, src, account: str, dr: DateRange, dim: str) -> dict:
         """0.56: spend and results by gender or region, last 35 days at most. Never fails the sync."""

@@ -123,6 +123,7 @@ def platform_block(rows: list[tuple], platform: str, y: date, ceiling: float | N
         for i, v in enumerate(row[2:6]):
             t[i] += v or 0.0
     sp_y, r_y = by_day.get(y, [0.0, 0.0])[:2]
+    avg7_day = sum(by_day.get(y - timedelta(days=i), [0.0])[0] for i in range(7)) / 7
     ref_days = [y - timedelta(days=i) for i in range(1, REF_DAYS + 1)]
     ref_tot = [sum(by_day.get(d, [0.0] * 4)[i] for d in ref_days) for i in range(4)]
     sp_ref, r_ref = ref_tot[:2]
@@ -130,7 +131,7 @@ def platform_block(rows: list[tuple], platform: str, y: date, ceiling: float | N
     ref, ref_kind = (ceiling, "tope") if ceiling else (avg, "promedio")
     out = {"platform": platform, "name": NAMES.get(platform, platform), "spend": sp_y, "results": r_y,
            "cpr": _cpr(sp_y, r_y), "ref": ref, "ref_kind": ref_kind, "alerts": [], "pace": None,
-           "opportunities": [], "reviews": []}
+           "opportunities": [], "reviews": [], "avg7_day": avg7_day}
     cpr_y = out["cpr"]
     now = by_day.get(y, [0.0] * 4)
     if ref:
@@ -187,7 +188,7 @@ def client_parte(reg, client: str | None, today: date | None = None) -> dict:
     month = y.strftime("%Y-%m")
     plan = _plan(reg, s.client, month)
     month_days = (y.day, monthrange(y.year, y.month)[1])
-    blocks, currency, last_day = [], None, None
+    blocks, currency, last_day, funds_rows = [], None, None, []
     store = reg.store
     if store.exists:
         with store.connect() as con:
@@ -204,6 +205,7 @@ def client_parte(reg, client: str | None, today: date | None = None) -> dict:
                     [s.client, p, start, y]).fetchall()
                 amount = ((plan or {}).get("platforms") or {}).get(p)
                 blocks.append(platform_block(rows, p, y, ceilings.get(p) or ceilings.get("*"), amount, month_days))
+            funds_rows = store.funds(con, s.client)
             currency = (con.execute("SELECT any_value(currency) FROM fact_daily WHERE client = ? AND currency "
                                     "IS NOT NULL", [s.client]).fetchone() or [None])[0]
     try:
@@ -232,7 +234,26 @@ def client_parte(reg, client: str | None, today: date | None = None) -> dict:
             "yesterday": y.isoformat(), "currency": currency or (plan or {}).get("currency") or "",
             "stale": bool(last_day and last_day < y) or not last_day,
             "last_day": last_day.isoformat() if last_day else None,
-            "alerts": alerts[:3], "platforms": blocks}
+            "alerts": alerts[:3], "platforms": blocks, "funds": funds_view(funds_rows, blocks, today)}
+
+
+def funds_view(rows: list[dict], blocks: list[dict], today: date) -> list[dict]:
+    """0.58.6: each account's money left (last sync's reading) with how many days it lasts at the last 7 days'
+    spend, and what the month's plan still needs."""
+    from .funds import lasts
+    by = {b["platform"]: b for b in blocks}
+    out = []
+    for r in rows:
+        b = by.get(r["platform"]) or {}
+        avg = b.get("avg7_day") or 0.0
+        pc = b.get("pace")
+        checked = r.get("checked_at")
+        out.append({**r, "name": NAMES.get(r["platform"], r["platform"]), "avg_day": avg,
+                    "days": lasts(r.get("remaining"), avg),
+                    "plan_left": max(pc["plan"] - pc["mtd"], 0.0) if pc else None,
+                    "checked": checked.date().isoformat() if checked else None,
+                    "old": bool(checked and (today - checked.date()).days > 2)})
+    return out
 
 
 def _plan(reg, client: str, month: str) -> dict | None:
@@ -329,6 +350,12 @@ def lines(p: dict) -> dict:
             st = {"en_linea": "en línea", "arriba": "por encima", "abajo": "por debajo"}[pc["state"]]
             tec.append(f"{nm}, ritmo del mes: {_m(pc['mtd'], cur)} de {_m(pc['plan'], cur)} ({st}; a este ritmo "
                        f"cierra en {_m(pc['projection'], cur)}).")
+    for f in p.get("funds") or []:
+        ojo_line, tec_line = funds_lines(f)
+        if ojo_line:
+            ojo.append(ojo_line)
+        if tec_line:
+            tec.append(tec_line)
     ag = p.get("ages")
     if ag and ag.get("target"):
         from .ages import NAMES, alert_line, target
@@ -355,11 +382,39 @@ def lines(p: dict) -> dict:
     return {"ojo": ojo, "oportunidades": opp, "tecnico": tec}
 
 
+def funds_lines(f: dict) -> tuple[str | None, str | None]:
+    """One account's money left → («Ojo hoy» line or None, «Lo técnico» line or None)."""
+    from .funds import KINDS, LOW_DAYS
+    nm, cur, rem, kind = f["name"], f.get("currency") or "", f.get("remaining"), f.get("kind")
+    what = KINDS.get(kind, "saldo")
+    when = f" (dato del {f['checked']})" if f.get("old") else ""
+    if kind in ("sin_limite", "no_disponible"):
+        return None, None
+    if rem is None:
+        shown = f": {f['detail']}" if f.get("detail") else ""
+        return None, f"{nm}, saldo: no se pudo leer el {what}{shown}{when}."
+    if rem <= 0:
+        return (f"{nm}: el {what} llegó a {_m(0, cur)}{when}. Los anuncios se detienen hasta que recargues o subas "
+                "el límite.", None)
+    days, avg = f.get("days"), f.get("avg_day") or 0.0
+    if days is not None and days <= LOW_DAYS:
+        return (f"{nm}: quedan {_m(rem, cur)} de {what}{when}; con el gasto de los últimos 7 días ({_m(avg, cur)}/día) "
+                f"alcanza para ~{max(days, 0):.1f} días. Recarga o sube el límite para que no se detengan los "
+                "anuncios.".replace(".0 días", " días"), None)
+    line = f"{nm}, saldo: {_m(rem, cur)} ({what}{', alcanza ~' + f'{days:.0f} días con el gasto de 7 días' if days else ''})"
+    gap = (f["plan_left"] or 0.0) - rem
+    if f.get("plan_left") and gap > 0:
+        line += f"; para terminar el plan del mes faltan {_m(f['plan_left'], cur)}: carga {_m(gap, cur)} más"
+    return None, line + f"{when}."
+
+
 GLOSSARY = [  # 0.57, level principiante: only the terms that appear in that day's parte
     ("costo por resultado", "Costo por resultado: lo invertido dividido entre los resultados que cuenta la plataforma "
                             "(mensajes, formularios, compras…). No es lo mismo que una venta."),
     ("CPM", "CPM: lo que cuesta mostrar el anuncio mil veces. Si sube, todo lo demás sale más caro."),
     ("CTR", "CTR: de cada 100 personas que ven el anuncio, cuántas hacen clic."),
+    ("saldo", "Saldo: la plata que le queda a la cuenta publicitaria (prepago, límite de gasto o presupuesto de la "
+              "cuenta). Si llega a cero, los anuncios se detienen aunque el plan del mes tenga presupuesto."),
     ("ritmo", "Ritmo del mes: lo gastado hasta ayer contra lo que debería llevar según el plan."),
     ("Advantage+", "Advantage+ audiencia: Meta puede salir de tus edades, género e intereses si cree que encuentra "
                    "resultados más baratos. Apagado, respeta tu segmentación al pie de la letra."),

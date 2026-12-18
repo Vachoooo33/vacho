@@ -144,6 +144,12 @@ class GoogleAdsSource:
         fields = query_fields(query)
         return [row_payload(r, fields) for r in self._stream(query)]
 
+    def funds_records(self) -> tuple[list[dict], str | None]:
+        """0.58.6: approved account budgets and the account currency (see vacho.funds)."""
+        from ..funds import GADS_CURRENCY, GADS_QUERY
+        cur = self.records(GADS_CURRENCY)
+        return self.records(GADS_QUERY), (cur[0].get("customer.currency_code") if cur else None)
+
     def age_records(self, dr: DateRange) -> list[dict]:
         """0.55: cost and conversions per day, campaign and age range (age_range_view: Search, Display, Video,
         Demand Gen; Performance Max does not report ages)."""

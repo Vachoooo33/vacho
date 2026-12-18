@@ -86,6 +86,22 @@ def check_google(client_id: str, client_secret: str, refresh_token: str) -> dict
     return {"ok": True}
 
 
+def gsc_site(raw: str):
+    """0.59: a Search Console property as Search Console writes it. '' = not given, False = not valid.
+    «tudominio.com» alone becomes the domain property sc-domain:tudominio.com; a URL prefix keeps its final slash."""
+    v = raw.strip()
+    if not v:
+        return ""
+    if v.lower().startswith("sc-domain:"):
+        dom = v.split(":", 1)[1].strip().lower()
+        return f"sc-domain:{dom}" if re.fullmatch(r"[a-z0-9.-]+\.[a-z]{2,}", dom) else False
+    if re.match(r"^https?://", v, re.I):
+        return v if v.endswith("/") else v + "/"
+    if re.fullmatch(r"[A-Za-z0-9.-]+\.[A-Za-z]{2,}", v):
+        return f"sc-domain:{v.lower().removeprefix('www.')}"
+    return False
+
+
 def _ads_id(v: str | None) -> str | None:
     d = re.sub(r"\D", "", v or "")
     return f"{d[:3]}-{d[3:6]}-{d[6:]}" if len(d) == 10 else (d or None)
@@ -100,12 +116,14 @@ T = {
         "create": "Crear", "saved": "Guardado", "missing": "Falta", "save": "Probar y guardar",
         "meta_h": "Meta Ads", "meta_p": "Token de solo lectura (permiso ads_read) y el ID de la cuenta publicitaria.",
         "meta_token": "Token", "meta_account": "ID de la cuenta publicitaria (act_… o solo números)",
-        "google_h": "Google Ads y GA4", "google_p": "Inicia sesión con tu correo de Google: se abre la página de Google en otra pestaña.",
+        "google_h": "Google Ads, GA4 y Search Console", "google_p": "Inicia sesión con tu correo de Google: se abre la página de Google en otra pestaña.",
         "google_file": "Archivo de la app de Google (.json)", "google_file_p": "Te lo da tu agencia, o lo creas con la guía docs/CONECTAR.md.",
         "google_login": "Conectar Google", "google_wait": "Esperando a Google en la otra pestaña…",
         "google_ok": "Google conectado", "ga4": "ID de la propiedad de GA4 (solo números)",
         "ads": "ID de la cuenta de Google Ads (123-456-7890)",
         "scopes": "Permisos", "s_ads": "Google Ads", "s_ga4": "GA4", "s_sheets": "Hoja de resultados (Sheets)",
+        "s_gsc": "Search Console", "gsc": "Propiedad de Search Console (sc-domain:tudominio.com o https://www.tudominio.com/)",
+        "e_gsc": "La propiedad de Search Console va como sc-domain:tudominio.com o https://www.tudominio.com/",
         "rio_h": "Respond.io", "rio_p": "Token de la Developer API. Vacho solo lee contactos y etapas.",
         "rio_token": "Token", "where": "Dónde se saca", "done": "Listo, cerrar",
         "closed": "Listo. Puedes cerrar esta pestaña y volver a Claude.",
@@ -133,12 +151,14 @@ T = {
         "create": "Create", "saved": "Saved", "missing": "Missing", "save": "Test and save",
         "meta_h": "Meta Ads", "meta_p": "A read-only token (ads_read permission) and the ad account ID.",
         "meta_token": "Token", "meta_account": "Ad account ID (act_… or just the numbers)",
-        "google_h": "Google Ads and GA4", "google_p": "Sign in with your Google account: Google's page opens in another tab.",
+        "google_h": "Google Ads, GA4 and Search Console", "google_p": "Sign in with your Google account: Google's page opens in another tab.",
         "google_file": "Google app file (.json)", "google_file_p": "Your agency gives it to you, or you create it with docs/CONECTAR.md.",
         "google_login": "Connect Google", "google_wait": "Waiting for Google in the other tab…",
         "google_ok": "Google connected", "ga4": "GA4 property ID (numbers only)",
         "ads": "Google Ads account ID (123-456-7890)",
         "scopes": "Permissions", "s_ads": "Google Ads", "s_ga4": "GA4", "s_sheets": "Results sheet (Sheets)",
+        "s_gsc": "Search Console", "gsc": "Search Console property (sc-domain:yourdomain.com or https://www.yourdomain.com/)",
+        "e_gsc": "The Search Console property is written sc-domain:yourdomain.com or https://www.yourdomain.com/",
         "rio_h": "Respond.io", "rio_p": "Developer API token. Vacho only reads contacts and stages.",
         "rio_token": "Token", "where": "Where to get it", "done": "Done, close",
         "closed": "Done. You can close this tab and go back to Claude.",
@@ -231,10 +251,11 @@ class ConnectApp:
                "links": LINKS}
         # one Google login serves every client: a new one replaces it with only the ticked scopes,
         # so tick what any client already uses
-        in_use: dict[str, list[str]] = {"ads": [], "ga4": [], "sheets": []}
+        in_use: dict[str, list[str]] = {"ads": [], "ga4": [], "sheets": [], "gsc": []}
         for c in clients:
             cv = env_values(self._client_file(c))
-            for scope, key in (("ads", "GOOGLE_ADS_CUSTOMER_ID"), ("ga4", "GA4_PROPERTY_ID"), ("sheets", "CRM_SHEET_ID")):
+            for scope, key in (("ads", "GOOGLE_ADS_CUSTOMER_ID"), ("ga4", "GA4_PROPERTY_ID"), ("sheets", "CRM_SHEET_ID"),
+                               ("gsc", "GSC_SITE_URL")):
                 if (cv.get(key) or "").strip():
                     in_use[scope].append(c)
         out["in_use"] = in_use
@@ -246,11 +267,13 @@ class ConnectApp:
                 "ga4": bool(v.get("GA4_PROPERTY_ID")),
                 "ads": bool(v.get("GOOGLE_ADS_CUSTOMER_ID")),
                 "sheet": bool(v.get("CRM_SHEET_ID")),
+                "gsc": bool(v.get("GSC_SITE_URL")),
             }
             acc = re.sub(r"^act_", "", (v.get("META_AD_ACCOUNT_ID") or "").strip())
             # IDs are not secrets: showing them tells the person which account is connected
             out["ids"] = {"meta": f"act_{acc}" if acc else None, "ga4": (v.get("GA4_PROPERTY_ID") or "").strip() or None,
-                          "ads": _ads_id(v.get("GOOGLE_ADS_CUSTOMER_ID"))}
+                          "ads": _ads_id(v.get("GOOGLE_ADS_CUSTOMER_ID")),
+                          "gsc": (v.get("GSC_SITE_URL") or "").strip() or None}
         return out
 
     # --- actions
@@ -317,7 +340,7 @@ class ConnectApp:
         return {"ok": True, "message": self.t["ok_file"]}
 
     def google_start(self, body: dict) -> dict:
-        only = ",".join(k for k in ("ads", "ga4", "sheets") if body.get(k)) or "ads,ga4"
+        only = ",".join(k for k in ("ads", "ga4", "sheets", "gsc") if body.get(k)) or "ads,ga4"
         if not (self.root / OAUTH_FILE).is_file():
             raise ConnectError(self.t["e_file"])
         with self._lock:
@@ -338,9 +361,14 @@ class ConnectApp:
         name = self._need_client(body.get("client"))
         ga4 = str(body.get("ga4") or "").strip()
         ads = re.sub(r"[\s-]", "", str(body.get("ads") or ""))
-        if (ga4 and not ga4.isdigit()) or (ads and not ads.isdigit()) or not (ga4 or ads):
+        gsc = gsc_site(str(body.get("gsc") or ""))
+        if gsc is False:
+            raise ConnectError(self.t["e_gsc"])
+        if (ga4 and not ga4.isdigit()) or (ads and not ads.isdigit()) or not (ga4 or ads or gsc):
             raise ConnectError(self.t["e_ids"])
         values = {}
+        if gsc:
+            values["GSC_SITE_URL"] = gsc
         if ga4:
             values["GA4_PROPERTY_ID"] = ga4
         if ads:
@@ -478,11 +506,13 @@ a{color:var(--olive2)}.row{display:flex;gap:16px;flex-wrap:wrap}.row label{displ
 <fieldset style="border:0;padding:0;margin:8px 0"><legend class="k" data-t="scopes"></legend><div class="row">
 <label><input type="checkbox" id="g-ads" checked> <span data-t="s_ads"></span></label>
 <label><input type="checkbox" id="g-ga4" checked> <span data-t="s_ga4"></span></label>
-<label><input type="checkbox" id="g-sheets"> <span data-t="s_sheets"></span></label></div></fieldset>
+<label><input type="checkbox" id="g-sheets"> <span data-t="s_sheets"></span></label>
+<label><input type="checkbox" id="g-gsc" checked> <span data-t="s_gsc"></span></label></div></fieldset>
 <p class="msg warn" id="g-use"></p>
 <button id="g-b" data-t="google_login"></button><p class="msg" id="m-google" role="status"></p>
 <label for="ga4" data-t="ga4"></label><input id="ga4" type="text" inputmode="numeric" autocomplete="off">
 <label for="ads" data-t="ads"></label><input id="ads" type="text" inputmode="numeric" autocomplete="off">
+<label for="gsc" data-t="gsc"></label><input id="gsc" type="text" autocomplete="off" spellcheck="false">
 <button class="ghost" id="ids-b" data-t="save_ids"></button><p class="msg" id="m-ids" role="status"></p></section>
 
 <section id="s-rio"><div class="top"><h2 data-t="rio_h"></h2><span class="st" data-st="respondio"></span></div>
@@ -509,12 +539,12 @@ function load(){fetch(base+'/state'+(cl()?'?client='+encodeURIComponent(cl()):''
   var sel=$('client'),cur=sel.value||s.client;sel.innerHTML='';
   s.clients.forEach(function(c){var o=document.createElement('option');o.value=c;o.textContent=c;sel.appendChild(o);});
   if(cur&&s.clients.indexOf(cur)>=0)sel.value=cur;
-  var x=s.status||{};st('meta',x.meta);st('respondio',x.respondio);st('google',s.google_login&&(x.ga4||x.ads));
+  var x=s.status||{};st('meta',x.meta);st('respondio',x.respondio);st('google',s.google_login&&(x.ga4||x.ads||x.gsc));
   $('g-file').hidden=!!s.google_file;
-  var u=s.in_use||{},parts=[];['ads','ga4','sheets'].forEach(function(k){var c=u[k]||[];if(!c.length)return;
+  var u=s.in_use||{},parts=[];['ads','ga4','sheets','gsc'].forEach(function(k){var c=u[k]||[];if(!c.length)return;
     if(!ticked)$('g-'+k).checked=true;parts.push(T['s_'+k]+' '+T['in']+' '+c.join(', '));});
   ticked=true;$('g-use').textContent=parts.length?T.in_use.replace('{list}',parts.join(' · ')):'';
-  var ids=s.ids||{};[['meta-acc','meta'],['ga4','ga4'],['ads','ads']].forEach(function(p){$(p[0]).placeholder=ids[p[1]]?T.now+' '+ids[p[1]]:'';});
+  var ids=s.ids||{};[['meta-acc','meta'],['ga4','ga4'],['ads','ads'],['gsc','gsc']].forEach(function(p){$(p[0]).placeholder=ids[p[1]]?T.now+' '+ids[p[1]]:'';});
   document.querySelectorAll('[data-link]').forEach(function(a){a.href=s.links[a.getAttribute('data-link')];});
   if(s.google.state==='waiting'){say('m-google',T.google_wait,true);setTimeout(load,2000);}
   else if(s.google.state==='ok')say('m-google',T.google_ok,true);
@@ -525,9 +555,9 @@ $('newc').oninput=function(){say('m-client','',true);};
 $('newc-b').onclick=function(){if(!$('newc').value.trim()){say('m-client','',true);$('newc').focus();return;}post('client',{name:$('newc').value},'m-client',this,function(){$('client').value=$('newc').value.trim().toLowerCase();$('newc').value='';});};
 $('meta-b').onclick=function(){post('meta',{client:cl(),token:$('meta-token').value,account:$('meta-acc').value},'m-meta',this,function(){$('meta-token').value='';});};
 $('rio-b').onclick=function(){post('respondio',{client:cl(),token:$('rio-token').value},'m-rio',this,function(){$('rio-token').value='';});};
-$('ids-b').onclick=function(){post('google-ids',{client:cl(),ga4:$('ga4').value,ads:$('ads').value},'m-ids',this);};
+$('ids-b').onclick=function(){post('google-ids',{client:cl(),ga4:$('ga4').value,ads:$('ads').value,gsc:$('gsc').value},'m-ids',this);};
 $('g-json').onchange=function(){var f=this.files[0];if(!f)return;f.text().then(function(t){post('google-file',{json:t},'m-google',null);});};
-$('g-b').onclick=function(){post('google',{ads:$('g-ads').checked,ga4:$('g-ga4').checked,sheets:$('g-sheets').checked},'m-google',this);};
+$('g-b').onclick=function(){post('google',{ads:$('g-ads').checked,ga4:$('g-ga4').checked,sheets:$('g-sheets').checked,gsc:$('g-gsc').checked},'m-google',this);};
 $('test-b').onclick=function(){var b=this;b.disabled=true;say('m-test',T.testing,true);['meta','google','respondio'].forEach(function(k){say('r-'+k,'',true);});
   fetch(base+'/test',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({client:cl()})})
   .then(function(r){return r.json();}).then(function(d){say('m-test',d.message||'',d.ok);

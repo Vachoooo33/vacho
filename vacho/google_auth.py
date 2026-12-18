@@ -21,17 +21,19 @@ ADWORDS_SCOPE = "https://www.googleapis.com/auth/adwords"
 ANALYTICS_SCOPE = "https://www.googleapis.com/auth/analytics.readonly"
 SHEETS_SCOPE = "https://www.googleapis.com/auth/spreadsheets"  # 0.22: Vacho fills its own tracker columns
 DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.readonly"  # 0.22: download the pieces linked in the tracker
+GSC_SCOPE = "https://www.googleapis.com/auth/webmasters.readonly"  # 0.59: Search Console, read-only
 # One login for Google Ads and GA4 (read-only). GA4 can then use this Google user instead of a
 # service account, which GA4 sometimes refuses to add ("does not match any Google account").
-SCOPES = [ADWORDS_SCOPE, ANALYTICS_SCOPE, SHEETS_SCOPE, DRIVE_SCOPE]
+SCOPES = [ADWORDS_SCOPE, ANALYTICS_SCOPE, SHEETS_SCOPE, DRIVE_SCOPE, GSC_SCOPE]
 # 0.36.1: `--only ga4` (or ga4,ads,…) asks Google for just what the user needs, so a first-time user
 # who only connects GA4 is not asked to let Vacho edit all their Sheets.
 SCOPE_NAMES = {"ads": (ADWORDS_SCOPE, "Google Ads"), "ga4": (ANALYTICS_SCOPE, "GA4 (read-only)"),
-               "sheets": (SHEETS_SCOPE, "Sheets"), "drive": (DRIVE_SCOPE, "Drive (read-only)")}
+               "sheets": (SHEETS_SCOPE, "Sheets"), "drive": (DRIVE_SCOPE, "Drive (read-only)"),
+               "gsc": (GSC_SCOPE, "Search Console (read-only)")}
 
 
 def scopes_for(only: str | None) -> tuple[list[str], list[str]]:
-    """Google scopes and their names for `--only` (comma list of ads, ga4, sheets, drive; empty = all)."""
+    """Google scopes and their names for `--only` (comma list of ads, ga4, sheets, drive, gsc; empty = all)."""
     keys = [k.strip().lower() for k in (only or "").split(",") if k.strip()] or list(SCOPE_NAMES)
     bad = [k for k in keys if k not in SCOPE_NAMES]
     if bad:

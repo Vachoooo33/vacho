@@ -22,7 +22,7 @@ from ..errors import ConfigError, InputError, VachoError
 from ..sources.meta import normalize_meta_row
 from .db import Store, now, to_json
 
-PLATFORMS = ("meta", "google_ads", "ga4", "crm")
+PLATFORMS = ("meta", "google_ads", "ga4", "gsc", "crm")
 META_LEVELS = ("campaign", "adset", "ad")
 # Google Ads resource → (stored level, entity kind)
 GADS_LEVELS = {"campaign": ("campaign", "campaign"), "ad_group": ("adset", "ad_group"),
@@ -115,6 +115,9 @@ class Syncer:
         if platform == "ga4":
             last = con.execute("SELECT max(date) FROM ga4_daily WHERE client=? AND property_id=?",
                                [s.client, account]).fetchall()[0][0]
+        elif platform == "gsc":
+            last = con.execute("SELECT max(date) FROM gsc_totals WHERE client=? AND site=?",
+                               [s.client, account]).fetchall()[0][0]
         else:
             last = con.execute("SELECT max(date) FROM fact_daily WHERE client=? AND platform=? "
                                "AND account_id=?", [s.client, platform, account]).fetchall()[0][0]
@@ -151,6 +154,8 @@ class Syncer:
             elif platform == "google_ads":
                 src = self.reg.google_ads(s)
                 account = s.gads_customer_id.replace("-", "").strip()
+            elif platform == "gsc":
+                src, account = self.reg.gsc(s), s.gsc_site_url
             else:
                 src, account = self.reg.ga4(s), str(s.ga4_property_id).removeprefix("properties/")
         except ConfigError as exc:
@@ -162,10 +167,16 @@ class Syncer:
             for w in windows(dr.start, dr.end, 31):
                 pulled = (self._meta(src, s, account, w) if platform == "meta"
                           else self._gads(src, s, account, w) if platform == "google_ads"
+                          else (src.totals(w), src.detail(w)) if platform == "gsc"
                           else self._ga4(src, s, account, w))
                 con.execute("BEGIN")
                 try:
-                    if platform == "ga4":
+                    if platform == "gsc":
+                        totals, detail = pulled
+                        self.store.replace_gsc(con, s.client, account, w.start, w.end, totals, detail, now())
+                        counts["days"] = counts.get("days", 0) + len(totals)
+                        counts["query_page_rows"] = counts.get("query_page_rows", 0) + len(detail)
+                    elif platform == "ga4":
                         self.store.replace_ga4(con, s.client, account, w.start, w.end, pulled)
                         counts["source_medium_campaign"] = counts.get("source_medium_campaign", 0) + len(pulled)
                     else:

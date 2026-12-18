@@ -116,6 +116,8 @@ class Settings:
     # GA4
     ga4_property_id: str | None = None
     ga4_credentials_file: str | None = None
+    gsc_site_url: str | None = None      # 0.59: Search Console property (sc-domain:x.com or https://www.x.com/)
+    gsc_brand_terms: str | None = None   # 0.59: words of the brand, to split brand / non-brand searches
     ga4_key_events: list[str] = field(default_factory=list)
     ga4_ads_conversion_event: str | None = None  # GA4 event Google Ads imports (health reconciliation)
     ga4_event_labels: dict = field(default_factory=dict)  # event -> name the client sees in the portal
@@ -218,6 +220,8 @@ class Settings:
             meta_result_actions=_csv(g("META_RESULT_ACTIONS", DEFAULT_META_RESULT_ACTIONS)),
             ga4_property_id=g("GA4_PROPERTY_ID"),
             ga4_credentials_file=g("GA4_CREDENTIALS_FILE"),
+            gsc_site_url=(g("GSC_SITE_URL") or "").strip() or None,
+            gsc_brand_terms=(g("GSC_MARCA") or "").strip() or None,
             ga4_key_events=_csv(g("GA4_KEY_EVENTS")),
             ga4_ads_conversion_event=g("GA4_ADS_CONVERSION_EVENT"),
             ga4_event_labels=_pairs(g("GA4_EVENT_LABELS")),
@@ -299,6 +303,9 @@ class Settings:
 
     def require_ga4(self) -> None:
         self._require("GA4", {"GA4_PROPERTY_ID": self.ga4_property_id})
+
+    def require_gsc(self) -> None:
+        self._require("Search Console", {"GSC_SITE_URL": self.gsc_site_url})
 
     def require_google_ads(self) -> None:
         self._require("Google Ads", {

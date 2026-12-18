@@ -37,7 +37,7 @@ WRITE = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent
                         open_world_hint=True)
 
 INSTRUCTIONS = f"""{APP_NAME} — {TAGLINE}.
-Analyse a client's Meta, GA4 and Google Ads performance. Call list_clients first if unsure
+Analyse a client's Meta, GA4, Google Ads and Search Console performance. Call list_clients first if unsure
 which client to use. New user, "what can you do" or "where do I start": vacho_first_steps (skill
 /vacho:empezar). Answer in the user's language (Spanish or English).
 date_range: last_7d, last_14d, last_28d, last_30d, last_90d, today,
@@ -328,6 +328,43 @@ def build_server(registry: Registry | None = None) -> FastMCP:
 
     @mcp.tool(annotations=STORE)
     @_clear_errors
+    def get_search_console(date_range: DateRangeArg = "last_28d",
+                           by: Literal["query", "page", "country", "device", "date"] = "query",
+                           contains: Annotated[str | None, Field(description=(
+                               "Only searches (or pages, with by=page) containing this text"))] = None,
+                           client: Client = None, max_rows: MaxRows = 50) -> dict:
+        """Google Search Console from the local store (no API call): organic clicks, impressions, CTR and average
+        position, against the previous period of the same length; the breakdown by search, page, country, device
+        or day; brand vs non-brand searches (GSC_MARCA); opportunities (non-brand searches in position 4-20 with
+        real impressions) and pages seen a lot near the top with few clicks. Totals are complete; the breakdown
+        leaves out searches Google anonymises (detail_covers says how much it explains). Free search traffic,
+        not ads: never mix these clicks with paid results."""
+        from .gsc import search_performance
+        return search_performance(reg, client, date_range, by, contains, max_rows)
+
+    @mcp.tool(annotations=READ)
+    @_clear_errors
+    def gsc_sites(client: Client = None) -> dict:
+        """Live: the Search Console properties the Google login of `vacho google-auth` can see, and which one the
+        client uses (GSC_SITE_URL). Use it to pick the client's property."""
+        from .gsc import sites
+        return sites(reg, client)
+
+    @mcp.tool(annotations=LOCAL)
+    @_clear_errors
+    def gsc_setup(site: Annotated[str | None, Field(description=(
+                      "Property as Search Console writes it: sc-domain:example.com or https://www.example.com/"))] = None,
+                  brand: Annotated[str | None, Field(description=(
+                      "Comma list of the brand's words, to split brand / non-brand searches"))] = None,
+                  confirm: Annotated[bool, Field(description="False = dry run")] = False,
+                  client: Client = None) -> dict:
+        """Save the client's Search Console property (GSC_SITE_URL) and brand words (GSC_MARCA) in
+        clients/<client>.env. Dry run first; write only after the user's «sí» with confirm=true."""
+        from .gsc import save_settings
+        return save_settings(reg, client, site, brand, confirm)
+
+    @mcp.tool(annotations=STORE)
+    @_clear_errors
     def competitors_overview(client: Client = None) -> dict:
         """The client's competitors (clients/<client>.competencia.csv on this PC) with the links to their active
         ads in the country (Meta Ad Library, Google Ads Transparency Center; TikTok's library is Europe-only, so
@@ -398,10 +435,10 @@ def _register_store(mcp: FastMCP, reg: Registry) -> None:
                   date_range: Annotated[str | None, Field(
                       description="Optional. Omit for incremental sync (last stored day minus 7 "
                                   "days to yesterday; an empty store backfills 180 days).")] = None,
-                  platforms: Annotated[list[Literal["meta", "google_ads", "ga4", "crm"]] | None, Field(
+                  platforms: Annotated[list[Literal["meta", "google_ads", "ga4", "gsc", "crm"]] | None, Field(
                       description="Default: every configured platform. 'crm' = Respond.io "
                                   "contacts + the outcomes sheet (full refresh).")] = None) -> dict:
-        """Pull daily Meta, Google Ads and GA4 data (and CRM data, if configured) into the local store at campaign, ad set and
+        """Pull daily Meta, Google Ads, GA4 and Search Console data (and CRM data, if configured) into the local store at campaign, ad set and
         ad level, keeping each API record raw plus a normalised copy. Reads from the platforms,
         writes only to the DuckDB file on this PC. Large backfills are faster from the terminal:
         `vacho sync --client <name>`."""
@@ -468,7 +505,7 @@ def _register_store(mcp: FastMCP, reg: Registry) -> None:
 
     @mcp.tool(annotations=LOCAL)
     @_clear_errors
-    def export_data(table: Literal["campaign", "adset", "ad", "account", "ga4", "raw"] = "campaign",
+    def export_data(table: Literal["campaign", "adset", "ad", "account", "ga4", "gsc", "gsc_totals", "raw"] = "campaign",
                     date_range: DateRangeArg = "last_90d", client: Client = None,
                     format: Literal["csv", "parquet"] = "csv") -> dict:
         """Export a slice of the local store to data/exports/ as CSV (Excel) or Parquet

@@ -2,7 +2,7 @@
 
 **fun way of running ads**
 
-Vacho es un servidor [MCP](https://modelcontextprotocol.io) que conecta Claude con las cuentas de anuncios de tus clientes: **Meta Ads, GA4 y Google Ads**. Le preguntas a Claude en lenguaje normal y él consulta los datos por ti:
+Vacho es un servidor [MCP](https://modelcontextprotocol.io) que conecta Claude con las cuentas de anuncios de tus clientes: **Meta Ads, GA4, Google Ads y Search Console**. Le preguntas a Claude en lenguaje normal y él consulta los datos por ti:
 
 - rendimiento por campaña, ad set, anuncio o asset group (PMax y Demand Gen incluidos)
 - un resumen cruzado entre plataformas, con GA4 como métrica común
@@ -26,7 +26,7 @@ La forma más fácil es el instalador de [crowbar.pe/vacho](https://crowbar.pe/v
 /plugin install vacho@vacho
 ```
 
-Al instalar te pide la **carpeta de Vacho**: donde vivirán `.env`, `clients/` y `data/` en tu PC (por ejemplo `Documentos/vacho`). Después escribe `/vacho:empezar`: te explica qué hace Vacho, revisa qué te falta y te da el siguiente paso. `/vacho:setup` te guía paso a paso: credenciales de solo lectura, primer sync y sync diario automático. Para conectar tus cuentas por primera vez, sigue [docs/CONECTAR.md](docs/CONECTAR.md): Meta, GA4, Google Ads y Respond.io, paso a paso y sin experiencia técnica. Al final, arma la ficha de contexto de cada cliente con `/vacho:contexto` ([docs/CONTEXTO.md](docs/CONTEXTO.md)): quién responde los mensajes y con qué reglas, para que Claude no recomiende a ciegas.
+Al instalar te pide la **carpeta de Vacho**: donde vivirán `.env`, `clients/` y `data/` en tu PC (por ejemplo `Documentos/vacho`). Después escribe `/vacho:empezar`: te explica qué hace Vacho, revisa qué te falta y te da el siguiente paso. `/vacho:setup` te guía paso a paso: credenciales de solo lectura, primer sync y sync diario automático. Para conectar tus cuentas por primera vez, sigue [docs/CONECTAR.md](docs/CONECTAR.md): Meta, GA4, Google Ads, Respond.io y Search Console, paso a paso y sin experiencia técnica. Al final, arma la ficha de contexto de cada cliente con `/vacho:contexto` ([docs/CONTEXTO.md](docs/CONTEXTO.md)): quién responde los mensajes y con qué reglas, para que Claude no recomiende a ciegas.
 
 Skills incluidas, entre otras: `/vacho:empezar`, `/vacho:como-van`, `/vacho:reporte-semanal`, `/vacho:auditoria-utm`, `/vacho:fatiga-creativa`, `/vacho:comparar-periodos` y `/vacho:setup`. Los nombres están en español, pero puedes pedir todo en inglés ("weekly report", "how are my campaigns doing?"): Claude encuentra la skill y te responde en tu idioma.
 

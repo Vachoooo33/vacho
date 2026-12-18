@@ -8,6 +8,7 @@ Guía para conectar tus cuentas la primera vez, sin experiencia técnica. Vacho 
 | 2. GA4 | Sesiones y key events por fuente y campaña; cruce con tus anuncios | 25–35 min |
 | 3. Google Ads (opcional) | Campañas, keywords, auditoría | 15 min más (usa el proyecto de la parte 2) |
 | 4. Respond.io (opcional) | Del anuncio a la cita: embudo y costo por agendado | 10 min |
+| 5. Search Console (opcional) | Qué búsquedas de Google traen gente gratis a tu web, y dónde crecer | 10 min (usa el proyecto de la parte 2) |
 
 Los menús de Meta y Google cambian de nombre seguido. Si un botón no se llama exactamente igual, busca el más parecido. Si te trabas más de 10 minutos en un paso, anota cuál fue y sigue con otra parte.
 
@@ -133,6 +134,30 @@ Si manejas tus cuentas desde un administrador (MCC), agrega su número: `--mcc 1
 **4.2** Prueba: «¿cómo va mi embudo del CRM este mes?». Para que cada contacto tenga su anuncio de origen y para la hoja de resultados (agendó, compró, asistió…), mira la sección *CRM* de [docs/GUIA.md](GUIA.md).
 
 Leer conversaciones (tiempos de respuesta del equipo) son datos sensibles: Vacho no lo hace sin una autorización escrita del negocio (`SENSITIVE_DATA_AUTH`, ver la plantilla del cliente).
+
+---
+
+## 5. Search Console (opcional)
+
+Search Console es el informe gratis de Google sobre tu web en el buscador: con qué búsquedas apareces, cuántos clics te dieron y en qué posición. Vacho solo lo **lee**.
+
+**5.1** En tu proyecto `vacho` de Google Cloud: [Biblioteca](https://console.cloud.google.com/apis/library/searchconsole.googleapis.com) → **Google Search Console API** → *Habilitar*.
+
+**5.2** Vuelve a iniciar sesión incluyendo Search Console (el login nuevo reemplaza al anterior, así que incluye todo lo que uses). Sin `--only` pide todo:
+
+```
+vacho google-auth --only ga4,ads,gsc
+```
+
+O en `vacho conectar` → Google, con la casilla *Search Console* marcada → *Conectar Google*.
+
+**5.3** La cuenta con la que iniciaste sesión debe ver la propiedad: en [Search Console](https://search.google.com/search-console) → *Configuración* → *Usuarios y permisos* → *Agregar usuario* con permiso **Restringido** (basta para leer).
+
+**5.4** La propiedad del cliente, tal como la escribe Search Console: `sc-domain:tudominio.com` (propiedad de dominio) o `https://www.tudominio.com/` (prefijo de URL, con la barra final). Ponla en `vacho conectar` → Google, o como `GSC_SITE_URL=` en el archivo del cliente. Si no sabes cuál es, pídele a Claude «¿qué propiedades de Search Console veo?».
+
+**5.5** Opcional: las palabras de tu marca, para separar quien ya te conoce de quien te encuentra por lo que busca: `GSC_MARCA=tu marca,otra forma de escribirla`.
+
+**5.6** Prueba: «sincroniza Search Console de <cliente>» y luego «¿qué búsquedas me traen más clics y dónde puedo crecer?».
 
 ---
 

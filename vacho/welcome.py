@@ -18,6 +18,7 @@ PLATFORMS = {
     "google_ads": ("Google Ads", ("gads_client_id", "gads_client_secret", "gads_refresh_token",
                                   "gads_customer_id")),
     "ga4": ("GA4", ("ga4_property_id",)),
+    "gsc": ("Search Console", ("gsc_site_url",)),
     "crm": ("CRM (Respond.io o hoja de resultados)", ()),
 }
 
@@ -121,6 +122,13 @@ def first_steps(configs: ClientConfigs, coverage: list[dict] | None, schedule_ti
                            "Dile a Claude a quién le vende cada cliente («mujeres de 25 a 45 en Lima»): lo guarda en "
                            "su perfil y el parte avisa cuando el gasto se va fuera de ese público.", optional=True,
                            detail={"sin_publico": no_aud} if no_aud else None))
+    web = [n for n in names if per_client.get(n, {}).get("ga4") or per_client.get(n, {}).get("google_ads")]
+    no_gsc = [n for n in web if not per_client.get(n, {}).get("gsc")]
+    if web:
+        steps.append(_step("search_console", not no_gsc, "Search Console: qué búsquedas de Google traen gente gratis (opcional)",
+                           "Corre `vacho google-auth` otra vez (ahora pide también Search Console) y pon la propiedad en "
+                           "`vacho conectar` → Google, o dile a Claude «conecta Search Console de <cliente>».",
+                           optional=True, detail={"sin_search_console": no_gsc} if no_gsc else None))
     steps.append(_step("portal", bool(configs.base.get("VACHO_PUBLISH_KEY")), "Portal de clientes (opcional)",
                        "Solo si trabajas con CROWBAR: pide una llave de publicación y ponla en el .env de la carpeta.",
                        optional=True))

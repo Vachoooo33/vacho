@@ -43,12 +43,13 @@ def test_client_profile_inherits_root_google_creds_and_needs_no_developer_token(
     s.require_google_ads()  # no developer token needed any more
 
 
-def test_google_auth_asks_for_ads_ga4_sheets_and_drive_read():
+def test_google_auth_asks_for_ads_ga4_sheets_drive_and_search_console_read():
     from vacho.google_auth import SCOPES
     assert SCOPES == ["https://www.googleapis.com/auth/adwords",
                       "https://www.googleapis.com/auth/analytics.readonly",
                       "https://www.googleapis.com/auth/spreadsheets",      # 0.22: Vacho's tracker columns
-                      "https://www.googleapis.com/auth/drive.readonly"]   # 0.22: pieces linked in the tracker
+                      "https://www.googleapis.com/auth/drive.readonly",   # 0.22: pieces linked in the tracker
+                      "https://www.googleapis.com/auth/webmasters.readonly"]  # 0.59: Search Console
 
 
 def test_ga4_uses_google_login_when_no_service_account_file(tmp_path):

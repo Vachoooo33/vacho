@@ -556,6 +556,19 @@ Cómo se activa (en el `.env` de la carpeta de Vacho, nunca en `clients/`): `PAR
 
 **El porqué de cada alerta (0.49):** cuando el costo por resultado se dispara, el parte dice qué lo movió más, descomponiéndolo en costo de mostrar los anuncios (CPM), clics por impresión (CTR) y clic → resultado. Por ejemplo: «Lo que más pesó: menos gente hizo clic (CTR −50%)». Si una plataforma gastó con 10+ clics y ningún resultado, apunta al formulario, al WhatsApp o al tracking.
 
+## Search Console (0.59)
+
+Lo que Google te trae gratis por el buscador: con qué búsquedas apareces, cuántos clics te dan y en qué posición. Solo lectura, con el mismo login de Google Ads y GA4. Cómo conectarlo: [CONECTAR.md](CONECTAR.md), parte 5.
+
+| Qué | Cómo |
+|---|---|
+| Propiedad del cliente | `GSC_SITE_URL=sc-domain:dominio.com` (o `https://www.dominio.com/`) en `clients/<cliente>.env`, en `vacho conectar` → Google, o «conecta Search Console de <cliente>» en Claude (tools `gsc_sites` y `gsc_setup`). |
+| Datos | `vacho sync --client <c> --platform gsc` (y el sync diario). Totales por día en `gsc_totals`; detalle por día, búsqueda, página, país y dispositivo en `gsc_daily`. Google oculta las búsquedas con poco volumen: el detalle suma menos que el total. Los últimos 2-3 días aún cambian; el sync los vuelve a leer. |
+| Lectura | `/vacho:seo` o `get_search_console`: clics, impresiones, CTR y posición contra el periodo anterior; por búsqueda, página, país, dispositivo o día. |
+| Marca | `GSC_MARCA=marca,otra forma` separa a quien ya te conoce de quien te encuentra por lo que busca (la demanda que se puede hacer crecer). |
+| Dónde crecer | Búsquedas sin marca en posición 4-20 con 30+ impresiones, y páginas en el top 10 con muchas impresiones y menos de 1% de clics (título y descripción). |
+| Excel / Power BI | `vacho export --table gsc` (o `gsc_totals`). |
+
 ## Saldo de cuenta (0.58.6)
 
 Cuánta plata le queda a cada cuenta publicitaria antes de que los anuncios se detengan. No es el plan del mes (eso es el ritmo del parte): es el dinero cargado o el tope de la cuenta.

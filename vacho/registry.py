@@ -48,6 +48,11 @@ class Registry:
         return self._cached("ga4", s, lambda s: GA4Source(
             build_ga4_client(s, self.configs.root), s.ga4_property_id, s.ga4_key_events))
 
+    def gsc(self, s: Settings):
+        from .sources.gsc import GSCSource, build_gsc_session
+        s.require_gsc()
+        return self._cached("gsc", s, lambda s: GSCSource(build_gsc_session(s), s.gsc_site_url))
+
     def google_ads(self, s: Settings) -> GoogleAdsSource:
         s.require_google_ads()
         return self._cached("gads", s, lambda s: GoogleAdsSource(

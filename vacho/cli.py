@@ -178,7 +178,7 @@ def run(argv: list[str]) -> int:
     s.add_argument("--range", dest="date_range")
     s.add_argument("--from", dest="start", help="YYYY-MM-DD; same as --range FROM..TO")
     s.add_argument("--to", dest="end", help="YYYY-MM-DD (default: yesterday); used with --from")
-    s.add_argument("--platform", action="append", choices=["meta", "google_ads", "ga4", "crm"])
+    s.add_argument("--platform", action="append", choices=["meta", "google_ads", "ga4", "gsc", "crm"])
     s.add_argument("--log", help="Append one JSON line per client to this file (scheduled runs)")
     s.add_argument("--quiet", action="store_true", help="No VACHO vs DATA game while it syncs")
     s.add_argument("--publish", action="store_true",
@@ -224,7 +224,7 @@ def run(argv: list[str]) -> int:
     e = sub.add_parser("export", help="Export a table to data/exports/")
     e.add_argument("--client")
     e.add_argument("--table", default="campaign",
-                   choices=["campaign", "adset", "ad", "account", "ga4", "raw"])
+                   choices=["campaign", "adset", "ad", "account", "ga4", "gsc", "gsc_totals", "raw"])
     e.add_argument("--range", dest="date_range", default="last_90d")
     e.add_argument("--format", default="csv", choices=["csv", "parquet"])
     sc = sub.add_parser("schedule", help="Daily automatic sync on this machine")
@@ -302,7 +302,7 @@ def run(argv: list[str]) -> int:
     ga.add_argument("--oauth-file", default="secrets/google-oauth-client.json")
     ga.add_argument("--mcc", help="Your manager account id; saved as GOOGLE_ADS_LOGIN_CUSTOMER_ID")
     ga.add_argument("--only", default=None,
-                    help="Ask Google only for these, comma-separated: ads, ga4, sheets, drive (default: all)")
+                    help="Ask Google only for these, comma-separated: ads, ga4, sheets, drive, gsc (default: all)")
     a = ap.parse_args(argv)
 
     reg = Registry()

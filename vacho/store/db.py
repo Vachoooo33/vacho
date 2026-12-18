@@ -103,6 +103,15 @@ CREATE TABLE IF NOT EXISTS competitor_ads (
   cta VARCHAR, destination VARCHAR, variants INTEGER, notes VARCHAR, saved_at TIMESTAMP NOT NULL,
   PRIMARY KEY (client, competitor, platform, seen_on, ad_key)
 );
+CREATE TABLE IF NOT EXISTS gsc_totals (
+  client VARCHAR NOT NULL, site VARCHAR NOT NULL, date DATE NOT NULL, clicks DOUBLE, impressions DOUBLE,
+  position DOUBLE, synced_at TIMESTAMP NOT NULL, PRIMARY KEY (client, site, date)
+);
+CREATE TABLE IF NOT EXISTS gsc_daily (
+  client VARCHAR NOT NULL, site VARCHAR NOT NULL, date DATE NOT NULL, query VARCHAR NOT NULL, page VARCHAR NOT NULL,
+  country VARCHAR NOT NULL, device VARCHAR NOT NULL, clicks DOUBLE, impressions DOUBLE, position DOUBLE,
+  synced_at TIMESTAMP NOT NULL, PRIMARY KEY (client, site, date, query, page, country, device)
+);
 CREATE TABLE IF NOT EXISTS sync_runs (
   client VARCHAR, platform VARCHAR, start_date DATE, end_date DATE, rows BIGINT,
   status VARCHAR, error VARCHAR, started_at TIMESTAMP, finished_at TIMESTAMP
@@ -340,6 +349,23 @@ class Store:
         return [dict(zip(cols, r)) for r in con.execute(
             f"SELECT {', '.join(cols)} FROM account_funds WHERE client = ? ORDER BY platform", [client]).fetchall()]
 
+    def replace_gsc(self, con, client: str, site: str, start: date, end: date, totals: list[dict],
+                    rows: list[dict], synced) -> None:
+        """0.59: Search Console totals per day and the detail per day, query, page, country and device.
+        Caller holds a transaction."""
+        for table in ("gsc_totals", "gsc_daily"):
+            con.execute(f"DELETE FROM {table} WHERE client=? AND site=? AND date BETWEEN ? AND ?",
+                        [client, site, start, end])
+        if totals:
+            con.executemany("INSERT INTO gsc_totals VALUES (?, ?, ?, ?, ?, ?, ?)",
+                            [[client, site, r["date"], r["clicks"], r["impressions"], r["position"], synced]
+                             for r in totals])
+        if rows:
+            con.executemany("INSERT INTO gsc_daily VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            [[client, site, r["date"], r.get("query") or "", r.get("page") or "",
+                              r.get("country") or "", r.get("device") or "", r["clicks"], r["impressions"],
+                              r["position"], synced] for r in rows])
+
     def replace_ga4(self, con, client: str, property_id: str, start: date, end: date,
                     rows: list[dict]) -> None:
         con.execute("DELETE FROM ga4_daily WHERE client=? AND property_id=? AND date BETWEEN ? AND ?",
@@ -476,6 +502,9 @@ class Store:
                        count(*), max(synced_at)
                 FROM ga4_daily {where} GROUP BY ALL
                 UNION ALL
+                SELECT client, 'gsc', 'search', 'day', min(date), max(date), count(*), max(synced_at)
+                FROM gsc_totals {where} GROUP BY ALL
+                UNION ALL
                 SELECT client, 'crm', 'contact', 'respondio', min(created_date),
                        max(created_date), count(*), max(synced_at)
                 FROM crm_contacts {where} GROUP BY ALL
@@ -483,7 +512,7 @@ class Store:
                 SELECT client, 'crm', 'outcome', 'sheet', min(date), max(date), count(*),
                        max(synced_at)
                 FROM crm_outcomes {where} GROUP BY ALL
-                ORDER BY 1, 2, 3""", params * 4)
+                ORDER BY 1, 2, 3""", params * 5)
             runs = self._rows(con, f"SELECT * FROM sync_runs {where} ORDER BY finished_at DESC "
                                    f"LIMIT 20", params)
             from ..errlog import clean
@@ -808,7 +837,8 @@ class Store:
     def export(self, client: str, table: str, start: date, end: date, fmt: str = "csv") -> dict:
         """Write one table/view slice to data/exports/. Values are validated, not user SQL."""
         allowed = {"campaign": "v_campaign_daily", "adset": "v_adset_daily", "ad": "v_ad_daily",
-                   "account": "v_account_daily", "ga4": "ga4_daily", "raw": "raw_rows"}
+                   "account": "v_account_daily", "ga4": "ga4_daily", "raw": "raw_rows",
+                   "gsc": "gsc_daily", "gsc_totals": "gsc_totals"}
         if table not in allowed:
             raise InputError(f"table must be one of {sorted(allowed)}.")
         if fmt not in ("csv", "parquet"):

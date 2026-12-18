@@ -25,7 +25,8 @@ def test_client_without_credentials_asks_to_connect(tmp_path):
     s = _steps(out)
     assert s["carpeta"]["done"] and s["cliente"]["done"] and not s["cuentas"]["done"]
     assert out["next"]["key"] == "cuentas"
-    assert s["cuentas"]["detail"] == {"clinica": {"meta": False, "google_ads": False, "ga4": False, "crm": False}}
+    assert s["cuentas"]["detail"] == {"clinica": {"meta": False, "google_ads": False, "ga4": False, "gsc": False,
+                                                 "crm": False}}
 
 
 def test_never_returns_secret_values(tmp_path):

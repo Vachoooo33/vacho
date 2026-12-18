@@ -9,6 +9,7 @@
     vacho backup [--to DIR] [--keep 8]             plans, changelog, reports (Sundays 23:00 via schedule)
     vacho freeroam [google-ads|meta] [--client NAME] [--execute]     ***** EXPERIMENTAL *****
     vacho health [--client NAME]                   alerts from the local store (also after every sync)
+    vacho competencia [--client NAME]              competitors: links to their ads and what the team saw there
     vacho saldo [--client NAME]                    money left in the Meta / Google Ads accounts (live, read-only)
     vacho parte [--client NAME] [--enviar] [--forzar]
                                                    daily email: what to look at today (PARTE=correo sends it
@@ -191,6 +192,8 @@ def run(argv: list[str]) -> int:
     fr.add_argument("--execute", action="store_true", help="Apply the changes (default: preview only)")
     hc = sub.add_parser("health", help="Health alerts from the local store: tracking, spend, sync, GA4 vs Ads")
     hc.add_argument("--client")
+    cp = sub.add_parser("competencia", help="Competitors: links to their active ads and the last readings")
+    cp.add_argument("--client")
     sd = sub.add_parser("saldo", help="Money left in the Meta / Google Ads accounts before the ads stop (read-only)")
     sd.add_argument("--client")
     pt = sub.add_parser("parte", help="Daily brief by email: alerts, opportunities, pacing (no AI, 0 tokens)")
@@ -404,6 +407,10 @@ def run(argv: list[str]) -> int:
             outs = [check(reg, c) for c in ([a.client] if a.client else (_not_lab(reg, reg.configs.list_clients()) or [None]))]
             _print(outs[0] if len(outs) == 1 else outs)
             return 0 if all(o["ok"] for o in outs) else 1
+        if a.cmd == "competencia":
+            from .competitors import overview
+            _print(overview(reg, a.client))
+            return 0
         if a.cmd == "saldo":
             from .funds import check as funds
             _print([funds(reg, c) for c in ([a.client] if a.client else (_not_lab(reg, reg.configs.list_clients())

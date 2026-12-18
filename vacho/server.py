@@ -328,6 +328,48 @@ def build_server(registry: Registry | None = None) -> FastMCP:
 
     @mcp.tool(annotations=STORE)
     @_clear_errors
+    def competitors_overview(client: Client = None) -> dict:
+        """The client's competitors (clients/<client>.competencia.csv on this PC) with the links to their active
+        ads in the country (Meta Ad Library, Google Ads Transparency Center; TikTok's library is Europe-only, so
+        only the organic profile) and, per platform, the summary of the last readings: active ads, longest
+        running, new in 14 days, formats, destinations, offers, change against the reading before. The ad
+        libraries have no API for these ads outside Europe: the user, or you reading ONE page the user asked for,
+        looks at them, and competitor_ads_save keeps the record. Never scrape or loop over pages unasked."""
+        from .competitors import overview
+        return overview(reg, client)
+
+    @mcp.tool(annotations=LOCAL)
+    @_clear_errors
+    def competitor_set(name: Annotated[str, Field(description="Competitor's business name")],
+                       facebook: Annotated[str, Field(description=(
+                           "Facebook Page ID (digits, exact link) or page name/URL"))] = "",
+                       web: Annotated[str, Field(description="Website or domain, for Google's Transparency Center")] = "",
+                       tiktok: Annotated[str, Field(description="TikTok handle, without @")] = "",
+                       notes: str = "", remove: bool = False, client: Client = None) -> dict:
+        """Add, update (same name) or remove a competitor in the client's list on this PC. Only with data the
+        user gave or approved in this conversation. Returns the links to see their ads."""
+        from .competitors import set_competitor
+        return set_competitor(reg, client, name, facebook, web, tiktok, notes, remove)
+
+    @mcp.tool(annotations=LOCAL)
+    @_clear_errors
+    def competitor_ads_save(competitor: Annotated[str, Field(description="Name as in the competitors list")],
+                            platform: Literal["meta", "google", "tiktok"],
+                            ads: Annotated[list[dict], Field(description=(
+                                "One object per ad seen: hook (main text), started (YYYY-MM-DD, «En circulación "
+                                "desde»), format (imagen|video|carrusel|texto|otro), offer, price, cta, destination "
+                                "(whatsapp|mensaje|web|formulario|llamada|app|tienda|otro), variants (how many ads "
+                                "use it), ad_id (library ID), notes. hook or ad_id required. Max 100."))],
+                            seen_on: Annotated[str | None, Field(description="YYYY-MM-DD, default today")] = None,
+                            client: Client = None) -> dict:
+        """Keep what was seen on one competitor's ad library page (local store only; the same competitor,
+        platform and day again replaces that reading). Only what was actually on the page: never invent a date,
+        an offer or a price. Show the user the list before saving."""
+        from .competitors import save_ads
+        return save_ads(reg, client, competitor, platform, ads, seen_on)
+
+    @mcp.tool(annotations=STORE)
+    @_clear_errors
     def vacho_errors(days: Annotated[int, Field(ge=1, le=90)] = 14) -> dict:
         """Recent failures of Vacho's tools on this PC, grouped (tool, count, versions, message; no tokens,
         emails, phones or argument values). Show the 'markdown' block as is: the user pastes it in the chat
@@ -1336,7 +1378,7 @@ def _root_env() -> dict:
 
 
 CLI_COMMANDS = ("update", "conectar", "lanzar", "sync", "atencion", "status", "export", "publish", "schedule", "google-auth", "freeroam", "backup",
-                "health", "saldo", "parte", "notes", "informe", "presentacion", "contexto", "objetivos", "lab")
+                "health", "saldo", "competencia", "parte", "notes", "informe", "presentacion", "contexto", "objetivos", "lab")
 
 
 def main(argv: list[str] | None = None) -> None:

@@ -569,6 +569,18 @@ Cuánta plata le queda a cada cuenta publicitaria antes de que los anuncios se d
 - **Cada mañana:** el sync guarda la lectura (tabla `account_funds` de la base local) y el parte avisa en «Ojo hoy» cuando alcanza para 3 días o menos o llegó a 0. En «Lo técnico» muestra el saldo y, si hay plan del mes, cuánto falta cargar para terminarlo.
 - Los dígitos de una tarjeta nunca se leen como plata ni se guardan.
 
+## Competencia asistida (0.58.7)
+
+Ver qué anuncios corre la competencia y compararlos con los propios. Fuera de Europa las bibliotecas de anuncios no tienen API para anuncios comerciales, y descargarlas de forma automática rompe sus términos: por eso es asistido.
+
+| Paso | Cómo |
+|---|---|
+| Lista | `clients/<cliente>.competencia.csv` (nombre, facebook, web, tiktok, notas), editable en Excel o con `/vacho:competencia` (tool `competitor_set`). En facebook va mejor el identificador numérico de la página. |
+| Links | `vacho competencia` o `competitors_overview`: Meta Ad Library con anuncios activos en el país y Google Ads Transparency Center por dominio. TikTok solo tiene biblioteca para Europa: queda el perfil orgánico. |
+| Lectura | Una página por vez: tú, o Claude leyendo la página que pediste en tu navegador. Por anuncio: texto principal, «En circulación desde», formato, oferta, precio, botón y destino. Se guarda con `competitor_ads_save` en la tabla `competitor_ads`; repetir el mismo día reemplaza esa lectura. |
+| Resumen | Activos, el que más tiempo lleva (30+ días suele ser uno que les funciona, no lo prueba), nuevos en 14 días, formatos, destinos, ofertas y qué cambió desde la lectura anterior. |
+| Análisis | La skill lo cruza con tus anuncios (`get_stored_performance`, nivel anuncio) y propone 3 pruebas creativas con hipótesis y KPI de negocio. Ángulos, no copias. |
+
 ## Alertas de salud (0.13)
 
 Después de cada `vacho sync` (también el programado), Vacho revisa el almacén local, sin llamar a ninguna API, y deja `reports/health/<cliente>/<fecha>.md` y `.json`. Tool `health_check`, comando `vacho health [--client]`.

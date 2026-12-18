@@ -97,6 +97,12 @@ CREATE TABLE IF NOT EXISTS account_funds (
   currency VARCHAR, remaining DOUBLE, spend_limit DOUBLE, spent DOUBLE, detail VARCHAR,
   checked_at TIMESTAMP NOT NULL, PRIMARY KEY (client, platform, account_id)
 );
+CREATE TABLE IF NOT EXISTS competitor_ads (
+  client VARCHAR NOT NULL, competitor VARCHAR NOT NULL, platform VARCHAR NOT NULL, seen_on DATE NOT NULL,
+  ad_key VARCHAR NOT NULL, ad_id VARCHAR, started DATE, format VARCHAR, hook VARCHAR, offer VARCHAR, price VARCHAR,
+  cta VARCHAR, destination VARCHAR, variants INTEGER, notes VARCHAR, saved_at TIMESTAMP NOT NULL,
+  PRIMARY KEY (client, competitor, platform, seen_on, ad_key)
+);
 CREATE TABLE IF NOT EXISTS sync_runs (
   client VARCHAR, platform VARCHAR, start_date DATE, end_date DATE, rows BIGINT,
   status VARCHAR, error VARCHAR, started_at TIMESTAMP, finished_at TIMESTAMP

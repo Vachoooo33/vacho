@@ -24,6 +24,8 @@ from __future__ import annotations
 
 import json
 import re
+import threading
+import time
 from contextlib import contextmanager
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -176,6 +178,61 @@ def name_aliases(history, norm) -> tuple[dict, dict]:
     return alias, current
 
 
+class _Gate:
+    """0.58.5: one process (the MCP server) can run tool calls at the same time. DuckDB shares one
+    database per file inside a process, so a read-only query_data connection (other settings) can't
+    open while a normal one is open, and two connections creating the schema at once collide
+    (write-write conflict on the views). Normal connections share the gate; query_data takes it
+    alone and waits a little, then says the store is busy instead of failing."""
+
+    def __init__(self):
+        self._cond = threading.Condition()
+        self._shared = 0
+        self._alone = False
+
+    @contextmanager
+    def shared(self):
+        with self._cond:
+            while self._alone:
+                self._cond.wait()
+            self._shared += 1
+        try:
+            yield
+        finally:
+            with self._cond:
+                self._shared -= 1
+                self._cond.notify_all()
+
+    @contextmanager
+    def alone(self, timeout: float):
+        deadline = time.monotonic() + timeout
+        with self._cond:
+            while self._alone or self._shared:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    raise ConfigError("The local store is busy (another Vacho task is using it, "
+                                      "for example a sync).", hint="Try again in a minute.")
+                self._cond.wait(left)
+            self._alone = True
+        try:
+            yield
+        finally:
+            with self._cond:
+                self._alone = False
+                self._cond.notify_all()
+
+
+QUERY_WAIT_SECONDS = 30
+_GATES: dict[str, _Gate] = {}
+_SCHEMA_READY: set[str] = set()
+_GATES_LOCK = threading.Lock()
+
+
+def _gate(path: str) -> _Gate:
+    with _GATES_LOCK:
+        return _GATES.setdefault(path, _Gate())
+
+
 class Store:
     def __init__(self, data_dir: str | Path):
         self.dir = Path(data_dir)
@@ -192,13 +249,19 @@ class Store:
     def connect(self):
         """Read-write connection that creates the schema. Closed on exit."""
         self.dir.mkdir(parents=True, exist_ok=True)
-        con = self._open(str(self.path))
-        try:
-            _migrate(con)
-            con.execute(SCHEMA)
-            yield con
-        finally:
-            con.close()
+        path = str(self.path)
+        with _gate(path).shared():
+            existed = self.path.is_file()
+            con = self._open(path)
+            try:
+                with _GATES_LOCK:  # schema once per process, never two at the same time
+                    if path not in _SCHEMA_READY or not existed:
+                        _migrate(con)
+                        con.execute(SCHEMA)
+                        _SCHEMA_READY.add(path)
+                yield con
+            finally:
+                con.close()
 
     def _open(self, path: str, **kw):
         duckdb = self._duckdb()
@@ -362,15 +425,16 @@ class Store:
         if not self.exists:
             raise ConfigError("The local store is empty.", hint="Run sync_data first.")
         duckdb = self._duckdb()
-        con = self._open(str(self.path), read_only=True,
-                         config={"enable_external_access": False})
-        try:
-            con.execute("SET lock_configuration = true")
-            return self._rows(con, sql, limit=max_rows)
-        except duckdb.Error as exc:
-            raise InputError(f"SQL error: {exc}") from exc
-        finally:
-            con.close()
+        with _gate(str(self.path)).alone(QUERY_WAIT_SECONDS):
+            con = self._open(str(self.path), read_only=True,
+                             config={"enable_external_access": False})
+            try:
+                con.execute("SET lock_configuration = true")
+                return self._rows(con, sql, limit=max_rows)
+            except duckdb.Error as exc:
+                raise InputError(f"SQL error: {exc}") from exc
+            finally:
+                con.close()
 
     def status(self, client: str | None = None) -> dict:
         if not self.exists:

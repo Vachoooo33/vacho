@@ -1,22 +1,45 @@
+<p align="right"><b>Español</b> · <a href="README.en.md">English</a></p>
+
+<a href="https://crowbar.pe/vacho/"><img src="docs/img/portada-es.jpg" alt="Vacho. Pregúntale a Claude cómo van tus anuncios. Gratis, open source, corre en tu PC."></a>
+
 # Vacho
 
 **fun way of running ads**
 
-Vacho es un servidor [MCP](https://modelcontextprotocol.io) que conecta Claude con las cuentas de anuncios de tus clientes: **Meta Ads, GA4, Google Ads y Search Console**. Le preguntas a Claude en lenguaje normal y él consulta los datos por ti:
+Vacho conecta Claude con tus cuentas de **Meta Ads, Google Ads, GA4, Search Console y tu CRM**. Preguntas con tus palabras y te responde con los números reales de tus cuentas.
 
-- rendimiento por campaña, ad set, anuncio o asset group (PMax y Demand Gen incluidos)
-- un resumen cruzado entre plataformas, con GA4 como métrica común
-- una auditoría de UTMs que te dice qué parte del gasto no llega a GA4
-- un **almacén local** con tu raw data diaria (campaña, ad set y anuncio) que Claude consulta sin volver a la API, y que puedes exportar a Excel o Power BI
-- **auditar Google Ads**: te pregunta el alcance y devuelve hallazgos con evidencia y una lista de cambios priorizada; si lo activas por cliente, aplica los de keywords (agregar, negativas, pausar) con dry-run y confirmación, nunca presupuestos ni pujas
-- **cruzar con tu CRM** (Respond.io + un Google Sheet de resultados) para ver el costo real por conjunto: por cita, venta o matrícula, lo que cuente tu negocio, no solo por conversación
-- **publicar** un resumen diario por cuenta, con desglose por campaña, conjunto y anuncio, a un portal web para tus clientes (`vacho publish`), sin tokens ni raw data
+> **Tú:** ¿Qué anuncio me trae clientes, no solo mensajes?
+>
+> **Claude + Vacho:** El de mensajes más baratos trajo 2 ventas. El segundo cuesta 30% más por mensaje y trajo 11. ¿Quieres que prepare el ensayo para pasarle presupuesto?
+>
+> <sub>Respuesta de ejemplo.</sub>
 
-Corre **en tu PC**: tus tokens y datos no pasan por ningún servidor intermedio. Por defecto es **solo lectura**. Si las activas, hay acciones opcionales para pausar o activar y ajustar el presupuesto diario en Meta, con dry-run, confirmación explícita, un límite de ±20% por día y un changelog.
+**[Instálalo](https://crowbar.pe/vacho/#instalar)** · [Manual](https://crowbar.pe/vacho/manual/) · [Conectar tus cuentas](docs/CONECTAR.md) · [Novedades](https://crowbar.pe/vacho/manual/#novedades)
 
-## Instalar como plugin de Claude Code (recomendado)
+<a href="https://crowbar.pe/vacho/#trailer"><img src="docs/img/trailer-es.jpg" width="640" alt="Ver el trailer de Vacho, 30 segundos con sonido"></a>
 
-La forma más fácil es el instalador de [crowbar.pe/vacho](https://crowbar.pe/vacho/): lo puede correr Claude por ti, sin terminal ni cuenta de GitHub. A mano, necesitas [uv](https://docs.astral.sh/uv/) y, en Claude Code:
+## Qué hace
+
+- **Te dice qué se movió y por qué.** Por campaña, conjunto o anuncio, y entre plataformas, con GA4 como métrica común.
+- **Mide el costo real.** Cruza la inversión con tu CRM (Respond.io o una hoja de Google) y muestra cuánto costó cada cita, venta o matrícula.
+- **Encuentra lo que se escapa.** UTMs que no llegan a GA4, anuncios cansados, términos de Google Ads que gastan sin traer nada.
+- **Arma el reporte.** KPIs, lectura y recomendaciones, listo para tu equipo o tu cliente.
+- **Hace cambios, si tú quieres.** Pausar, mover presupuesto o editar anuncios: primero un ensayo, después tu «sí», y todo queda en un registro.
+
+Guarda tu data diaria en una base local (DuckDB), que puedes exportar a Excel o Power BI.
+
+## Seguridad
+
+- **Corre en tu PC.** Tus tokens se quedan en tu máquina y no hay un servidor nuestro en el medio. Lo que Claude lee para responderte pasa por tu cuenta de Claude, como en cualquier chat.
+- **Solo lectura por defecto.** Los cambios se activan por cliente. En Meta, el presupuesto diario se mueve como máximo ±20% por día.
+- **Una excepción, apagada de fábrica.** Free Roam es experimental: si lo enciendes, ajusta presupuestos y keywords de Google Ads una vez al día sin preguntarte cada vez, siempre dentro del plan que fijaste.
+- **Código abierto.** Léelo antes de instalarlo: [Apache-2.0](LICENSE).
+
+## Instalar
+
+**Lo más fácil:** entra a [crowbar.pe/vacho](https://crowbar.pe/vacho/#instalar). Claude lo instala por ti, sin terminal ni cuenta de GitHub. Necesitas un plan de pago de Claude.
+
+**A mano**, con [uv](https://docs.astral.sh/uv/) instalado, dentro de Claude Code:
 
 ```bash
 /plugin marketplace add Vachoooo33/vacho#estable
@@ -26,19 +49,16 @@ La forma más fácil es el instalador de [crowbar.pe/vacho](https://crowbar.pe/v
 /plugin install vacho@vacho
 ```
 
-Al instalar te pide la **carpeta de Vacho**: donde vivirán `.env`, `clients/` y `data/` en tu PC (por ejemplo `Documentos/vacho`). Después escribe `/vacho:empezar`: te explica qué hace Vacho, revisa qué te falta y te da el siguiente paso. `/vacho:setup` te guía paso a paso: credenciales de solo lectura, primer sync y sync diario automático. Para conectar tus cuentas por primera vez, sigue [docs/CONECTAR.md](docs/CONECTAR.md): Meta, GA4, Google Ads, Respond.io y Search Console, paso a paso y sin experiencia técnica. Al final, arma la ficha de contexto de cada cliente con `/vacho:contexto` ([docs/CONTEXTO.md](docs/CONTEXTO.md)): quién responde los mensajes y con qué reglas, para que Claude no recomiende a ciegas.
-
-Skills incluidas, entre otras: `/vacho:empezar`, `/vacho:como-van`, `/vacho:reporte-semanal`, `/vacho:auditoria-utm`, `/vacho:fatiga-creativa`, `/vacho:comparar-periodos` y `/vacho:setup`. Los nombres están en español, pero puedes pedir todo en inglés ("weekly report", "how are my campaigns doing?"): Claude encuentra la skill y te responde en tu idioma.
-
-**Actualizar:** desde tu carpeta de Vacho, en la terminal:
+Te pide la **carpeta de Vacho**, donde vivirán `.env`, `clients/` y `data/` en tu PC (por ejemplo `Documentos/vacho`). Después escribe:
 
 ```bash
-vacho update
+/vacho:empezar
 ```
 
-Actualiza el plugin, el comando `vacho` y la tarea diaria de una vez, y te dice qué cambió. Después reinicia Claude Code (o `/reload-plugins`). Hay dos canales: **estable** (por defecto: lo que ya corrió al menos una semana con clientes reales) y **beta** (`main`, donde se desarrolla en vivo): `vacho update --canal beta` o `--canal estable` lo cambia y lo recuerda. Si una versión te da problemas, `vacho update --version 0.43.1` vuelve a esa versión (solo esa vez).
+Te explica qué hace Vacho, revisa qué te falta y te da el siguiente paso.
 
-## Instalar en Claude Desktop
+<details>
+<summary><b>Instalar en Claude Desktop, sin plugin</b></summary>
 
 Necesitas Python 3.11 o superior.
 
@@ -83,9 +103,39 @@ En Mac o Linux, el comando es `/ruta/a/vacho/.venv/bin/vacho`.
 
 **5. Guarda tu data en local (opcional).** Con `vacho sync --client <cliente>` bajas los últimos 180 días a `data/vacho.duckdb`. Después, Claude responde desde ahí con `get_stored_performance` y `query_data`. Para que se actualice solo cada mañana: `vacho schedule install --at 07:00`.
 
-Para conectar tus cuentas paso a paso: [docs/CONECTAR.md](docs/CONECTAR.md). La guía completa, con cómo sacar cada token de Meta, GA4 y Google Ads, las tools, los guardrails y las decisiones de diseño, está en [docs/GUIA.md](docs/GUIA.md).
+</details>
 
-## Tests
+<details>
+<summary><b>Actualizar y canales</b></summary>
+
+Desde tu carpeta de Vacho, en la terminal:
+
+```bash
+vacho update
+```
+
+Actualiza el plugin, el comando `vacho` y la tarea diaria de una vez, y te dice qué cambió. Después reinicia Claude Code (o `/reload-plugins`).
+
+Hay dos canales: **estable** (por defecto: lo que ya corrió al menos una semana con clientes reales) y **beta** (`main`, donde se desarrolla en vivo). `vacho update --canal beta` o `--canal estable` lo cambia y lo recuerda. Si una versión te da problemas, `vacho update --version 0.43.1` vuelve a esa versión, solo esa vez.
+
+</details>
+
+## Documentación
+
+| | |
+|---|---|
+| [Manual](https://crowbar.pe/vacho/manual/) | Atajos, comandos, límites y novedades por versión |
+| [Conectar tus cuentas](docs/CONECTAR.md) | Meta, GA4, Google Ads, Respond.io y Search Console, paso a paso |
+| [Ficha de contexto](docs/CONTEXTO.md) | Lo que Claude debe saber de cada negocio antes de recomendar |
+| [Guía técnica](docs/GUIA.md) | Cada token, herramienta, guardrail y decisión de diseño |
+| [Roadmap](ROADMAP.md) | Qué salió en cada versión y qué sigue |
+
+Los atajos tienen nombre en español, pero puedes pedir todo en inglés («weekly report»): Claude encuentra la herramienta y te responde en tu idioma.
+
+**¿Encontraste un error?** Corre `/vacho:errores`, que arma un resumen sin tokens, y [abre un issue](https://github.com/Vachoooo33/vacho/issues).
+
+<details>
+<summary><b>Desarrollo y pruebas</b></summary>
 
 ```bash
 pip install -e ".[dev]"
@@ -95,6 +145,10 @@ pip install -e ".[dev]"
 pytest -q
 ```
 
-## Licencia
+</details>
 
-[Apache-2.0](LICENSE). Vacho es un proyecto independiente que usa las APIs públicas oficiales de Meta y Google, y no está afiliado a ellas. Ver [NOTICE](NOTICE).
+---
+
+Hecho en Lima por [CROWBAR](https://crowbar.pe). ¿Prefieres que lo instalemos y manejemos por ti? [Escríbenos](https://crowbar.pe/contacto/).
+
+Licencia [Apache-2.0](LICENSE). Vacho es un proyecto independiente que usa las APIs públicas oficiales de Meta y Google, y no está afiliado a ellas. Ver [NOTICE](NOTICE).

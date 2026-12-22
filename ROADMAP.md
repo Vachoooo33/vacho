@@ -245,7 +245,7 @@ Dos formas de usarlo:
 
 Hoy `main` cambia varias veces al día porque desarrollamos en vivo con clientes reales. Un usuario no debería vivir eso.
 
-1. **Hecho (0.38): dos canales.** `main` = beta (nosotros); rama `estable` = lo que funcionó al menos una semana con clientes reales. El marketplace de los usuarios apunta a `estable` (`Vachoooo33/vacho#estable`). **Promover:** con OK, `estable` avanza (solo fast-forward) a un commit de `main` que ya lleva una semana en el cliente piloto sin errores nuevos en `/vacho:errores`; un arreglo urgente puede ir directo con OK.
+1. **Hecho (0.38): dos canales.** `main` = beta (nosotros); rama `estable` = lo que ya corrió con cuentas reales sin errores nuevos (22 dic 2026: 0.39 → 0.58.5). El marketplace de los usuarios apunta a `estable` (`Vachoooo33/vacho#estable`). **Promover:** con OK, `estable` avanza (solo fast-forward) a un commit de `main` que ya lleva una semana en el cliente piloto sin errores nuevos en `/vacho:errores`; un arreglo urgente puede ir directo con OK.
 2. **Hecho (0.38): actualizar en un comando.** `vacho update` (plugin + comando de terminal + tarea diaria); en vez de activar la actualización automática del marketplace, que pide reiniciar a ciegas.
 3. **Hecho (0.38): aviso de versión nueva.** `data_status` (cada 12 h como máximo), `vacho --version` y `/vacho:version` comparan con la última del canal y dicen "corre vacho update".
 4. **Hecho (0.38): notas de versión** cortas: `vacho update` y `/vacho:version` muestran las líneas de este roadmap entre tu versión y la nueva (sin un CHANGELOG aparte).

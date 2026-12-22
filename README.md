@@ -116,7 +116,7 @@ vacho update
 
 Actualiza el plugin, el comando `vacho` y la tarea diaria de una vez, y te dice qué cambió. Después reinicia Claude Code (o `/reload-plugins`).
 
-Hay dos canales: **estable** (por defecto: lo que ya corrió al menos una semana con clientes reales) y **beta** (`main`, donde se desarrolla en vivo). `vacho update --canal beta` o `--canal estable` lo cambia y lo recuerda. Si una versión te da problemas, `vacho update --version 0.43.1` vuelve a esa versión, solo esa vez.
+Hay dos canales: **estable** (por defecto: lo que ya corrió con cuentas reales sin errores nuevos) y **beta** (`main`, donde se desarrolla en vivo). `vacho update --canal beta` o `--canal estable` lo cambia y lo recuerda. Si una versión te da problemas, `vacho update --version 0.43.1` vuelve a esa versión, solo esa vez.
 
 </details>
 

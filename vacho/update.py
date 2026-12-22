@@ -3,7 +3,7 @@
     vacho update [--canal estable|beta] [--version X.Y.Z] [--dry-run]
 
 Channels (VACHO_CANAL in the root .env; without it, estable):
-- estable: branch `estable`, what already ran at least a week with real clients. What users get.
+- estable: branch `estable`, what already ran on real accounts with no new errors. What users get.
 - beta: branch `main`, where Vacho is developed live. Only for whoever develops it.
 
 Going back (0.44.2): `--version 0.43.1` installs that exact version from its tag (`v0.43.1`, one per

@@ -108,6 +108,41 @@ def test_beta_on_main_only_updates_and_saves_channel(root):
     assert "secreto" not in json.dumps(out)
 
 
+def plugin_copy(base, command="uv"):
+    """The plugin's folder as Claude Code leaves it; command="uvx" is a version up to 0.59.0."""
+    args = {"uv": ["run", "--with-requirements", "${CLAUDE_PLUGIN_ROOT}/requirements.txt", "python",
+                   "${CLAUDE_PLUGIN_ROOT}/servidor.py"], "uvx": ["--from", "${CLAUDE_PLUGIN_ROOT}", "vacho"]}
+    (base / ".claude-plugin").mkdir(parents=True)
+    (base / ".claude-plugin/plugin.json").write_text(
+        json.dumps({"mcpServers": {"vacho": {"command": command, "args": args[command]}}}))
+    return [{"id": "vacho@vacho", "installPath": str(base)}]
+
+
+def beta_update(root, run):
+    return up.update(root, "beta", {}, run=run, which=which, get=fake_get(), platform="linux",
+                     schedule_time=lambda: None)
+
+
+def test_update_installs_the_plugin_libraries_ahead(root, tmp_path):
+    run = Runner([{"name": "vacho", "ref": "main"}], plugin_copy(tmp_path / "p"))
+    out = beta_update(root, run)
+    assert [s["step"] for s in out["steps"]] == ["plugin", "librerías", "terminal"]
+    cmd = ["/bin/uv", "run", "--with-requirements", f"{tmp_path / 'p'}/requirements.txt", "python", "-c", "pass"]
+    assert run.calls.index(["/bin/claude", "plugin", "update", "vacho@vacho"]) < run.calls.index(cmd)
+
+
+def test_library_failure_says_what_to_do_and_goes_on(root, tmp_path):
+    out = beta_update(root, Runner([{"name": "vacho", "ref": "main"}], plugin_copy(tmp_path / "p"), fail="-c pass"))
+    st = out["steps"][1]
+    assert st["ok"] is False and "boom" in st["error"] and "/mcp" in st["why"]
+    assert out["steps"][2]["ok"] is True
+
+
+def test_a_version_started_with_uvx_has_no_libraries_step(root, tmp_path):
+    out = beta_update(root, Runner([{"name": "vacho", "ref": "main"}], plugin_copy(tmp_path / "p", "uvx")))
+    assert [s["step"] for s in out["steps"]] == ["plugin", "terminal"]
+
+
 def test_dry_run_changes_nothing(root):
     run = Runner([], [])
     out = up.update(root, "beta", {}, dry_run=True, run=run, which=which, get=fake_get(), platform="linux",

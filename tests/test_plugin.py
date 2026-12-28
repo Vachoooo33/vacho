@@ -26,6 +26,31 @@ def test_manifests_agree():
     assert plugin["version"] == vacho.__version__
 
 
+def test_plugin_starts_with_pinned_libraries():
+    """With uvx, a new version of any library reinstalled them all and passed Claude Code's 30 s limit."""
+    server = json.loads((ROOT / ".claude-plugin/plugin.json").read_text())["mcpServers"]["vacho"]
+    args = server["args"]
+    assert server["command"] == "uv" and args[0] == "run" and "--no-project" in args
+    assert args[args.index("--with-requirements") + 1] == "${CLAUDE_PLUGIN_ROOT}/requirements.txt"
+    assert args[args.index("--python") + 1] == ">=3.11"  # or it would use the open project's .python-version
+    assert args[-2:] == ["python", "${CLAUDE_PLUGIN_ROOT}/servidor.py"] and (ROOT / "servidor.py").is_file()
+    assert "requirements.txt" in (ROOT / "bin/vacho").read_text()
+
+
+def test_requirements_match_the_lock():
+    """requirements.txt comes from uv.lock (the exact command is checked in GitHub: .github/arranque.py)."""
+    import tomllib
+    lock = tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))["package"]
+    versions = {(p["name"], p.get("version")) for p in lock}
+    pins = [re.match(r"([a-z0-9._-]+)==([^ ;]+)", ln).groups()
+            for ln in (ROOT / "requirements.txt").read_text(encoding="utf-8").splitlines() if ln[:1].isalnum()]
+    assert set(pins) <= versions
+    direct = {d["name"] for d in next(p for p in lock if p["name"] == "vacho")["dependencies"]}
+    assert direct <= {name for name, _ in pins}
+    import vacho
+    assert ("vacho", vacho.__version__) in versions, "corre `uv lock`"
+
+
 def test_skills_have_frontmatter():
     skills = sorted((ROOT / "skills").glob("*/SKILL.md"))
     assert {p.parent.name for p in skills} >= {"setup", "reporte-semanal", "auditoria-utm",

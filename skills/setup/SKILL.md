@@ -23,7 +23,7 @@ Comprueba con `uv --version`. Si falta, pide permiso antes de instalarlo:
 - Windows (PowerShell): `powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"`
 - Mac/Linux: `curl -LsSf https://astral.sh/uv/install.sh | sh`
 
-Después hay que reiniciar Claude Code para que el servidor MCP de Vacho arranque.
+Después hay que reiniciar Claude Code para que el servidor MCP de Vacho arranque. La primera vez instala sus librerías y puede pasar los 30 segundos que espera Claude Code: si Vacho no aparece, dile que escriba `/mcp`, elija vacho y *Reconnect*.
 
 ## 2. Carpeta de Vacho
 

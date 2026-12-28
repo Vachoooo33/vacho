@@ -14,7 +14,8 @@ first version with `vacho update` (an older one could not come back by itself).
 Steps, in order (each one says ok, error or what to do by hand):
 1. Plugin: `claude plugin marketplace update` + `claude plugin update`. If the marketplace follows
    another branch than the channel's, it is removed and added again with `#<branch>` and the plugin
-   is reinstalled with the same Vacho folder (`vacho_home`), read before removing it.
+   is reinstalled with the same Vacho folder (`vacho_home`), read before removing it. Then its
+   libraries are installed right away, so Claude Code does not wait for them on its next start.
 2. Terminal command: `uv tool install --force git+https://github.com/Vachoooo33/vacho@<branch>`.
 3. Daily task: if one is installed, `vacho schedule install --at <its time>` again, so it points at
    the new copy and keeps its time.
@@ -132,6 +133,33 @@ def plugin_commands(run, claude: str, home: Path, branch: str) -> tuple[list[lis
             [claude, "plugin", "update", "vacho@vacho"]], "actualizar"
 
 
+def prepare_command(uv: str, root: Path) -> list[str] | None:
+    """The command that installs the libraries of the plugin copy in `root` and exits: the one Claude Code
+    uses to start it, running nothing. None if that copy starts another way (uvx, up to 0.59.0)."""
+    try:
+        manifest = json.loads((root / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
+        server = manifest["mcpServers"]["vacho"]
+        args = [a.replace("${CLAUDE_PLUGIN_ROOT}", str(root)) for a in server["args"]]
+        return [uv, *args[:args.index("python")], "python", "-c", "pass"] if server["command"] == "uv" else None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def prepare_plugin(run, claude: str, uv: str) -> dict | None:
+    """Install the updated plugin's libraries now, so Claude Code does not wait for them on its next start
+    (it gives up after 30 s). None if there is nothing to do."""
+    plugins = _json(run, [claude, "plugin", "list", "--json"]) or []
+    path = next((p.get("installPath") for p in plugins if isinstance(p, dict) and p.get("id") == "vacho@vacho"), None)
+    cmd = prepare_command(uv, Path(path)) if path else None
+    if cmd is None:
+        return None
+    r = run(cmd)
+    return {"step": "librerías", "ok": True} if r.returncode == 0 else {
+        "step": "librerías", "ok": False, "error": _err(r),
+        "why": "No es grave: se instalan al abrir Claude Code. Si Vacho no conecta, escribe /mcp, "
+               "elige vacho y Reconnect."}
+
+
 def _err(r: subprocess.CompletedProcess) -> str:
     return ((r.stderr or "") + (r.stdout or "")).strip()[-400:]
 
@@ -215,7 +243,7 @@ def update(root: Path, arg_channel: str | None = None, base: dict | None = None,
         out["saved_channel"] = True
 
     # 1. Plugin of Claude Code
-    claude = which("claude")
+    claude, uv = which("claude"), which("uv")
     if not claude:
         out["steps"].append({"step": "plugin", "ok": None, "manual": [
             f"/plugin marketplace add {REPO}#{br}  (si ya lo tienes en otro canal: /plugin marketplace remove vacho primero)",
@@ -232,9 +260,10 @@ def update(root: Path, arg_channel: str | None = None, base: dict | None = None,
             else:
                 step["ok"] = True
         out["steps"].append(step)
+        if uv and step.get("ok") and (libs := prepare_plugin(run, claude, uv)):
+            out["steps"].append(libs)
 
     # 2–3. Terminal command and daily task
-    uv = which("uv")
     spec = f"git+https://github.com/{REPO}@{br}"
     at = (schedule_time or schedule.current_time)()
     if not uv:

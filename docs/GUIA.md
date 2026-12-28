@@ -205,11 +205,13 @@ Un solo comando, desde tu carpeta de Vacho:
 vacho update
 ```
 
-1. **Plugin de Claude Code:** `claude plugin marketplace update` y `claude plugin update`. Si el marketplace sigue otra rama que la del canal, lo quita, lo vuelve a agregar con `Vachoooo33/vacho#<rama>` y reinstala el plugin con la misma carpeta de Vacho.
+1. **Plugin de Claude Code:** `claude plugin marketplace update` y `claude plugin update`. Si el marketplace sigue otra rama que la del canal, lo quita, lo vuelve a agregar con `Vachoooo33/vacho#<rama>` y reinstala el plugin con la misma carpeta de Vacho. Desde 0.59.1 también deja instaladas sus librerías, para que Claude Code no espere al abrir.
 2. **Comando de terminal:** `uv tool install --force "git+https://github.com/Vachoooo33/vacho@<rama>"`.
 3. **Tarea diaria:** si hay una, la vuelve a instalar con la misma hora, apuntando a la copia nueva.
 
 En Windows, `vacho.exe` no se puede reemplazar mientras corre: los pasos 2 y 3 siguen en una ventana nueva de PowerShell en cuanto termina el comando, con registro en `data/logs/update.log`. Si no hay `claude` o `uv`, te dice qué hacer a mano. `--dry-run` muestra los pasos sin cambiar nada. Al final, reinicia Claude Code (o `/reload-plugins`).
+
+**Si Vacho no aparece en Claude Code:** escribe `/mcp`, elige vacho y *Reconnect*. Claude Code espera 30 segundos a cada conector y la primera instalación de las librerías puede tardar más.
 
 **Canales:** `estable` (por defecto) es la rama `estable`: lo que ya corrió con cuentas reales sin errores nuevos. `beta` es `main`, donde se desarrolla en vivo. `vacho update --canal beta   # o --channel beta` (o `estable`) cambia de canal y lo guarda como `VACHO_CANAL` en el `.env` de la raíz. **Volver atrás (0.44.2):** si una versión te da problemas, `vacho update --version 0.43.1` instala esa versión exacta (cada una tiene su etiqueta `v0.43.1` en GitHub; desde la 0.38.0). Es solo esa vez: el siguiente `vacho update` vuelve a lo último de tu canal. `vacho --version`, `/vacho:version` y `data_status` avisan cuando hay una versión nueva en tu canal y qué trae (sale de las líneas de este roadmap).
 

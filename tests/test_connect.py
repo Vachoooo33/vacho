@@ -209,3 +209,58 @@ def test_google_login_keeps_drive_when_a_client_launches_from_a_tracker(home):
     call(a, "client", {"name": "nuevo"})
     assert call(a, "google", {"ads": True, "sheets": True})[0] == 200
     assert done.wait(2) and calls == ["ads,sheets,drive"]
+
+
+WRITE = "EAAC" + "y" * 60
+
+
+def test_the_change_key_is_separate_and_must_be_able_to_change(home):
+    """0.60.1: reading and changing use two keys; the page takes both and never shows them back."""
+    can = {TOKEN: False, WRITE: True}
+    a = app(home, meta_check=lambda tok, *x: {"name": "Cuenta Tienda", "currency": "PEN", "can_write": can[tok]})
+    env = home / "clients/tienda.env"
+    assert call(a, "write", {"client": "tienda", "token": WRITE})[0] == 400  # the read key goes first
+    assert call(a, "meta", {"client": "tienda", "token": TOKEN, "account": "123"})[0] == 200
+    code, out = call(a, "write", {"client": "tienda", "token": TOKEN})
+    assert code == 400 and "mismo token" in out["message"]
+    assert call(a, "write", {"client": "tienda", "token": "corto"})[0] == 400
+    code, out = call(a, "write", {"client": "tienda", "token": WRITE})
+    assert code == 200 and "VACHO_ENABLE_WRITES" in out["message"] and WRITE not in json.dumps(out)
+    v = env_values(env)
+    assert v["META_WRITE_ACCESS_TOKEN"] == WRITE and v["META_ACCESS_TOKEN"] == TOKEN
+    state = json.dumps(call(a, "state", method="GET")[1])
+    assert '"write": true' in state and WRITE not in state
+    (home / ".env").write_text("VACHO_ENABLE_WRITES=true\n")
+    assert "VACHO_ENABLE_WRITES" not in call(a, "write", {"client": "tienda", "token": WRITE})[1]["message"]
+    r = call(a, "test", {"client": "tienda"})[1]["results"]
+    assert r["meta"]["ok"] and r["write"]["ok"]
+    can[WRITE] = False
+    assert call(a, "write", {"client": "tienda", "token": WRITE})[0] == 400
+    assert not call(a, "test", {"client": "tienda"})[1]["results"]["write"]["ok"]
+
+
+def test_each_client_can_have_its_own_meta_app(home):
+    """0.60.1: the app secret in the root .env may be another client's app; Meta refuses the token with it."""
+    mine, other = "a1" * 16, "b2" * 16
+    (home / ".env").write_text(f"META_APP_SECRET={other}\n")
+    seen = []
+
+    def check(tok, acc, secret=None, version=None):
+        seen.append(secret)
+        if secret != mine:
+            raise RuntimeError("Invalid appsecret_proof provided in the API argument (HTTP 400, code 100)")
+        return {"name": "Cuenta Tienda", "currency": "PEN", "can_write": tok == WRITE}
+    a = app(home, meta_check=check)
+    body = {"client": "tienda", "token": TOKEN, "account": "123"}
+    code, out = call(a, "meta", body)
+    assert code == 400 and "otra app" in out["message"] and seen == [other]
+    assert call(a, "meta", {**body, "secret": "no-es-clave"})[0] == 400 and len(seen) == 1
+    code, out = call(a, "meta", {**body, "secret": mine})
+    assert code == 200 and mine not in json.dumps(out)
+    assert env_values(home / "clients/tienda.env")["META_APP_SECRET"] == mine
+    assert env_values(home / ".env")["META_APP_SECRET"] == other  # the other client keeps its own
+    assert call(a, "write", {"client": "tienda", "token": WRITE})[0] == 200 and seen[-1] == mine
+
+
+def test_every_text_of_the_page_exists_in_both_languages():
+    assert set(cn.T["es"]) == set(cn.T["en"])

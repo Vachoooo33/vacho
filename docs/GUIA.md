@@ -410,7 +410,7 @@ vacho publish --client cliente_demo
 Vienen **apagadas**. Para activarlas:
 
 1. En `.env` (el global), pon `VACHO_ENABLE_WRITES=true`. Un perfil de cliente no puede activarlas.
-2. En el perfil del cliente, agrega `META_WRITE_ACCESS_TOKEN`: un token **distinto** del de lectura, de otro system user con `ads_management`.
+2. En el perfil del cliente, agrega `META_WRITE_ACCESS_TOKEN`: un token **distinto** del de lectura, de otro system user con `ads_management`. Desde la 0.60.1 se pega en `vacho conectar` → *Cambios desde Vacho*: Vacho lo prueba y lo guarda.
 3. Reinicia Claude. Solo entonces aparecen estas tools:
 
 | Tool | Acciones |

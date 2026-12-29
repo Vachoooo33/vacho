@@ -34,6 +34,7 @@ OAUTH_FILE = "secrets/google-oauth-client.json"
 IDLE_SECONDS = 20 * 60
 MAX_BODY = 64 * 1024
 TOKEN_RE = re.compile(r"^[A-Za-z0-9_.\-|=:+/]{20,600}$")
+SECRET_RE = re.compile(r"^[0-9a-fA-F]{32}$")  # a Meta app secret
 
 # Where each key is created (also in docs/CONECTAR.md).
 LINKS = {
@@ -133,6 +134,14 @@ T = {
         "create": "Crear", "saved": "Guardado", "missing": "Falta", "save": "Probar y guardar",
         "meta_h": "Meta Ads", "meta_p": "Token de solo lectura (permiso ads_read) y el ID de la cuenta publicitaria.",
         "meta_token": "Token", "meta_account": "ID de la cuenta publicitaria (act_… o solo números)",
+        "meta_secret": "Clave secreta de la app (opcional; Configuración de la app → Básica)",
+        "write_h": "Cambios desde Vacho (opcional)", "write_p": "Para pausar, prender o mover presupuestos. Va con otro token, con permiso ads_management, para que leer y cambiar usen llaves distintas. Vacho te muestra el antes y el después y espera tu «sí».",
+        "write_token": "Token para hacer cambios",
+        "e_secret": "La clave secreta guardada es de otra app. Pega la clave secreta de la app que creó este token (Configuración de la app → Básica).",
+        "e_secret_bad": "Eso no parece una clave secreta: son 32 letras y números.",
+        "e_write_first": "Primero guarda el token de lectura y la cuenta.", "e_write_same": "Es el mismo token de lectura. Para los cambios genera otro.",
+        "e_write_perm": "No veo el permiso ads_management en este token: genera uno que lo tenga.",
+        "ok_write": "Listo: Vacho puede proponer cambios en «{name}».", "write_off": " Falta encenderlos en esta computadora: pon VACHO_ENABLE_WRITES=true en el archivo .env de tu carpeta de Vacho y reinicia Claude.",
         "google_h": "Google Ads, GA4 y Search Console", "google_p": "Inicia sesión con tu correo de Google: se abre la página de Google en otra pestaña.",
         "google_file": "Archivo de la app de Google (.json)", "google_file_p": "Te lo da tu agencia, o lo creas con la guía docs/CONECTAR.md.",
         "google_login": "Conectar Google", "google_wait": "Esperando a Google en la otra pestaña…",
@@ -174,6 +183,14 @@ T = {
         "create": "Create", "saved": "Saved", "missing": "Missing", "save": "Test and save",
         "meta_h": "Meta Ads", "meta_p": "A read-only token (ads_read permission) and the ad account ID.",
         "meta_token": "Token", "meta_account": "Ad account ID (act_… or just the numbers)",
+        "meta_secret": "App secret (optional; App settings → Basic)",
+        "write_h": "Changes from Vacho (optional)", "write_p": "To pause, turn on or move budgets. It uses another token, with the ads_management permission, so reading and changing have separate keys. Vacho shows you the before and after and waits for your “yes”.",
+        "write_token": "Token to make changes",
+        "e_secret": "The saved app secret belongs to another app. Paste the secret of the app that created this token (App settings → Basic).",
+        "e_secret_bad": "That doesn't look like an app secret: it has 32 letters and numbers.",
+        "e_write_first": "Save the read token and the account first.", "e_write_same": "That is the same read token. Generate another one for changes.",
+        "e_write_perm": "I can't see the ads_management permission in this token: generate one that has it.",
+        "ok_write": "Done: Vacho can propose changes in «{name}».", "write_off": " They still need to be turned on on this computer: set VACHO_ENABLE_WRITES=true in the .env file of your Vacho folder and restart Claude.",
         "google_h": "Google Ads, GA4 and Search Console", "google_p": "Sign in with your Google account: Google's page opens in another tab.",
         "google_file": "Google app file (.json)", "google_file_p": "Your agency gives it to you, or you create it with docs/CONECTAR.md.",
         "google_login": "Connect Google", "google_wait": "Waiting for Google in the other tab…",
@@ -300,6 +317,7 @@ class ConnectApp:
             v = env_values(self._client_file(name))
             out["status"] = {
                 "meta": bool(v.get("META_ACCESS_TOKEN") and v.get("META_AD_ACCOUNT_ID")),
+                "write": bool(v.get("META_WRITE_ACCESS_TOKEN")),
                 "respondio": bool(v.get("RESPONDIO_API_TOKEN")),
                 "ga4": bool(v.get("GA4_PROPERTY_ID")),
                 "ads": bool(v.get("GOOGLE_ADS_CUSTOMER_ID")),
@@ -335,17 +353,45 @@ class ConnectApp:
             raise ConnectError(self.t["e_token"])
         if not account.isdigit():
             raise ConnectError(self.t["e_account"])
-        s = self._configs().base
-        try:
-            info = self.meta_check(token, account, s.get("META_APP_SECRET") or None,
-                                   s.get("META_API_VERSION") or "v24.0")
-        except Exception as exc:
-            raise ConnectError(f"{self.t['e_meta']}: {_clean_err(exc)}") from None
+        secret = str(body.get("secret") or "").strip()
+        if secret and not SECRET_RE.match(secret):
+            raise ConnectError(self.t["e_secret_bad"])
+        info = self._try_meta(name, token, account, secret)
         if info.get("can_write"):
             raise ConnectError(self.t["e_write"])
-        self._save(self._client_file(name), {"META_ACCESS_TOKEN": token, "META_AD_ACCOUNT_ID": account})
+        self._save(self._client_file(name), {"META_ACCESS_TOKEN": token, "META_AD_ACCOUNT_ID": account,
+                                             **({"META_APP_SECRET": secret} if secret else {})})
         return {"ok": True, "message": self.t["ok_meta"].format(name=info.get("name"),
                                                                 currency=info.get("currency") or "—")}
+
+    def _try_meta(self, name: str, token: str, account: str, secret: str = "") -> dict:
+        """The account behind a token. Each business has its own app: its secret goes in the client's profile, and
+        the one in the root .env may belong to another client's app (Meta then refuses the token)."""
+        s = self._configs().settings(name)
+        try:
+            return self.meta_check(token, account, secret or s.meta_app_secret or None, s.meta_api_version or "v24.0")
+        except Exception as exc:
+            if "appsecret_proof" in str(exc):
+                raise ConnectError(self.t["e_secret"]) from None
+            raise ConnectError(f"{self.t['e_meta']}: {_clean_err(exc)}") from None
+
+    def meta_write(self, body: dict) -> dict:
+        """0.60.1: the second key, the one that can change campaigns. Never the read one."""
+        name = self._need_client(body.get("client"))
+        token = str(body.get("token") or "").strip()
+        if not TOKEN_RE.match(token):
+            raise ConnectError(self.t["e_token"])
+        s = self._configs().settings(name)
+        if not (s.meta_access_token and s.meta_ad_account_id):
+            raise ConnectError(self.t["e_write_first"])
+        if token == s.meta_access_token:
+            raise ConnectError(self.t["e_write_same"])
+        info = self._try_meta(name, token, re.sub(r"^act_", "", s.meta_ad_account_id))
+        if not info.get("can_write"):
+            raise ConnectError(self.t["e_write_perm"])
+        self._save(self._client_file(name), {"META_WRITE_ACCESS_TOKEN": token})
+        return {"ok": True, "message": self.t["ok_write"].format(name=info.get("name")) +
+                ("" if s.enable_writes else self.t["write_off"])}
 
     def respondio(self, body: dict) -> dict:
         name = self._need_client(body.get("client"))
@@ -449,6 +495,15 @@ class ConnectApp:
                                    name=info.get("name"), currency=info.get("currency") or "—")}
             except Exception as exc:
                 res["meta"] = {"ok": False, "message": f"{t['e_meta']}: {_clean_err(exc)}"}
+        if s.meta_write_access_token and s.meta_ad_account_id:
+            try:
+                info = self.meta_check(s.meta_write_access_token, re.sub(r"^act_", "", s.meta_ad_account_id),
+                                       s.meta_app_secret or None, s.meta_api_version or "v24.0")
+                ok = bool(info.get("can_write"))
+                res["write"] = {"ok": ok, "message": t["e_write_perm"] if not ok else t["ok_write"].format(
+                    name=info.get("name")) + ("" if s.enable_writes else t["write_off"])}
+            except Exception as exc:
+                res["write"] = {"ok": False, "message": f"{t['e_meta']}: {_clean_err(exc)}"}
         if s.gads_client_id and s.gads_client_secret and s.gads_refresh_token:
             try:
                 self.google_check(s.gads_client_id, s.gads_client_secret, s.gads_refresh_token)
@@ -508,7 +563,7 @@ class ConnectApp:
                 raise ValueError
         except ValueError:
             return 400, "text/plain", b"bad json"
-        routes = {"client": self.new_client, "meta": self.meta, "respondio": self.respondio,
+        routes = {"client": self.new_client, "meta": self.meta, "write": self.meta_write, "respondio": self.respondio,
                   "google-file": self.google_file, "google": self.google_start, "google-ids": self.google_ids,
                   "sheet": self.sheet,
                   "test": self.test_saved}
@@ -540,8 +595,8 @@ PAGE = r"""<!DOCTYPE html>
 :root{--ink:#F2EFE8;--bg:#0F0F0F;--olive:#4D6040;--olive2:#8FA67A;--muted:#A6A29A;--line:#2A2A2A;--bad:#E0907A}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif}
 main{max-width:720px;margin:0 auto;padding:32px 20px 64px}
-h1,h2{font-family:"Barlow Condensed","Arial Narrow",sans-serif;text-transform:uppercase;margin:0}
-h1{font-size:44px;line-height:1}h1 em{color:var(--olive2);font-style:normal}h2{font-size:24px}
+h1,h2,h3{font-family:"Barlow Condensed","Arial Narrow",sans-serif;text-transform:uppercase;margin:0}
+h1{font-size:44px;line-height:1}h1 em{color:var(--olive2);font-style:normal}h2{font-size:24px}h3{font-size:20px}
 .k{font:12px/1.4 "JetBrains Mono",ui-monospace,monospace;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
 .lead{color:var(--muted);margin:8px 0 24px}
 section{border:1px solid var(--line);padding:20px;margin:0 0 16px}
@@ -556,6 +611,7 @@ button.ghost{background:transparent;color:var(--ink)}button:disabled{opacity:.5;
 a{color:var(--olive2)}.row{display:flex;gap:16px;flex-wrap:wrap}.row label{display:flex;gap:6px;align-items:center;margin:8px 0;color:var(--ink)}
 .msg{min-height:1.5em;font-size:14px}.msg.ok{color:var(--olive2)}.msg.bad{color:var(--bad)}.msg.warn{color:#E6C36A}
 .end{display:flex;justify-content:flex-end}
+.sub{border-top:1px solid var(--line);margin-top:20px;padding-top:16px}
 </style></head><body><main>
 <p class="k">Vacho</p><h1><em>Vacho</em> · <span data-t="title"></span></h1><p class="lead" data-t="lead"></p>
 
@@ -568,7 +624,12 @@ a{color:var(--olive2)}.row{display:flex;gap:16px;flex-wrap:wrap}.row label{displ
 <p class="msg" id="r-meta" role="status"></p><p data-t="meta_p"></p><p><a data-link="meta" target="_blank" rel="noopener" data-t="where"></a></p>
 <label for="meta-token" data-t="meta_token"></label><input id="meta-token" type="password" autocomplete="off">
 <label for="meta-acc" data-t="meta_account"></label><input id="meta-acc" type="text" autocomplete="off" inputmode="numeric">
-<button id="meta-b" data-t="save"></button><p class="msg" id="m-meta" role="status"></p></section>
+<label for="meta-secret" data-t="meta_secret"></label><input id="meta-secret" type="password" autocomplete="off">
+<button id="meta-b" data-t="save"></button><p class="msg" id="m-meta" role="status"></p>
+<div class="sub"><div class="top"><h3 data-t="write_h"></h3><span class="st" data-st="write"></span></div>
+<p class="msg" id="r-write" role="status"></p><p data-t="write_p"></p>
+<label for="write-token" data-t="write_token"></label><input id="write-token" type="password" autocomplete="off">
+<button class="ghost" id="write-b" data-t="save"></button><p class="msg" id="m-write" role="status"></p></div></section>
 
 <section id="s-google"><div class="top"><h2 data-t="google_h"></h2><span class="st" data-st="google"></span></div>
 <p class="msg" id="r-google" role="status"></p><p data-t="google_p"></p>
@@ -609,12 +670,12 @@ function post(a,body,msg,btn,after){if(btn)btn.disabled=true;
   .then(function(d){say(msg,d.message||'',d.ok);if(d.ok&&after)after();load();})
   .catch(function(e){say(msg,String(e),false);}).finally(function(){if(btn)btn.disabled=false;});}
 function cl(){return $('client').value;}
-function st(k,on){var e=document.querySelector('[data-st="'+k+'"]');e.textContent=on?T.saved:k==='sheet'?T.optional:T.missing;e.className='st'+(on?' on':'');}
+function st(k,on){var e=document.querySelector('[data-st="'+k+'"]');e.textContent=on?T.saved:k==='sheet'||k==='write'?T.optional:T.missing;e.className='st'+(on?' on':'');}
 function load(){fetch(base+'/state'+(cl()?'?client='+encodeURIComponent(cl()):'')).then(function(r){return r.json();}).then(function(s){S=s;
   var sel=$('client'),cur=sel.value||s.client;sel.innerHTML='';
   s.clients.forEach(function(c){var o=document.createElement('option');o.value=c;o.textContent=c;sel.appendChild(o);});
   if(cur&&s.clients.indexOf(cur)>=0)sel.value=cur;
-  var x=s.status||{};st('meta',x.meta);st('respondio',x.respondio);st('sheet',x.sheet);st('google',s.google_login&&(x.ga4||x.ads||x.gsc));
+  var x=s.status||{};st('meta',x.meta);st('write',x.write);st('respondio',x.respondio);st('sheet',x.sheet);st('google',s.google_login&&(x.ga4||x.ads||x.gsc));
   $('g-file').hidden=!!s.google_file;
   var u=s.in_use||{},parts=[];['ads','ga4','sheets','gsc','drive'].forEach(function(k){var c=u[k]||[];if(!c.length)return;
     if(!ticked&&$('g-'+k))$('g-'+k).checked=true;parts.push(T['s_'+k]+' '+T['in']+' '+c.join(', '));});
@@ -628,13 +689,14 @@ function load(){fetch(base+'/state'+(cl()?'?client='+encodeURIComponent(cl()):''
 $('client').onchange=load;
 $('newc').oninput=function(){say('m-client','',true);};
 $('newc-b').onclick=function(){if(!$('newc').value.trim()){say('m-client','',true);$('newc').focus();return;}post('client',{name:$('newc').value},'m-client',this,function(){$('client').value=$('newc').value.trim().toLowerCase();$('newc').value='';});};
-$('meta-b').onclick=function(){post('meta',{client:cl(),token:$('meta-token').value,account:$('meta-acc').value},'m-meta',this,function(){$('meta-token').value='';});};
+$('meta-b').onclick=function(){post('meta',{client:cl(),token:$('meta-token').value,account:$('meta-acc').value,secret:$('meta-secret').value},'m-meta',this,function(){$('meta-token').value='';$('meta-secret').value='';});};
+$('write-b').onclick=function(){post('write',{client:cl(),token:$('write-token').value},'m-write',this,function(){$('write-token').value='';});};
 $('rio-b').onclick=function(){post('respondio',{client:cl(),token:$('rio-token').value},'m-rio',this,function(){$('rio-token').value='';});};
 $('sheet-b').onclick=function(){post('sheet',{client:cl(),link:$('sheet-link').value},'m-sheet',this,function(){$('sheet-link').value='';});};
 $('ids-b').onclick=function(){post('google-ids',{client:cl(),ga4:$('ga4').value,ads:$('ads').value,gsc:$('gsc').value},'m-ids',this);};
 $('g-json').onchange=function(){var f=this.files[0];if(!f)return;f.text().then(function(t){post('google-file',{json:t},'m-google',null);});};
 $('g-b').onclick=function(){post('google',{ads:$('g-ads').checked,ga4:$('g-ga4').checked,sheets:$('g-sheets').checked,gsc:$('g-gsc').checked},'m-google',this);};
-$('test-b').onclick=function(){var b=this;b.disabled=true;say('m-test',T.testing,true);['meta','google','respondio','sheet'].forEach(function(k){say('r-'+k,'',true);});
+$('test-b').onclick=function(){var b=this;b.disabled=true;say('m-test',T.testing,true);['meta','write','google','respondio','sheet'].forEach(function(k){say('r-'+k,'',true);});
   fetch(base+'/test',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({client:cl()})})
   .then(function(r){return r.json();}).then(function(d){say('m-test',d.message||'',d.ok);
     Object.keys(d.results||{}).forEach(function(k){var x=d.results[k],m=$('r-'+k);

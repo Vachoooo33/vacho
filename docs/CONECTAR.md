@@ -58,7 +58,7 @@ Vas a crear tres cosas: una **app** (la "llave" que Meta pide para usar su API),
 
 **1.1 Crea la app.** Entra a [developers.facebook.com](https://developers.facebook.com) → *Mis apps* → *Crear app*. Nómbrala `Vacho lectura`. En el caso de uso, elige **Crear y administrar anuncios con la API de marketing** (si te pregunta el tipo, *Negocios*). Conéctala a tu portafolio comercial. No hace falta publicarla.
 
-**1.2 Copia la clave secreta.** En la app: *Configuración de la app* → *Básica* → *Clave secreta de la app* → *Mostrar*. Pégala en tu archivo como `META_APP_SECRET=`. Sirve para que, si alguien roba tu token, no le funcione sin esta clave.
+**1.2 Copia la clave secreta.** En la app: *Configuración de la app* → *Básica* → *Clave secreta de la app* → *Mostrar*. Pégala en `vacho conectar` («Clave secreta de la app») o en tu archivo como `META_APP_SECRET=`. Si manejas varios negocios, cada uno tiene su app: su clave va en el perfil de ese cliente. Sirve para que, si alguien roba tu token, no le funcione sin esta clave.
 
 **1.3 Crea el usuario del sistema.** Entra a [business.facebook.com/settings](https://business.facebook.com/settings) → *Usuarios* → *Usuarios del sistema* → *Agregar*. Nombre: `vacho-lectura`. Rol: **Empleado** (no administrador).
 
@@ -72,8 +72,11 @@ Vas a crear tres cosas: una **app** (la "llave" que Meta pide para usar su API),
 
 **1.7 Prueba.** En Claude, abre una conversación nueva y pregunta: «usa list_clients» y luego «¿cómo van mis campañas de Meta en los últimos 7 días?». Si responde con números, Meta está listo. Después baja la historia (180 días, unos minutos): `vacho sync --client <tu-cliente>`.
 
+**1.8 Hacer cambios desde Vacho (opcional).** Leer y cambiar usan llaves distintas. Crea **otro** usuario del sistema (`vacho-cambios`, rol Empleado), asígnale la cuenta con **Administrar campañas** y genera su token con la misma app y los permisos `ads_read` y `ads_management`. Pégalo en `vacho conectar` → *Cambios desde Vacho*. Para encenderlo en tu computadora, `VACHO_ENABLE_WRITES=true` en el `.env` de tu carpeta de Vacho y reinicia Claude. Reglas y límites: [GUIA.md](GUIA.md#fase-2-escrituras-con-guardrails-meta).
+
 | Si ves este error | Qué significa | Qué hacer |
 |---|---|---|
+| La clave secreta es de otra app | El `.env` guarda la clave de la app de otro cliente | Pega la clave de la app que creó este token |
 | Código 190, token inválido | Token mal copiado, vencido o revocado | Genera uno nuevo (1.5) y pégalo completo |
 | Falta permiso / `ads_read` | El token no tiene `ads_read` | Repite 1.5 marcando `ads_read` |
 | No tiene acceso a la cuenta | Falta asignar la cuenta al usuario del sistema | Repite 1.4 |

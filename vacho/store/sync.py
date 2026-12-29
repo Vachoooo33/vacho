@@ -18,8 +18,8 @@ from zoneinfo import ZoneInfo
 
 from ..dates import DateRange, parse_date_range, today_in
 from ..errlog import clean
-from ..errors import ConfigError, InputError, VachoError
-from ..sources.meta import normalize_meta_row
+from ..errors import BusyError, ConfigError, InputError, VachoError
+from ..sources.meta import SPARE_FIELDS, normalize_meta_row
 from .db import Store, now, to_json
 
 PLATFORMS = ("meta", "google_ads", "ga4", "gsc", "crm")
@@ -55,8 +55,10 @@ def _s(v) -> str | None:
 
 # ---- normalisers ----------------------------------------------------------------------
 def meta_fact(client: str, account: str, level: str, raw: dict, result_actions: list[str],
-              dr: DateRange, synced, events: dict | None = None, values: bool = True) -> dict:
+              dr: DateRange, synced, events: dict | None = None, values: bool = True, refused=()) -> dict:
     p = normalize_meta_row(raw, level, result_actions, dr, daily=True, values=values)
+    if "video_thruplay_watched_actions" in refused:
+        p.extra["thruplays"] = None  # not asked: unknown, not zero
     event = (events or {}).get(str(raw.get("adset_id")))  # what the ad set optimises for (0.60)
     return {
         "client": client, "platform": "meta", "account_id": account, "level": level,
@@ -220,6 +222,9 @@ class Syncer:
             self.store.log_run(con, s.client, platform, dr.start, dr.end, sum(counts.values()),
                                "error", str(exc), started)
             out = {"status": "error", "error": clean(str(exc)), "range": dr.as_dict(), "rows": counts}
+            if isinstance(exc, BusyError) and hasattr(src, "client"):
+                from ..meta_probe import probe
+                out["diagnosis"] = probe(src, w.end)
             if saved and any(counts.values()) and not date_range:  # the next run starts at the last saved day
                 out["saved_until"] = saved.isoformat()
                 out["note"] = (f"Saved up to {saved.isoformat()}. Run the same command again: it goes on from there. / "
@@ -229,6 +234,8 @@ class Syncer:
             if hasattr(src, "missed"):
                 src.missed = None  # only a sync may leave a day out
         out = {"status": "partial" if missed else "ok", "range": dr.as_dict(), "rows": counts}
+        if given_up := sorted(getattr(src, "refused", set()) & {f for g in SPARE_FIELDS for f in g}):
+            out["without_fields"] = given_up  # Meta breaks on them today; the rest is complete
         if missed:
             days = sorted({d.isoformat() for ds in missed.values() for d in ds})
             self.store.log_missing(con, s.client, platform, dr.start, dr.end, missed, started, sum(counts.values()))
@@ -324,7 +331,7 @@ class Syncer:
             for sub in windows(w.start, w.end, 14 if level == "ad" else 31):
                 for r in src.raw(sub, level, daily=True):
                     f = meta_fact(s.client, account, level, r, s.meta_result_actions, sub, synced, events,
-                                  getattr(src, "has_values", True))
+                                  getattr(src, "has_values", True), getattr(src, "refused", ()))
                     facts.append(f)
                     raw_rows.append((s.client, "meta", account, level, f["date"], f["entity_id"],
                                      to_json(r), synced))

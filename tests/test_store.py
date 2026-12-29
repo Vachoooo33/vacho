@@ -242,7 +242,13 @@ def test_a_first_sync_that_breaks_halfway_goes_on_from_there(home):
             raise BusyError("unexpected error", platform="Meta")
         return good(dr, level, daily)
     reg.fake_meta.raw = raw
+
+    class Down:
+        def get_all(self, *a, **k):
+            raise BusyError("unexpected error (HTTP 400, code 2, subcode 1504044)", platform="Meta")
+    reg.fake_meta.client, reg.fake_meta.account = Down(), "act_222"
     m = syncer(reg).sync("cliente_demo")["platforms"]["meta"]
+    assert m["diagnosis"]["conclusion"] and m["diagnosis"]["tests"][0]["error"] == "code 2 subcode 1504044"
     last = second - timedelta(days=1)
     assert m["status"] == "error" and m["saved_until"] == last.isoformat() and "sigue desde ahí" in m["note"]
     reg.fake_meta.raw = good

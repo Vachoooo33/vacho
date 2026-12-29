@@ -76,7 +76,7 @@ Vas a crear tres cosas: una **app** (la "llave" que Meta pide para usar su API),
 
 | Si ves este error | Qué significa | Qué hacer |
 |---|---|---|
-| «Error inesperado» o código 2 | Meta tuvo un tropiezo; no son tus llaves | Corre el mismo comando otra vez: sigue desde el último día guardado. Desde la 0.60.2 Vacho reintenta solo |
+| «Error inesperado» o código 2 | Meta tuvo un tropiezo; no son tus llaves | Corre el mismo comando otra vez: sigue desde el último día guardado. Desde la 0.60.2 Vacho reintenta solo y, si no puede, el resultado trae `diagnosis` con la causa |
 | La clave secreta es de otra app | El `.env` guarda la clave de la app de otro cliente | Pega la clave de la app que creó este token |
 | Código 190, token inválido | Token mal copiado, vencido o revocado | Genera uno nuevo (1.5) y pégalo completo |
 | Falta permiso / `ads_read` | El token no tiene `ads_read` | Repite 1.5 marcando `ads_read` |

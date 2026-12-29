@@ -124,7 +124,7 @@ def test_when_meta_is_down_it_gives_up_soon(dr):
     responses.get(BASE, status=400, json=STUMBLE)
     with pytest.raises(BusyError):
         source().raw(dr, "campaign", daily=True)
-    assert len(responses.calls) <= 28  # one path down to a single day, not every half
+    assert len(responses.calls) <= 24  # one path down to a single day, not every half
 
 
 @responses.activate
@@ -153,3 +153,50 @@ def test_a_sync_with_meta_down_is_an_error_not_a_list_of_days(dr):
     src.missed = {}
     with pytest.raises(BusyError):
         src.raw(dr, "campaign", daily=True)
+
+
+def meta_that_breaks(breaks):
+    """Answers a row per day and campaign (c1, c2, c3), and stumbles when breaks(fields, campaigns, days) is true."""
+    def answer(req):
+        q = req.params
+        tr = json.loads(q["time_range"])
+        a, b = date.fromisoformat(tr["since"]), date.fromisoformat(tr["until"])
+        ids = json.loads(q["filtering"])[0]["value"] if "filtering" in q else ["c1", "c2", "c3"]
+        days = [a + timedelta(days=i) for i in range((b - a).days + 1)]
+        if breaks(q["fields"].split(","), ids, days):
+            return 400, {}, json.dumps(STUMBLE)
+        return 200, {}, json.dumps({"data": [{**ROW, "campaign_id": c, "date_start": str(d)} for d in days for c in ids]})
+    responses.add_callback(responses.GET, BASE, callback=answer)
+    responses.get(BASE.replace("insights", "campaigns"), json={"data": [{"id": c} for c in ("c1", "c2", "c3")]})
+    return source()
+
+
+@responses.activate
+def test_a_field_that_breaks_on_metas_side_is_left_out_not_the_data(dr):
+    """0.60.2: the same vague error comes when one field breaks from some day on."""
+    since = dr.start + timedelta(days=3)
+    src = meta_that_breaks(lambda f, ids, days: "video_thruplay_watched_actions" in f and days[-1] >= since)
+    src.missed = {}
+    rows = src.raw(dr, "campaign", daily=True)
+    assert len(rows) == 90 and src.missed == {} and src.refused == {"video_thruplay_watched_actions"}
+    n = len(responses.calls)
+    assert len(src.raw(dr, "adset", daily=True)) == 90 and len(responses.calls) == n + 1  # learnt: asked once
+
+
+@responses.activate
+@pytest.mark.parametrize("breaks, says", [
+    (lambda f, ids, days: "action_values" in f, "estos campos: action_values."),
+    (lambda f, ids, days: "c2" in ids, "esta campaña: c2."),
+    (lambda f, ids, days: True, "cuenta entera"),
+    (lambda f, ids, days: len(days) > 10, "14 días juntos no"),
+    (lambda f, ids, days: len(f) > 12, "tamaño del pedido"),
+    (lambda f, ids, days: False, "pasajero"),
+])
+def test_after_a_failed_sync_the_cause_is_named(dr, breaks, says):
+    from vacho.meta_probe import MAX_CALLS, probe
+    out = probe(meta_that_breaks(breaks), dr.end)
+    assert says in out["conclusion"] and len(responses.calls) <= MAX_CALLS + 2
+    text = json.dumps(out)
+    assert "TiendaDemo" not in text and "tok" not in text  # ids and counts only
+    if "pasajero" not in says:
+        assert any("code 2" in x.get("error", "") for x in out["tests"])

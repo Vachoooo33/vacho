@@ -77,18 +77,25 @@ class MetaReadClient:
         self._sleep = sleep
         self._timeout = timeout
 
-    def get(self, path_or_url: str, params: dict[str, Any] | None = None) -> dict:
+    def get(self, path_or_url: str, params: dict[str, Any] | None = None, busy_tries: int = 4) -> dict:
+        """busy_tries: how many times to ask when Meta stumbles (codes 1 and 2); throttling always waits its turn."""
         url = path_or_url if path_or_url.startswith("http") else f"{self.base}/{path_or_url.lstrip('/')}"
         # `paging.next` URLs already embed all params incl. token.
         query = None if path_or_url.startswith("http") else {**(params or {}), **self._auth}
 
+        stumbles = 0
+
         def once() -> dict:
+            nonlocal stumbles
             try:
                 resp = self._session.get(url, params=query, timeout=self._timeout)
             except requests.RequestException as exc:
                 raise _Retryable(APIError(f"Network error: {exc}", platform="Meta")) from exc
             if resp.status_code >= 400:
                 err = parse_meta_error(resp)
+                stumbles += isinstance(err, BusyError)
+                if stumbles >= busy_tries:
+                    raise err
                 if isinstance(err, (RateLimitError, BusyError)) or resp.status_code >= 500:
                     raise _Retryable(err, _retry_delay(resp))
                 raise err
@@ -100,14 +107,14 @@ class MetaReadClient:
         except _Retryable as r:
             raise r.err from None
 
-    def get_all(self, path: str, params: dict[str, Any]) -> list[dict]:
+    def get_all(self, path: str, params: dict[str, Any], **how) -> list[dict]:
         """Follow cursor pagination (`paging.next`) until exhausted."""
-        data, page = [], self.get(path, params)
+        data, page = [], self.get(path, params, **how)
         for _ in range(MAX_PAGES):
             data.extend(page.get("data", []))
             nxt = page.get("paging", {}).get("next")
             if not nxt:
                 return data
-            page = self.get(nxt)
+            page = self.get(nxt, **how)
         raise APIError(f"More than {MAX_PAGES} pages; narrow the date range or use a higher level.",
                        platform="Meta")

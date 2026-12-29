@@ -33,6 +33,8 @@ MESSAGING = "onsite_conversion.messaging_conversation_started_7d"
 # the sync goes on without them (see MetaSource.raw).
 TYPE_FIELDS = ["objective", "optimization_goal"]
 VALUE_FIELDS = ["action_values"]  # what the purchases were worth (0.60); optional in the same way
+# What a sync can live without if one of them breaks on Meta's side, the least missed first (0.60.2)
+SPARE_FIELDS = [["cost_per_action_type"], VALUE_FIELDS, TYPE_FIELDS, ["video_thruplay_watched_actions"], ["reach", "frequency"]]
 
 
 def _num(x, cast=float):
@@ -102,6 +104,7 @@ class MetaSource:
         self._events: dict[str, str] | None = None
         self.missed: dict[str, list] | None = None  # a sync sets {} here: {level: days Meta would not hand over}
         self._streak = 0  # days in a row without an answer
+        self._tried: set[str] = set()  # levels where every optional field was already tried
 
     @property
     def has_values(self) -> bool:
@@ -143,34 +146,63 @@ class MetaSource:
                             if (po := a.get("promoted_object") or {}).get("custom_event_type") and a.get("id")}
         return self._events
 
+    def _ask(self, params: dict, tries: int, without: set[str] = frozenset()) -> list[dict]:
+        out = self.refused | set(without)
+        fields = ",".join(f for f in params["fields"].split(",") if f not in out)
+        return self.client.get_all(f"{self.account}/insights", {**params, "fields": fields}, busy_tries=tries)
+
     def _insights(self, params: dict, dr: DateRange) -> list[dict]:
         """0.60.2: daily rows. When Meta keeps stumbling on a long range, ask for it in halves, down to one day.
         Only for daily rows: reach over a whole period cannot be added up from its parts."""
         params = {**params, "time_range": json.dumps({"since": dr.start.isoformat(), "until": dr.end.isoformat()})}
+        one_day = dr.start >= dr.end
         try:
-            rows = self.client.get_all(f"{self.account}/insights", params)
+            rows = self._ask(params, 4 if one_day else 2)
             self._streak = 0
             return rows
         except BusyError:
-            if dr.start >= dr.end:
+            if one_day:
                 return self._stuck_day(params, dr.start)
         mid = dr.start + (dr.end - dr.start) // 2
         return (self._insights(params, DateRange(dr.start, mid, dr.label))
                 + self._insights(params, DateRange(mid + timedelta(days=1), dr.end, dr.label)))
 
     def _stuck_day(self, params: dict, day) -> list[dict]:
-        """One day that Meta refuses: smaller pages first. A sync then leaves that day out and says so, instead
-        of never getting past it; more than a week in a row means Meta is down, and that is an error."""
+        """One day that Meta refuses: smaller pages, then without each optional field (Meta answers the same vague
+        error when one field breaks on its side). A sync then leaves that day out and says so, instead of never
+        getting past it; more than a week in a row means the trouble is not that day, and that is an error."""
+        rows = None
         try:
-            rows = self.client.get_all(f"{self.account}/insights", {**params, "limit": 50})
+            rows = self._ask({**params, "limit": 50}, 1)
         except BusyError:
-            self._streak += 1
-            if self.missed is None or self._streak > 7:
-                raise
-            self.missed.setdefault(params["level"], []).append(day)
-            return []
-        self._streak = 0
-        return rows
+            if params["level"] not in self._tried:
+                self._tried.add(params["level"])
+                rows = self._without_a_field(params)
+        if rows is not None:
+            self._streak = 0
+            return rows
+        self._streak += 1
+        if self.missed is None or self._streak > 7:
+            raise BusyError(f"Meta would not answer for {day.isoformat()} ({params['level']}), not even in small parts "
+                            "(code 2).", platform="Meta", hint="Run the same thing again in a few minutes.")
+        self.missed.setdefault(params["level"], []).append(day)
+        return []
+
+    def _without_a_field(self, params: dict) -> list[dict] | None:
+        asked = set(params["fields"].split(",")) - self.refused
+        for group in SPARE_FIELDS:
+            if not asked & set(group):
+                continue
+            try:
+                rows = self._ask(params, 1, without=set(group))
+            except BusyError:
+                continue
+            try:
+                return self._ask(params, 1)  # it was a passing hiccup: nothing to give up
+            except BusyError:
+                self.refused |= set(group)
+                return rows
+        return None
 
     def performance(self, dr: DateRange, level: str = "campaign", daily: bool = False) -> list[PerfRow]:
         rows = self.raw(dr, level, daily)

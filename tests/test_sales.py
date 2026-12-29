@@ -85,7 +85,7 @@ class Graph:
     def __init__(self, refuse="action_values", adsets=None):
         self.refuse, self.adsets, self.fields = refuse, adsets, []
 
-    def get_all(self, path, params):
+    def get_all(self, path, params, **how):
         if path.endswith("/adsets"):
             if self.adsets is None:
                 raise APIError("no permission", platform="Meta")

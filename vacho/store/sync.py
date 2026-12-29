@@ -309,6 +309,9 @@ class Syncer:
         today = self._today or today_in(s.timezone)
         if today.weekday() == 6:
             return None
+        if con.execute("SELECT count(*) FROM crm_contacts WHERE client = ? AND contact_key IS NULL",
+                       [s.client]).fetchone()[0]:
+            return None  # stored before 0.60, when a contact with no phone had no key: read them once more
         last = con.execute("SELECT max(finished_at) FROM sync_runs WHERE client = ? AND platform = "
                            "'crm_respondio' AND status = 'ok'", [s.client]).fetchone()[0]
         return (last.date() - timedelta(days=30)) if last else None
@@ -316,7 +319,7 @@ class Syncer:
     def _crm(self, con, s) -> dict:
         """Respond.io contacts + the outcomes sheet, always together so both sides are
         hashed with the same local key. Either one may be missing (it is then skipped)."""
-        from ..sources.crm import multi_sheet_rows, respondio_row, sheet_ranges
+        from ..sources.crm import norm_phone, read_sheets, respondio_row
 
         out: dict = {}
         partial = False
@@ -324,7 +327,11 @@ class Syncer:
         started, synced = now(), now()
         for part in ("respondio", "sheet"):
             try:
-                src = self.reg.respondio(s) if part == "respondio" else self.reg.crm_sheet(s)
+                if part == "respondio":
+                    src = self.reg.respondio(s)
+                else:
+                    s.require_crm_sheet()
+                    src = [(self.reg.crm_sheet(s, conf).values, conf) for conf in s.crm_sheets]
             except ConfigError as exc:
                 out[part] = {"status": "skipped", "reason": str(exc)}
                 continue
@@ -338,12 +345,11 @@ class Syncer:
                     table, info = "crm_contacts", {
                         "mode": f"incremental (desde {stop.isoformat()})" if partial else "completo",
                         "with_origin": sum(1 for r in rows if r["campaign_name"] or r["ad_name"]),
-                        "with_phone": sum(1 for r in rows if r["contact_key"])}
+                        "with_phone": sum(1 for c in items if norm_phone(c.get("phone")))}
                 else:
-                    ranges = sheet_ranges(s.crm_sheet_range)
-                    read = (lambda rng: src.values()) if len(ranges) == 1 else src.values
-                    rows, info = multi_sheet_rows(s.client, read, ranges, s.crm_sheet_cols, secret,
-                                                  synced, getattr(s, "crm_sheet_date_order", None))
+                    by_id = dict(con.execute("SELECT contact_id, contact_key FROM crm_contacts WHERE client = ? "
+                                             "AND contact_key IS NOT NULL", [s.client]).fetchall())
+                    rows, info = read_sheets(s.client, src, secret, synced, by_id)
                     info.pop("rows", None)  # set below from what is stored
                     table = "crm_outcomes"
                 con.execute("BEGIN")

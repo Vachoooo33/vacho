@@ -97,9 +97,29 @@ def _old_col(k: str) -> str:
     return OLD_SHEET_COL_KEYS.get(k, k)
 
 
-def _crm_defaults():
-    from .sources.crm import DEFAULT_ORIGIN_FIELDS, DEFAULT_SHEET_COLS
-    return DEFAULT_ORIGIN_FIELDS, DEFAULT_SHEET_COLS
+MAX_SHEETS = 5
+
+
+def _crm_sheets(g) -> list:
+    """0.60: the client's sheets. CRM_SHEET_* is the first; CRM_SHEET_2_* … CRM_SHEET_5_* the others (for
+    example the one used before, kept for its history). Each has its own tabs and headers."""
+    from .sources.crm import DEFAULT_SHEET_COLS, SheetConf, sheet_id_from, sheet_ranges
+    out = []
+    for n in range(1, MAX_SHEETS + 1):
+        pre = "CRM_SHEET_" if n == 1 else f"CRM_SHEET_{n}_"
+        sid = sheet_id_from(g(f"{pre}ID"))
+        if not sid:
+            continue
+        cols = {k: g(f"{pre}COL_{k.upper()}", (g(f"{pre}COL_{_old_col(k).upper()}", d) if n == 1 else d))
+                for k, d in DEFAULT_SHEET_COLS.items()}
+        out.append(SheetConf(sid, sheet_ranges(g(f"{pre}RANGE")), sheet_ranges(g(f"{pre}RESULT_RANGE"), None), cols,
+                             (g(f"{pre}DATE_ORDER") or "").strip().lower() or None, n))
+    return out
+
+
+def _origin_fields() -> dict:
+    from .sources.crm import DEFAULT_ORIGIN_FIELDS
+    return DEFAULT_ORIGIN_FIELDS
 
 
 @dataclass
@@ -143,10 +163,8 @@ class Settings:
     respondio_api_url: str = "https://api.respond.io/v2"
     respondio_origin_fields: dict = field(default_factory=dict)
     crm_sheet_id: str | None = None
-    crm_sheet_range: str = "A1:Z"
-    crm_sheet_date_order: str | None = None   # dmy | mdy; empty = detect from the column
     crm_sheet_credentials_file: str | None = None
-    crm_sheet_cols: dict = field(default_factory=dict)
+    crm_sheets: list = field(default_factory=list)  # 0.60: every sheet (CRM_SHEET_*, CRM_SHEET_2_*…) as SheetConf
     # Phase 2: writes
     enable_writes: bool = False
     meta_write_access_token: str | None = None
@@ -234,7 +252,7 @@ class Settings:
             respondio_api_token=g("RESPONDIO_API_TOKEN"),
             respondio_api_url=g("RESPONDIO_API_URL", "https://api.respond.io/v2"),
             respondio_origin_fields={k: g(f"RESPONDIO_FIELD_{k.upper()}", d)
-                                     for k, d in _crm_defaults()[0].items()},
+                                     for k, d in _origin_fields().items()},
             crm_sheet_id=g("CRM_SHEET_ID"),
             crm_funnel=_csv(g("CRM_FUNNEL")),
             crm_markers=_pairs(g("CRM_MARKERS")),
@@ -243,12 +261,8 @@ class Settings:
             crm_won_stages=_csv(g("CRM_WON_STAGES")),
             crm_handoff_text=g("CRM_HANDOFF_TEXT", "en breve le brindamos"),
             sensitive_data_auth=(g("SENSITIVE_DATA_AUTH") or "").strip() or None,
-            crm_sheet_range=g("CRM_SHEET_RANGE", "A1:Z"),
-            crm_sheet_date_order=(g("CRM_SHEET_DATE_ORDER") or "").strip().lower() or None,
             crm_sheet_credentials_file=g("CRM_SHEET_CREDENTIALS_FILE"),
-            crm_sheet_cols={k: g(f"CRM_SHEET_COL_{k.upper()}",
-                                 g(f"CRM_SHEET_COL_{_old_col(k).upper()}", d))
-                            for k, d in _crm_defaults()[1].items()},
+            crm_sheets=_crm_sheets(g),
             enable_writes=_bool(g("VACHO_ENABLE_WRITES")),
             meta_write_access_token=g("META_WRITE_ACCESS_TOKEN"),
             gads_enable_writes=_bool(g("GOOGLE_ADS_ENABLE_WRITES")),
@@ -354,7 +368,7 @@ class Settings:
         self._require("Respond.io", {"RESPONDIO_API_TOKEN": self.respondio_api_token})
 
     def require_crm_sheet(self) -> None:
-        self._require("Sheets", {"CRM_SHEET_ID": self.crm_sheet_id})
+        self._require("Sheets", {"CRM_SHEET_ID": self.crm_sheets})
 
     def require_google_ads_writes(self) -> None:
         _gads_writes_check(self)

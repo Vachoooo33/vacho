@@ -26,7 +26,7 @@ PLATFORMS = {
 def connections(s: Settings) -> dict[str, bool]:
     """Which platforms have their credentials filled in for this client (booleans only)."""
     out = {k: all(getattr(s, f) for f in fields) for k, (_, fields) in PLATFORMS.items() if fields}
-    out["crm"] = bool(s.respondio_api_token or s.crm_sheet_id)
+    out["crm"] = bool(s.respondio_api_token or s.crm_sheets)
     return out
 
 
@@ -129,6 +129,21 @@ def first_steps(configs: ClientConfigs, coverage: list[dict] | None, schedule_ti
                            "Corre `vacho google-auth` otra vez (ahora pide también Search Console) y pon la propiedad en "
                            "`vacho conectar` → Google, o dile a Claude «conecta Search Console de <cliente>».",
                            optional=True, detail={"sin_search_console": no_gsc} if no_gsc else None))
+    no_sheet = []
+    for n in ads:
+        try:
+            s = configs.settings(n)
+        except ConfigError:
+            continue
+        if not (s.crm_sheets or s.crm_won_stages):
+            no_sheet.append(n)
+    if ads:
+        steps.append(_step("hoja_seguimiento", not no_sheet,
+                           "Hoja de seguimiento: dónde anota el negocio sus citas, ventas o matrículas (opcional)",
+                           "Si el negocio las anota en una Google Sheet, dile a Claude «esta es la hoja de seguimiento de "
+                           "<cliente>» con su link, o pégalo en `vacho conectar`. Vacho reconoce las columnas y calcula "
+                           "cuánto cuesta cada resultado real. Guía: docs/GUIA.md, sección CRM.",
+                           optional=True, detail={"sin_hoja": no_sheet} if no_sheet else None))
     steps.append(_step("portal", bool(configs.base.get("VACHO_PUBLISH_KEY")), "Portal de clientes (opcional)",
                        "Solo si trabajas con CROWBAR: pide una llave de publicación y ponla en el .env de la carpeta.",
                        optional=True))

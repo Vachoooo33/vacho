@@ -357,10 +357,12 @@ def run(argv: list[str]) -> int:
                     if att:
                         out["atencion_semanal"] = att
                 if a.publish and not out.get("error"):
-                    from .publish import publish
+                    from .publish import NothingToPublish, publish
                     try:
                         p = publish(reg, c)
                         out["publish"] = {"status": "ok", "portal_id": p.get("portal_id")}
+                    except NothingToPublish as exc:  # e.g. only Search Console: not a failure
+                        out["publish"] = {"status": "skipped", "reason": str(exc)}
                     except VachoError as exc:  # a failed publish must not hide the sync result
                         out["publish"] = {"status": "error", "error": str(exc)}
                         ok = False

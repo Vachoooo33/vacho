@@ -51,6 +51,8 @@ APIs. Check data_status for coverage before answering from the store; sync if it
 get_crm_funnel joins ad spend with CRM leads, bookings and the final result the business counts
 (business outcomes): prefer it over platform results when CRM data exists. get_real_cost: real cost
 per final result per ad set for a month's leads, with a verdict; use it before each month's brief.
+results_sheet_setup (0.60) points a client at the Google Sheet where the business writes down its results
+(bookings, sales, enrolments…); offer it once if the client has none or its sheet stopped being filled in.
 Any kind of business (clinic, shop, school…): call the steps by stage_names, never assume one.
 audit_google_ads is a read-only account audit: ask the user its scope first (whole account,
 campaign types or one campaign; campaign by campaign or not), the period and the goal.
@@ -363,6 +365,32 @@ def build_server(registry: Registry | None = None) -> FastMCP:
         from .gsc import save_settings
         return save_settings(reg, client, site, brand, confirm)
 
+    @mcp.tool(annotations=LOCAL)
+    @_clear_errors
+    def results_sheet_setup(link: Annotated[str, Field(description="Link of the Google Sheet (docs.google.com/spreadsheets/d/…)")],
+                            entries_tabs: Annotated[list[str] | None, Field(description=(
+                                "Tabs with one row per person who took the middle step (booked, asked for a quote, signed "
+                                "up…). Default: Vacho finds them"))] = None,
+                            results_tabs: Annotated[list[str] | None, Field(description=(
+                                "Tabs with one row per final step (came, bought, enrolled…), when it is written apart"))] = None,
+                            columns: Annotated[dict[str, str] | None, Field(description=(
+                                "Header text of a column Vacho did not recognise: {'date': 'Día', 'phone': 'Contacto'}. Keys: "
+                                "date, event_date, contact_id, phone, booked, won, location, reason, origin_note, "
+                                "confirm_status, first_date, kind, amount"))] = None,
+                            replace: Annotated[bool, Field(description=(
+                                "True: only this sheet counts. False (default): it is added and the one before stays "
+                                "for its history"))] = False,
+                            confirm: Annotated[bool, Field(description="False = dry run")] = False,
+                            client: Client = None) -> dict:
+        """Point a client at its results sheet: the Google Sheet where the business writes down what each lead did
+        afterwards (bookings, quotes, sales, enrolments, whatever it counts). Use it when the user gives a sheet
+        link, says the team moved to another sheet, or get_crm_funnel says the sheet has gone quiet. Dry run first: it
+        reads the tabs and answers which ones it would count, which header it takes for each thing, how many rows
+        and until which day (never a cell). Tell the user in plain words, ask about the tabs marked unclear, and
+        write only after their «sí» with confirm=true. Optional: a client with no sheet works the same."""
+        from .results_sheet import setup
+        return setup(reg, client, link, entries_tabs, results_tabs, columns, replace, confirm)
+
     @mcp.tool(annotations=STORE)
     @_clear_errors
     def competitors_overview(client: Client = None) -> dict:
@@ -536,7 +564,7 @@ def _register_store(mcp: FastMCP, reg: Registry) -> None:
         """Real cost per Meta ad set (or campaign/ad) for one month's leads: what those same people did
         within horizon_days, counted once per person: `booked` (the middle step) and `won` (the final
         result the business counts: came to the visit, bought, enrolled…; `stage_names` has the client's
-        words), plus revenue and ROAS if the sheet has a MONTO column (outcomes come from the sheet and,
+        words), plus revenue and ROAS if the sheet has an amount column (outcomes come from the sheet and,
         with CRM_BOOKED_STAGES / CRM_WON_STAGES, from the contacts' current CRM stage: `outcome_source`);
         the previous month's cost per final result beside it; and a verdict per row against the account's own average (better,
         in_line, costlier, no_wins, small_sample). Use it every month before the brief, so pauses are

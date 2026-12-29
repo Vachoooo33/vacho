@@ -64,14 +64,18 @@ class Registry:
         return self._cached("respondio", s, lambda s: RespondioSource(
             s.respondio_api_token, s.respondio_api_url, s.timezone))
 
-    def crm_sheet(self, s: Settings):
+    def crm_sheet(self, s: Settings, conf=None):
+        """One of the client's sheets (the first by default). `conf` may be a sheet not saved yet: the
+        setup looks at it before writing anything."""
         from .sources.crm import SheetSource, build_sheets_session
-        s.require_crm_sheet()
+        if conf is None:
+            s.require_crm_sheet()
+            conf = s.crm_sheets[0]
         creds = s.crm_sheet_credentials_file
         if creds and not Path(creds).is_absolute():
             creds = str(self.configs.root / creds)
-        return self._cached("crm_sheet", s, lambda s: SheetSource(
-            s.crm_sheet_id, s.crm_sheet_range, build_sheets_session(creds, s)))
+        return self._cached(f"crm_sheet:{conf.sheet_id}", s, lambda s: SheetSource(
+            conf.sheet_id, conf.ranges[0], build_sheets_session(creds, s)))
 
     def google_ads_writer(self, s: Settings):
         from .sources.google_ads import build_google_ads_client

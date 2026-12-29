@@ -14,6 +14,7 @@ when a sync already covers yesterday (else a not-yet-synced day would read as ze
   (GA4_ADS_CONVERSION_EVENT, default the first of GA4_KEY_EVENTS), last 7 days: > 30% apart.
 - spend: yesterday at 0 or under 30% of the 14-day daily average, or over 1.8×.
 - CPC: yesterday over 1.8× the 14-day average CPC.
+- results sheet (0.60): no new rows for much longer than this business's usual gap, or its last read failed.
 Thresholds are deliberately loose: an alert should mean "look today", not noise.
 """
 
@@ -25,6 +26,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from .errlog import clean
+from .sources.crm import quiet_days
 
 MIN_BASE_CONV = 5
 MIN_CLICKS_2D = 20
@@ -33,7 +35,8 @@ MIN_AVG_SPEND = 5.0
 RECON_GAP, RECON_MIN = 0.30, 5
 STALE_DAYS = 2  # yesterday's sync covers up to the day before; 2+ days behind = not running
 ADS_PLATFORMS = ("google_ads", "meta")
-NAMES = {"google_ads": "Google Ads", "meta": "Meta", "ga4": "GA4"}
+NAMES = {"google_ads": "Google Ads", "meta": "Meta", "ga4": "GA4", "crm_sheet": "Hoja de seguimiento",
+         "crm_respondio": "Respond.io"}
 
 
 def _alert(alerts, severity, check, platform, message, **evidence):
@@ -113,7 +116,7 @@ def sync_checks(runs: list[tuple], y: date, alerts: list) -> None:
     seen = set()
     for platform, status, end, error in runs:
         end = best.get(platform, end)
-        if platform in seen or platform.startswith("crm"):
+        if platform in seen:
             continue
         seen.add(platform)
         name = NAMES.get(platform, platform)
@@ -124,6 +127,17 @@ def sync_checks(runs: list[tuple], y: date, alerts: list) -> None:
             _alert(alerts, "alta", "datos_viejos", platform,
                    f"{name}: el último sync bueno llega hasta {end.isoformat()}. ¿Corre la tarea diaria?",
                    last_day=end.isoformat())
+
+
+def sheet_checks(days: list[date], today: date, alerts: list) -> None:
+    """The results sheet went quiet for this business's own rhythm: not being filled in, or the team uses another."""
+    n = quiet_days(days, today)
+    if n:
+        last = max(d for d in days if d <= today)
+        _alert(alerts, "media", "hoja_sin_filas", "crm_sheet",
+               f"Hoja de seguimiento: sin filas nuevas desde el {last.isoformat()} ({n} días). ¿Dejaron de llenarla o el "
+               "equipo usa otra hoja? Si es otra, pásale el link a Claude: se suma y esta queda para la historia.",
+               last_day=last.isoformat(), days=n)
 
 
 def reconcile(ads_conv: float, ga4_paid: float, event: str, alerts: list) -> None:
@@ -155,8 +169,10 @@ def check(reg, client: str | None = None, today: date | None = None, save: bool 
                     end = con.execute(f"SELECT max(date) FROM {table} WHERE client = ?{extra}",
                                       [s.client] + ([platform] if extra else [])).fetchone()[0]
                 return end is not None and end >= y
-            sync_checks(con.execute("SELECT platform, status, end_date, error FROM sync_runs WHERE client = ? "
-                                    "ORDER BY finished_at DESC LIMIT 50", [s.client]).fetchall(), y, alerts)
+            off = {k for k, on in (("crm_sheet", s.crm_sheets), ("crm_respondio", s.respondio_api_token)) if not on}
+            runs = con.execute("SELECT platform, status, end_date, error FROM sync_runs WHERE client = ? "
+                               "ORDER BY finished_at DESC LIMIT 50", [s.client]).fetchall()
+            sync_checks([r for r in runs if r[0] not in off], y, alerts)
             for platform in ADS_PLATFORMS:
                 if not covered(platform, "fact_daily", " AND platform = ?"):
                     continue
@@ -184,6 +200,9 @@ def check(reg, client: str | None = None, today: date | None = None, save: bool 
                     paid += float(ex.get(f"keyEvents:{event}") or 0)
             if days and covered("ga4", "ga4_daily"):
                 ga4_checks(days, s.ga4_key_events, y, alerts)
+            if s.crm_sheets:
+                sheet_checks([r[0] for r in con.execute("SELECT DISTINCT date FROM crm_outcomes WHERE client = ?",
+                                                        [s.client]).fetchall()], today, alerts)
             if event and days and max(days) >= y - timedelta(days=1):
                 ads = con.execute("SELECT SUM(results) FROM fact_daily WHERE client = ? AND platform = "
                                   "'google_ads' AND level = 'campaign' AND date BETWEEN ? AND ?",

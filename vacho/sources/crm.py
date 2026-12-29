@@ -16,6 +16,10 @@ Decisions (privacy first: it can be personal or sensitive data, for example heal
 - Sheet headers are matched loosely (accents, case, punctuation and line breaks ignored)
   because these sheets are edited by hand; each column can be overridden in the profile.
 - The sheet is a full refresh every sync (rows get edited days later: final step yes/no).
+- 0.60: a client may have several sheets (the one the team uses now and an older one kept for its
+  history), and the final step may live in a tab of its own (one row per visit kept, sale, enrolment):
+  each of those rows closes that person's open entry. A person is the CRM contact when the sheet
+  has its id, else the phone; without either the row still counts, with no ad origin.
   Respond.io is incremental on weekdays when the API lists newest first: it reads back to 30 days
   before the last good sync and upserts those contacts (new leads + recent lifecycle changes);
   on Sundays, or with no previous sync, it reads everything again.
@@ -27,7 +31,8 @@ import hashlib
 import hmac
 import re
 import unicodedata
-from datetime import date, datetime, timezone
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta, timezone
 from urllib.parse import parse_qs, quote, urlparse
 from zoneinfo import ZoneInfo
 
@@ -47,7 +52,16 @@ DEFAULT_ORIGIN_FIELDS = {"campaign": "Campaña origen", "adset": "Conjunto orige
 # Column → header text to look for (matched after normalising; "=" means exact). "a|b": try a
 # first across the whole header row, then b… so a sheet that has the first word keeps its column.
 # won = the final step the business counts (came, bought, enrolled…); booked = the middle one.
-DEFAULT_SHEET_COLS = {"date": "=fecha", "phone": "numero|telefono|celular|whatsapp",
+# date = the day the row was written down (when the person took the middle step); event_date = the day
+# of the visit, delivery, class… when the sheet has it apart.
+DEFAULT_SHEET_COLS = {"date": ("=fecha|=registrado el|=fecha de registro|=fecha registro|=registrado|=marca temporal|"
+                               "=timestamp|=fecha y hora|=date|=created at|fecha de venta|fecha de compra|fecha de cita|"
+                               "fecha de la cita|fecha de visita|fecha de contacto|fecha de ingreso"),
+                      "event_date": ("fecha de la cita|fecha de cita|fecha cita|fecha de la visita|fecha de visita|"
+                                     "fecha de reserva|fecha de la reserva|fecha de entrega|fecha programada|fecha del evento"),
+                      "contact_id": ("=id contacto|=id de contacto|=id del contacto|=contact id|=id crm|=id del crm|"
+                                     "=id cliente|=id del cliente"),
+                      "phone": "numero|telefono|celular|whatsapp",
                       "booked": "programo|agendo|reservo|cotizo",
                       "won": "acudio|asistio|compro|vendio|concreto|se inscribio|matriculo",
                       "location": "sede|sucursal|tienda", "reason": "consulto|motivo|servicio|producto",
@@ -56,7 +70,7 @@ DEFAULT_SHEET_COLS = {"date": "=fecha", "phone": "numero|telefono|celular|whatsa
                       "kind": "=tipo", "amount": "monto|importe|valor"}
 # Profile keys from before 0.41 still work: CRM_SHEET_COL_ATTENDED, _BRANCH, _FIRST_VISIT.
 OLD_SHEET_COL_KEYS = {"won": "attended", "location": "branch", "first_date": "first_visit"}
-REQUIRED_SHEET_COLS = ("date", "phone")
+WHO_COLS = ("phone", "contact_id")  # a tab needs the date and at least one of these
 YES = {"si", "s", "yes", "y", "x", "1", "true", "asistio", "acudio", "compro", "concreto"}
 NO = {"no", "n", "0", "false"}
 
@@ -107,6 +121,22 @@ def norm_phone(v, default_country: str = "51") -> str | None:
 def contact_key(phone, secret: bytes, default_country: str = "51") -> str | None:
     d = norm_phone(phone, default_country)
     return hmac.new(secret, d.encode(), hashlib.sha256).hexdigest()[:32] if d else None
+
+
+def ref_key(ref, secret: bytes) -> str | None:
+    """Key of a CRM contact with no phone (Instagram, Messenger, TikTok…): its CRM id, hashed too."""
+    ref = clean_ref(ref)
+    return hmac.new(secret, f"id:{ref}".encode(), hashlib.sha256).hexdigest()[:32] if ref else None
+
+
+def clean_ref(v) -> str:
+    """A CRM contact id as typed or pasted: a link keeps its last part, "1,234,567" loses the commas."""
+    s = str(v or "").strip()
+    if "://" in s:
+        s = urlparse(s).path.rstrip("/").rsplit("/", 1)[-1]
+    if re.fullmatch(r"\d{1,3}([.,\s]\d{3})+", s):
+        s = re.sub(r"\D", "", s)
+    return s.lower()
 
 
 def yes_no(v) -> bool | None:
@@ -291,7 +321,7 @@ def respondio_row(client: str, c: dict, src: RespondioSource, fields: dict[str, 
     lc = c.get("lifecycle")
     lc = lc.get("name") if isinstance(lc, dict) else lc
     return {"client": client, "contact_id": str(c.get("id")),
-            "contact_key": contact_key(c.get("phone"), secret),
+            "contact_key": contact_key(c.get("phone"), secret) or ref_key(c.get("id"), secret),
             "created_date": src.created_day(c.get("created_at")), "lifecycle": lc or None,
             "campaign_name": origin.get("campaign"), "adset_name": origin.get("adset"),
             "ad_name": origin.get("ad"), "synced_at": synced}
@@ -303,11 +333,24 @@ class SheetSource:
         self.sheet_id, self.range, self.http = sheet_id, rng, session
 
     def values(self, rng: str | None = None) -> list[list[str]]:
-        from google.auth import exceptions as gexc
         rng = rng or self.range
+        r = self._get(f"/values/{quote(rng, safe='')}", {"valueRenderOption": "FORMATTED_VALUE"})
+        if r.status_code in (400, 404):
+            raise self._diagnose(r, rng)
+        return self._ok(r).json().get("values") or []
+
+    def tabs(self) -> list[str]:
+        """Names of the visible tabs, in order."""
+        r = self._get("", {"fields": "sheets.properties(title,hidden)"})
+        if r.status_code in (400, 404):
+            raise self._not_visible(r)
+        props = [x.get("properties") or {} for x in self._ok(r).json().get("sheets") or []]
+        return [p["title"] for p in props if p.get("title") and not p.get("hidden")]
+
+    def _get(self, path: str, params: dict):
+        from google.auth import exceptions as gexc
         try:
-            r = self.http.get(f"{SHEETS_URL}/{self.sheet_id}/values/{quote(rng, safe='')}", timeout=60,
-                              params={"valueRenderOption": "FORMATTED_VALUE"})
+            return self.http.get(f"{SHEETS_URL}/{self.sheet_id}{path}", timeout=60, params=params)
         except gexc.RefreshError as exc:
             scope = "invalid_scope" in str(exc)
             raise AuthError("Google refused the login for Sheets" + (" (missing scope)." if scope else "."),
@@ -318,8 +361,9 @@ class SheetSource:
                                   if scope else "Run `vacho google-auth` again.")) from exc
         except (requests.RequestException, gexc.TransportError) as exc:
             raise APIError(f"Could not reach Google Sheets: {exc}", platform="Sheets") from exc
-        if r.status_code in (400, 404):
-            raise self._diagnose(r, rng)
+
+    @staticmethod
+    def _ok(r):
         if r.status_code in (401, 403):
             raise AuthError(f"Google Sheets returned HTTP {r.status_code}.", platform="Sheets",
                             hint="Share the sheet as Viewer with the Google user of `vacho google-auth` "
@@ -328,7 +372,7 @@ class SheetSource:
                                  "google-auth` again: logins before 0.13.2 did not include Sheets.")
         if r.status_code >= 400:
             raise APIError(f"Google Sheets returned HTTP {r.status_code}.", platform="Sheets")
-        return r.json().get("values") or []
+        return r
 
     def _diagnose(self, r, rng: str) -> Exception:
         """400/404: say whether the sheet or the tab is missing, and list the tabs (names only)."""
@@ -350,6 +394,10 @@ class SheetSource:
             return ConfigError(f"Google Sheets refused the range '{rng}' (HTTP {r.status_code}"
                                f"{': ' + said if said else ''}).", platform="Sheets",
                                hint="Check CRM_SHEET_RANGE, e.g. \"'Tab name'!A1:Z\" with the double quotes.")
+        return self._not_visible(r)
+
+    def _not_visible(self, r) -> Exception:
+        said = _google_message(r)
         return AuthError(f"Google Sheets cannot find the sheet '{self.sheet_id}' with this login "
                          f"(HTTP {r.status_code}{': ' + said if said else ''}).", platform="Sheets",
                          hint="Check CRM_SHEET_ID (the long id between /d/ and /edit in the sheet URL; "
@@ -425,43 +473,147 @@ def resolve_columns(values: list[list[str]], wanted: dict[str, str]) -> tuple[in
                 if j is not None:
                     cols[key] = j
                     break
-        if all(k in cols for k in REQUIRED_SHEET_COLS):
+        if "date" in cols and any(k in cols for k in WHO_COLS):
             return i, cols
-    raise ConfigError("Could not find the date and phone columns in the sheet.", platform="Sheets",
+    raise ConfigError("Could not find the date and phone (or contact id) columns in the sheet.", platform="Sheets",
                       hint="Set CRM_SHEET_COL_DATE / CRM_SHEET_COL_PHONE to the header text "
                            "(prefix with = for an exact match).")
 
 
-def sheet_ranges(rng: str | None) -> list[str]:
-    """CRM_SHEET_RANGE may name several tabs separated by ';' (e.g. one per shift)."""
-    return [x.strip() for x in (rng or "A1:Z").split(";") if x.strip()] or ["A1:Z"]
+@dataclass
+class SheetConf:
+    """One of the client's sheets: its tabs with entries (one row per person who took the middle step) and,
+    if the final step is written down apart, the tabs with results (one row per final step)."""
+    sheet_id: str
+    ranges: list[str] = field(default_factory=lambda: ["A1:Z"])
+    result_ranges: list[str] = field(default_factory=list)
+    cols: dict = field(default_factory=lambda: dict(DEFAULT_SHEET_COLS))
+    date_order: str | None = None
+    slot: int = 1  # its number in the profile: CRM_SHEET_*, CRM_SHEET_2_*…
 
 
-TAB_STRIDE = 1_000_000  # row_num = tab index * stride + sheet row: unique across tabs
+def sheet_id_from(link: str | None) -> str | None:
+    """The id of a Google Sheet from its link, or the id itself."""
+    v = (link or "").strip().strip('"')
+    m = re.search(r"/spreadsheets/(?:u/\d+/)?d/([A-Za-z0-9_-]+)", v)
+    v = m.group(1) if m else v
+    return v if v != "e" and re.fullmatch(r"[A-Za-z0-9_-]+", v) else None
 
 
-def multi_sheet_rows(client: str, read, ranges: list[str], wanted: dict[str, str], secret: bytes,
-                     synced, order: str | None = None) -> tuple[list[dict], dict]:
-    """Reads each tab with its own header and date order, then drops a row already seen in an
-    earlier tab (same phone and same date): one entry counted once."""
-    out, seen, tabs, dup = [], set(), [], 0
-    for i, rng in enumerate(ranges):
-        rows, info = sheet_rows(client, read(rng), wanted, secret, synced, order)
-        kept = 0
-        for r in rows:
-            k = (r["contact_key"], r["date"]) if r["contact_key"] else None
-            if k and k in seen:
-                dup += 1
-                continue
-            if k:
-                seen.add(k)
-            r["row_num"] += i * TAB_STRIDE
-            out.append(r)
-            kept += 1
-        tabs.append({"range": rng, "rows": kept, **info})
-    if len(tabs) == 1:
-        return out, tabs[0]
-    return out, {"range": "; ".join(ranges), "tabs": tabs, "duplicates_dropped": dup}
+def sheet_ranges(rng: str | None, default: str | None = "A1:Z") -> list[str]:
+    """CRM_SHEET_RANGE may name several tabs separated by ';' (e.g. one per shift). A ';' inside
+    a quoted tab name does not split."""
+    parts = re.findall(r"(?:'(?:[^']|'')*'|[^;'])+", rng or default or "")
+    return [x.strip() for x in parts if x.strip()] or ([default] if default else [])
+
+
+TAB_STRIDE = 1_000_000  # row_num = tab index * stride + sheet row: unique across tabs and sheets
+
+
+def read_sheets(client: str, sheets: list[tuple], secret: bytes, synced,
+                by_id: dict[str, str] | None = None) -> tuple[list[dict], dict]:
+    """`sheets`: [(read, SheetConf)], the current one first. Reads every tab with its own header and date
+    order, says who each row is, drops the entries already seen in an earlier tab (same person, same day)
+    and closes each entry with its result. `by_id`: CRM contact id → contact_key."""
+    entries, results, tabs, n = [], [], [], 0
+    for i, (read, conf) in enumerate(sheets):
+        for rng, into in [(r, entries) for r in conf.ranges] + [(r, results) for r in conf.result_ranges]:
+            rows, info = sheet_rows(client, read(rng), conf.cols, secret, synced, conf.date_order)
+            for r in rows:
+                r["row_num"] += n * TAB_STRIDE
+                r["tab"] = n
+                if into is results and "won" not in info["columns_found"]:
+                    r["won"] = True  # a tab where each row is a final step (a sale, a payment…)
+            into.extend(rows)
+            tabs.append({**({"sheet": i + 1} if len(sheets) > 1 else {}), "range": rng, "rows": len(rows),
+                         **({"role": "results"} if into is results else {}), **info})
+            n += 1
+    identify(entries + results, by_id or {}, secret)
+    entries, dup = drop_repeated(entries)
+    for i, tab in enumerate(tabs):
+        if tab.get("role") != "results":
+            tab["rows"] = sum(1 for r in entries if r["tab"] == i)
+    out, joined = close_with_results(entries, results) if results else (entries, None)
+    info = dict(tabs[0]) if len(tabs) == 1 else {"range": "; ".join(x["range"] for x in tabs), "tabs": tabs,
+                                                 "duplicates_dropped": dup}
+    if joined:
+        info["results"] = joined
+    return out, info
+
+
+def identify(rows: list[dict], by_id: dict[str, str], secret: bytes) -> None:
+    """Settles `contact_key`: the CRM contact when the row has its id, else the phone, else the id itself.
+    A row with both teaches the others: one tab may have only the phone and another only the id."""
+    known = set(by_id.values())
+    ref_to, phone_to = {}, {}
+    for r in sorted(rows, key=lambda r: r["contact_key"] is None):  # first the rows that have both
+        ref, phone = r["contact_ref"], r["contact_key"]
+        if ref:
+            key = by_id.get(ref) or ref_to.get(ref) or phone or ref_key(ref, secret)
+            ref_to[ref] = key
+            if phone and phone not in known:
+                phone_to.setdefault(phone, key)
+    for r in rows:
+        ref, phone = r.pop("contact_ref"), r["contact_key"]
+        r["contact_key"] = ref_to[ref] if ref else phone_to.get(phone, phone)
+
+
+def drop_repeated(entries: list[dict]) -> tuple[list[dict], int]:
+    """One entry counted once: the same person on the same day, unless both rows say a different kind or a
+    different event date (two things booked the same day). The kept row takes what only the other one had."""
+    kept, seen, dup = [], {}, 0
+    for r in entries:
+        k = (r["contact_key"], r["date"])
+        twin = next((x for x in seen.get(k, []) if all(x[c] == r[c] or None in (x[c], r[c])
+                                                      for c in ("kind", "event_date"))), None) if k[0] else None
+        if twin:
+            dup += 1
+            for c in ("won", "amount", "event_date", "kind"):
+                if twin[c] is None:
+                    twin[c] = r[c]
+            continue
+        seen.setdefault(k, []).append(r)
+        kept.append(r)
+    return kept, dup
+
+
+def close_with_results(entries: list[dict], results: list[dict]) -> tuple[list[dict], dict]:
+    """Each result closes that person's open entry (the one whose event date, or else date, is nearest).
+    With no open entry: the same day again is a repeat, a yes after a no wins (it was moved to another day),
+    and a yes from someone who was never written down adds its own entry, so no final step is lost."""
+    mine: dict[str, list[dict]] = {}
+    for r in entries:
+        if r["contact_key"]:
+            mine.setdefault(r["contact_key"], []).append(r)
+    closed: dict[int, date] = {}  # row_num of an entry → day of its result
+    info = {"joined": 0, "without_entry": 0, "repeated": 0, "blank": 0}
+    out = list(entries)
+    for x in sorted(results, key=lambda r: (r["date"], r["row_num"])):
+        if x["won"] is None:
+            info["blank"] += 1
+            continue
+        own = [r for r in mine.get(x["contact_key"], []) if r["date"] <= x["date"] or r["event_date"] == x["date"]]
+        free = [r for r in own if r["won"] is None]
+        if free:
+            hit = min(free, key=lambda r: (abs(((r["event_date"] or r["date"]) - x["date"]).days), -r["row_num"]))
+            info["joined"] += 1
+        else:
+            hit = (next((r for r in own if closed.get(r["row_num"]) == x["date"]), None)
+                   or next((r for r in reversed(own) if r["won"] is False), None))
+            if hit or not x["won"]:
+                info["repeated"] += 1
+        if hit:
+            hit["won"] = bool(hit["won"]) or x["won"]
+            if x["amount"] is not None:
+                hit["amount"] = x["amount"]
+            closed[hit["row_num"]] = x["date"]
+        elif x["won"]:
+            info["without_entry"] += 1
+            out.append(x)
+            closed[x["row_num"]] = x["date"]
+            if x["contact_key"]:
+                mine.setdefault(x["contact_key"], []).append(x)
+    return out, info
 
 
 def sheet_rows(client: str, values: list[list[str]], wanted: dict[str, str], secret: bytes,
@@ -469,23 +621,44 @@ def sheet_rows(client: str, values: list[list[str]], wanted: dict[str, str], sec
     head, cols = resolve_columns(values, wanted)
     body = values[head + 1:]
     order, how = date_order([r[cols["date"]] for r in body if cols["date"] < len(r)], order)
-    out, skipped = [], 0
+    out, skipped, nobody = [], 0, 0
     for n, row in enumerate(body, start=head + 2):  # sheet row number (1-based)
         cell = lambda k: row[cols[k]] if k in cols and cols[k] < len(row) else ""  # noqa: E731
-        day, key = parse_day(cell("date"), order), contact_key(cell("phone"), secret)
-        if not day and not key:
+        day, key, ref = parse_day(cell("date"), order), contact_key(cell("phone"), secret), clean_ref(cell("contact_id"))
+        if not day and not key and not ref:
             continue  # empty row
         if not day:
             skipped += 1
             continue
-        out.append({"client": client, "row_num": n, "date": day, "contact_key": key,
+        nobody += not (key or ref)
+        out.append({"client": client, "row_num": n, "date": day, "contact_key": key, "contact_ref": ref or None,
                     "location": cell("location").strip() or None,
                     "reason": cell("reason").strip() or None,
                     "origin_note": cell("origin_note").strip() or None,
                     "confirm_status": cell("confirm_status").strip() or None,
                     "booked": yes_no(cell("booked")), "won": yes_no(cell("won")),
-                    "first_date": parse_day(cell("first_date"), order), "synced_at": synced,
+                    "first_date": parse_day(cell("first_date"), order),
+                    "event_date": parse_day(cell("event_date"), order), "synced_at": synced,
                     "kind": (norm_text(cell("kind"))[:40] or None), "amount": parse_amount(cell("amount"))})
     return out, {"header_row": head + 1, "columns_found": sorted(cols),
                  "columns_missing": sorted(set(wanted) - set(cols)), "rows_without_date": skipped,
+                 **({"rows_without_contact": nobody} if nobody else {}),
                  "date_order": order, "date_order_from": how}
+
+
+QUIET_WINDOW, QUIET_MIN, QUIET_FACTOR = 60, 7, 2
+
+
+def quiet_days(days: list[date], today: date) -> int | None:
+    """Days since the last entry when that silence is long for this business's own rhythm (over a week and
+    over twice its longest gap of the 60 days before), else None. A shop that sells every day and an estate
+    agency that closes twice a month do not share a threshold; under 5 days with entries there is no rhythm."""
+    past = sorted({d for d in days if d <= today})
+    if not past:
+        return None
+    recent = [d for d in past if d >= past[-1] - timedelta(days=QUIET_WINDOW)]
+    if len(recent) < 5:
+        return None
+    gap = max((b - a).days for a, b in zip(recent, recent[1:]))
+    n = (today - past[-1]).days
+    return n if n > max(QUIET_MIN, QUIET_FACTOR * gap) else None

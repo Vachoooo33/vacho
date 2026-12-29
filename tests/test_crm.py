@@ -95,7 +95,7 @@ class FakeSheet:
     def __init__(self, values):
         self.v = values
 
-    def values(self):
+    def values(self, rng=None):
         return self.v
 
 
@@ -108,7 +108,7 @@ class CRMRegistry(FakeRegistry):
         s.require_respondio()
         return FakeRespondio(self.items)
 
-    def crm_sheet(self, s):
+    def crm_sheet(self, s, conf=None):
         s.require_crm_sheet()
         return FakeSheet(self.sheet)
 
@@ -195,11 +195,11 @@ def test_sheet_failure_does_not_hide_respondio(home):
     from google.auth.exceptions import RefreshError
 
     class BadSheet:
-        def values(self):
+        def values(self, rng=None):
             raise RefreshError("invalid_scope: Bad Request")
 
     class Reg(CRMRegistry):
-        def crm_sheet(self, s):
+        def crm_sheet(self, s, conf=None):
             return BadSheet()
 
     with (home / "clients/cliente_demo.env").open("a") as f:
@@ -271,13 +271,12 @@ def test_several_tabs_are_read_and_repeated_entries_dropped():
             "'SEGUIMIENTO'!A1:Z": [head, ["11/2/2026", "900 100 100"], ["11/20/2026", "911111111"]]}
     ranges = crm.sheet_ranges("'TURNO DÍA'!A1:Z ; 'SEGUIMIENTO'!A1:Z")
     assert ranges == list(tabs)
-    rows, info = crm.multi_sheet_rows("c", tabs.get, ranges, {"date": "=fecha", "phone": "numero"},
-                                      b"k", None)
+    cols = {"date": "=fecha", "phone": "numero"}
+    rows, info = crm.read_sheets("c", [(tabs.get, crm.SheetConf("s", ranges, cols=cols))], b"k", None)
     assert len(rows) == 3 and info["duplicates_dropped"] == 1
     assert [t["rows"] for t in info["tabs"]] == [2, 1]
     assert len({r["row_num"] for r in rows}) == 3  # unique key across tabs
-    one, info1 = crm.multi_sheet_rows("c", tabs.get, ranges[:1], {"date": "=fecha", "phone": "numero"},
-                                      b"k", None)
+    one, info1 = crm.read_sheets("c", [(tabs.get, crm.SheetConf("s", ranges[:1], cols=cols))], b"k", None)
     assert info1["range"] == ranges[0] and "tabs" not in info1
 
 

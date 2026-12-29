@@ -44,18 +44,18 @@ def scopes_for(only: str | None) -> tuple[list[str], list[str]]:
 
 
 def upsert_env(path: Path, values: dict[str, str]) -> list[str]:
-    """Set KEY=value in a .env file, replacing an existing (or commented) line, else appending."""
+    """Set KEY=value in a .env file: replaces the line that sets it, else the first commented one, else appends."""
     from .config import read_env_text
     lines = read_env_text(path).splitlines() if path.is_file() else []
     done = []
     for key, val in values.items():
-        pat = re.compile(rf"^\s*#?\s*{re.escape(key)}\s*=")
-        for i, line in enumerate(lines):
-            if pat.match(line):
-                lines[i] = f"{key}={val}"
-                break
-        else:
+        live, note = (re.compile(rf"^\s*{c}{re.escape(key)}\s*=") for c in ("", r"#\s*"))
+        at = [i for i, line in enumerate(lines) if live.match(line)]  # the last one is the one that counts
+        i = at[-1] if at else next((i for i, line in enumerate(lines) if note.match(line)), None)
+        if i is None:
             lines.append(f"{key}={val}")
+        else:
+            lines[i] = f"{key}={val}"
         done.append(key)
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return done

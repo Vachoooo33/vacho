@@ -255,6 +255,10 @@ def build_detail(con, client: str, account_index: dict, start: date, last: date,
                         "needs_resync": resync[:10]}}
 
 
+class NothingToPublish(InputError):
+    """The client has nothing the portal shows (e.g. only Search Console). The daily run skips it."""
+
+
 def build_workspace(reg, client: str | None = None, days: int = 180, detail: str = "ad") -> dict:
     if not 1 <= int(days) <= 400:
         raise InputError("days must be between 1 and 400.")
@@ -269,8 +273,9 @@ def build_workspace(reg, client: str | None = None, days: int = 180, detail: str
             "UNION ALL SELECT max(date) FROM ga4_daily WHERE client = ?)",
             [s.client, s.client]).fetchall()[0][0]
         if last is None:
-            raise InputError(f"No stored data for client '{s.client}'.",
-                             hint=f"Run `vacho sync --client {s.client}` first.")
+            raise NothingToPublish(f"No stored ads or GA4 data for client '{s.client}'.",
+                                   hint="The portal shows ads and GA4. If this client has them, run "
+                                        f"`vacho sync --client {s.client}` first.")
         start = last - timedelta(days=days - 1)
         if s.publish_start:  # e.g. a period whose conversions were measured differently
             try:

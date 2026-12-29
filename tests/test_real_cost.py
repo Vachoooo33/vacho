@@ -27,7 +27,7 @@ def seed(home, amounts=True):
                     [str(n[0]), key, created, adset])
         for i, d in enumerate(visits):
             con.execute("INSERT INTO crm_outcomes VALUES ('cliente_demo', ?, ?, ?, NULL, NULL, NULL, NULL, "
-                        "TRUE, ?, NULL, now(), 'consulta', ?)",
+                        "TRUE, ?, NULL, now(), 'consulta', ?, NULL)",
                         [n[0] * 10 + i, d, key, not booked_only, 100.0 if amounts else None])
 
     with reg.store.connect() as con:
@@ -150,8 +150,8 @@ def test_first_word_wins_over_later_alternatives():
 def test_profile_keys_from_before_0_41_still_work(home):
     from vacho.config import ClientConfigs
     with (home / "clients/cliente_demo.env").open("a") as f:
-        f.write("CRM_SHEET_COL_ATTENDED=¿VINO?\nCRM_SHEET_COL_BRANCH=LOCAL\n")
-    cols = ClientConfigs(home).settings("cliente_demo").crm_sheet_cols
+        f.write("CRM_SHEET_ID=s\nCRM_SHEET_COL_ATTENDED=¿VINO?\nCRM_SHEET_COL_BRANCH=LOCAL\n")
+    cols = ClientConfigs(home).settings("cliente_demo").crm_sheets[0].cols
     assert (cols["won"], cols["location"]) == ("¿VINO?", "LOCAL")
 
 

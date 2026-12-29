@@ -27,7 +27,7 @@ import re
 import threading
 import time
 from contextlib import contextmanager
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from ..errors import ConfigError, InputError
@@ -80,6 +80,7 @@ ALTER TABLE attention_weekly ADD COLUMN IF NOT EXISTS recontacted INTEGER;
 ALTER TABLE attention_weekly ADD COLUMN IF NOT EXISTS reactivated_pct INTEGER;
 ALTER TABLE crm_outcomes ADD COLUMN IF NOT EXISTS kind VARCHAR;
 ALTER TABLE crm_outcomes ADD COLUMN IF NOT EXISTS amount DOUBLE;
+ALTER TABLE crm_outcomes ADD COLUMN IF NOT EXISTS event_date DATE;
 CREATE TABLE IF NOT EXISTS fact_age (
   client VARCHAR NOT NULL, platform VARCHAR NOT NULL, account_id VARCHAR NOT NULL, date DATE NOT NULL,
   campaign_id VARCHAR NOT NULL, campaign_name VARCHAR, age VARCHAR NOT NULL,
@@ -151,7 +152,7 @@ CRM_COLS = {
                      "campaign_name", "adset_name", "ad_name", "synced_at"],
     "crm_outcomes": ["client", "row_num", "date", "contact_key", "location", "reason",
                          "origin_note", "confirm_status", "booked", "won", "first_date",
-                         "synced_at", "kind", "amount"],
+                         "synced_at", "kind", "amount", "event_date"],
 }
 GA4_COLS = ["client", "property_id", "date", "source", "medium", "campaign", "campaign_id",
             "sessions", "users", "key_events", "extra", "synced_at"]
@@ -624,7 +625,7 @@ class Store:
         no sheet row (the sheet wins). Stage names are matched without case or accents. Also returns
         how many contacts count by stage."""
         from ..sources.crm import norm_text
-        sheet = ("SELECT date, contact_key, booked, won, amount FROM crm_outcomes "
+        sheet = ("SELECT date, contact_key, booked, won, amount, event_date FROM crm_outcomes "
                  "WHERE client = ?")
         booked, won = stages or ([], [])
         want_won = {norm_text(x) for x in won} - {""}
@@ -640,7 +641,8 @@ class Store:
             return sheet, [client], 0
         by_stage = """
             SELECT min(created_date) AS date, contact_key, TRUE AS booked,
-                   bool_or(list_contains(?::VARCHAR[], lifecycle)) AS won, NULL::DOUBLE AS amount
+                   bool_or(list_contains(?::VARCHAR[], lifecycle)) AS won, NULL::DOUBLE AS amount,
+                   NULL::DATE AS event_date
             FROM crm_contacts
             WHERE client = ? AND contact_key IS NOT NULL AND list_contains(?::VARCHAR[], lifecycle)
               AND contact_key NOT IN (SELECT contact_key FROM crm_outcomes
@@ -652,7 +654,7 @@ class Store:
 
     def crm_funnel(self, client: str, start: date, end: date, level: str = "campaign",
                    cohort: bool = False, horizon: int = 60,
-                   stages: tuple[list[str], list[str]] | None = None) -> dict:
+                   stages: tuple[list[str], list[str]] | None = None, today: date | None = None) -> dict:
         """Leads (Respond.io), sheet entries, booked and won (won = the last step of the funnel: a
         sale closed, a visit kept, a student enrolled…) and Meta spend per origin name. Joins by name because
         the CRM stores names, not ids.
@@ -662,8 +664,9 @@ class Store:
         stages=(booked, won): CRM lifecycle stage names (CRM_BOOKED_STAGES / CRM_WON_STAGES) that also
         count as an outcome for contacts with no sheet row, so the funnel works without the sheet. The
         CRM keeps only the current stage, so such a contact counts once, on its lead date."""
-        from ..sources.crm import norm_text
+        from ..sources.crm import norm_text, quiet_days
 
+        today = today or date.today()
         if level not in LEVELS:
             raise InputError(f"level must be one of {list(LEVELS)}, got '{level}'.")
         if not self.exists:
@@ -685,11 +688,13 @@ class Store:
                     SELECT c.origin, count(*),
                            count(DISTINCT a.contact_key) FILTER (WHERE a.booked IS NOT FALSE),
                            count(DISTINCT a.contact_key) FILTER (WHERE a.won),
-                           count(*) FILTER (WHERE a.won IS NULL),
-                           sum(a.amount) FILTER (WHERE a.won IS NOT FALSE), count(a.amount)
-                    FROM o a JOIN c USING (contact_key)
+                           count(*) FILTER (WHERE a.won IS NULL AND NOT coming),
+                           sum(a.amount) FILTER (WHERE a.won IS NOT FALSE AND NOT coming), count(a.amount),
+                           count(*) FILTER (WHERE coming)
+                    FROM (SELECT *, won IS NULL AND coalesce(event_date >= ?, FALSE) AS coming FROM o) a
+                    JOIN c USING (contact_key)
                     WHERE a.date BETWEEN c.created AND c.created + CAST(? AS INTEGER)
-                    GROUP BY 1""", o_params + [client, start, end, horizon]).fetchall()
+                    GROUP BY 1""", o_params + [client, start, end, today, horizon]).fetchall()
             else:
                 appts = con.execute(f"""
                     WITH o AS ({o_sql}),
@@ -699,13 +704,17 @@ class Store:
                     SELECT CASE WHEN c.contact_key IS NULL THEN '__unmatched' ELSE c.origin END,
                            count(*), count(*) FILTER (WHERE a.booked IS NOT FALSE),
                            count(*) FILTER (WHERE a.won),
-                           count(*) FILTER (WHERE a.won IS NULL),
-                           sum(a.amount) FILTER (WHERE a.won IS NOT FALSE), count(a.amount)
-                    FROM o a LEFT JOIN c USING (contact_key)
+                           count(*) FILTER (WHERE a.won IS NULL AND NOT coming),
+                           sum(a.amount) FILTER (WHERE a.won IS NOT FALSE AND NOT coming), count(a.amount),
+                           count(*) FILTER (WHERE coming)
+                    FROM (SELECT *, won IS NULL AND coalesce(event_date >= ?, FALSE) AS coming FROM o) a
+                    LEFT JOIN c USING (contact_key)
                     WHERE a.date BETWEEN ? AND ? GROUP BY 1""",
-                    o_params + [client, start, end]).fetchall()
+                    o_params + [client, today, start, end]).fetchall()
             entries_until = con.execute(f"WITH o AS ({o_sql}) SELECT max(date) FROM o",
                                         o_params).fetchall()[0][0]
+            sheet_days = [r[0] for r in con.execute("SELECT DISTINCT date FROM crm_outcomes WHERE client = ?",
+                                                    [client]).fetchall()]
             spend = con.execute(f"""
                 SELECT {col}, sum(spend), any_value(currency) FROM fact_daily
                 WHERE client = ? AND platform = 'meta' AND level = ? AND date BETWEEN ? AND ?
@@ -766,11 +775,12 @@ class Store:
             if meta_name:  # show the name as it is in Meta Ads Manager
                 r["origin"] = label
             return r
-        currency = None
+        currency, coming = None, 0
         for name, n in leads:
             row(name)["leads"] += n
-        for name, n, booked, att, unk, rev, n_amount in appts:
+        for name, n, booked, att, unk, rev, n_amount, later in appts:
             r = row(name)
+            coming += later
             r["entries"] += n
             r["booked"] += booked
             r["won"] += att
@@ -811,6 +821,13 @@ class Store:
         extra: dict = {}
         if cohort:
             extra = outcome_verdicts(out, tot, end, horizon, entries_until)
+        reach = min(today, end + timedelta(days=horizon) if cohort else end)  # the day this answer looks up to
+        quiet = quiet_days(sheet_days, today)
+        last_entry = max((d for d in sheet_days if d <= today), default=None)
+        gap_note = [f"The results sheet has no rows after {last_entry} ({quiet} days, long for this business): what "
+                    "came later is missing here, so booked and won are undercounted. Ask whether the team moved to "
+                    "another sheet; results_sheet_setup connects it and keeps this one for its history."
+                    ] if quiet and last_entry < reach else []
         source = "sheet+stages" if counts[1] and by_stage else "stages" if by_stage else "sheet"
         return {
             "client": client, "level": level, "currency": currency, "totals": tot, "rows": out, **extra,
@@ -820,9 +837,11 @@ class Store:
                 "entries_not_found_in_crm_pct":
                     div(100 * unmatched.get("entries", 0), tot["entries"]),
                 "won_not_filled_pct": div(100 * tot["won_unknown"], tot["entries"]),
+                "entries_still_to_come": coming,  # event date today or later: not a gap
+                "sheet_last_entry": last_entry.isoformat() if last_entry else None,
                 "names_with_spend_but_no_crm_match": spend_only[:20],
             },
-            "notes": ["Spend is Meta only and is matched to the CRM by name (case and accents "
+            "notes": gap_note + ["Spend is Meta only and is matched to the CRM by name (case and accents "
                       "ignored); renamed ads break the match, see names_with_spend_but_no_crm_match."] + ([] if cohort else [
                       "Leads are counted by contact creation date and sheet entries by the sheet "
                       "date, both inside the range: a lead from late last month that booked this "
@@ -922,7 +941,6 @@ VERDICTS = {
 def outcome_verdicts(rows: list[dict], tot: dict, end: date, horizon: int, entries_until) -> dict:
     """One verdict per ad set (or campaign/ad) of a cohort funnel against the account's own cost per
     final result (`won`). A verdict is a reading, never an action: pausing is the user's call."""
-    from datetime import timedelta
     paid = [r for r in rows if r["spend"] > 0 and not r["origin"].startswith("(")]
     sp, att = sum(r["spend"] for r in paid), sum(r["won"] for r in paid)
     avg = round(sp / att, 2) if att else None

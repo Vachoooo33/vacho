@@ -71,6 +71,13 @@ def check_respondio(token: str) -> dict:
     return {"users": len(users)}
 
 
+def check_sheet(root: Path, client: str, link: str) -> dict:
+    """Looks at the results sheet, saves it if a tab can be read, and says which tabs count."""
+    from .registry import Registry
+    from .results_sheet import setup
+    return setup(Registry(ClientConfigs(root)), client, link, confirm=True)
+
+
 def check_google(client_id: str, client_secret: str, refresh_token: str) -> dict:
     """Asks Google for a fresh access token with the saved login (says nothing about which accounts it sees)."""
     import requests
@@ -102,6 +109,10 @@ def gsc_site(raw: str):
     return False
 
 
+def _has_sheet(env: dict) -> bool:
+    return any((v or "").strip() for k, v in env.items() if re.fullmatch(r"CRM_SHEET_(\d_)?ID", k))
+
+
 def _ads_id(v: str | None) -> str | None:
     d = re.sub(r"\D", "", v or "")
     return f"{d[:3]}-{d[3:6]}-{d[6:]}" if len(d) == 10 else (d or None)
@@ -125,7 +136,13 @@ T = {
         "s_gsc": "Search Console", "gsc": "Propiedad de Search Console (sc-domain:tudominio.com o https://www.tudominio.com/)",
         "e_gsc": "La propiedad de Search Console va como sc-domain:tudominio.com o https://www.tudominio.com/",
         "rio_h": "Respond.io", "rio_p": "Token de la Developer API. Vacho solo lee contactos y etapas.",
-        "rio_token": "Token", "where": "Dónde se saca", "done": "Listo, cerrar",
+        "rio_token": "Token",
+        "sheet_h": "Hoja de seguimiento", "sheet_p": "Opcional. La Google Sheet donde el negocio anota qué pasó con cada contacto: citas, ventas, matrículas, lo que use. Vacho solo la lee y reconoce las columnas. Antes conecta Google con el permiso «Hoja de resultados».",
+        "sheet_link": "Link de la hoja", "optional": "Opcional", "sheet_b": "Revisar y guardar",
+        "ok_sheet": "Hoja conectada. Cuento: {tabs}.", "ok_sheet_kept": "La hoja anterior se queda para la historia.",
+        "sheet_results": "resultado final", "sheet_rows": "filas", "sheet_unclear": "No conté {tabs}: dile a Claude si alguna cuenta.",
+        "e_sheet": "No pude usar esa hoja", "t_sheet_ok": "Se puede leer.",
+        "where": "Dónde se saca", "done": "Listo, cerrar",
         "closed": "Listo. Puedes cerrar esta pestaña y volver a Claude.",
         "e_client": "Elige o crea un cliente primero.", "e_name": "Nombre no válido: usa minúsculas, números, _ o -.",
         "e_token": "Eso no parece un token: revisa que lo copiaste completo.",
@@ -160,7 +177,13 @@ T = {
         "s_gsc": "Search Console", "gsc": "Search Console property (sc-domain:yourdomain.com or https://www.yourdomain.com/)",
         "e_gsc": "The Search Console property is written sc-domain:yourdomain.com or https://www.yourdomain.com/",
         "rio_h": "Respond.io", "rio_p": "Developer API token. Vacho only reads contacts and stages.",
-        "rio_token": "Token", "where": "Where to get it", "done": "Done, close",
+        "rio_token": "Token",
+        "sheet_h": "Results sheet", "sheet_p": "Optional. The Google Sheet where the business writes down what happened with each contact: bookings, sales, enrolments, whatever it uses. Vacho only reads it and finds the columns. First connect Google with the «Results sheet» permission.",
+        "sheet_link": "Sheet link", "optional": "Optional", "sheet_b": "Check and save",
+        "ok_sheet": "Sheet connected. Counting: {tabs}.", "ok_sheet_kept": "The previous sheet stays for its history.",
+        "sheet_results": "final result", "sheet_rows": "rows", "sheet_unclear": "Not counted: {tabs}. Tell Claude if any of them counts.",
+        "e_sheet": "I could not use that sheet", "t_sheet_ok": "It can be read.",
+        "where": "Where to get it", "done": "Done, close",
         "closed": "Done. You can close this tab and go back to Claude.",
         "e_client": "Choose or create a client first.", "e_name": "Invalid name: use lowercase, numbers, _ or -.",
         "e_token": "That doesn't look like a token: check you copied all of it.",
@@ -204,14 +227,14 @@ class ConnectApp:
     def __init__(self, root: Path, lang: str = "es", client: str | None = None,
                  meta_check: Callable = check_meta, respondio_check: Callable = check_respondio,
                  google_login: Callable | None = None, key: str | None = None,
-                 google_check: Callable = check_google):
+                 google_check: Callable = check_google, sheet_check: Callable = check_sheet):
         self.root = Path(root).resolve()
         self.lang = lang if lang in T else "es"
         self.t = T[self.lang]
         self.key = key or secrets.token_urlsafe(24)
         self.client = client
         self.meta_check, self.respondio_check = meta_check, respondio_check
-        self.google_check = google_check
+        self.google_check, self.sheet_check = google_check, sheet_check
         self.google_login = google_login or (lambda only: authorize(self.root, OAUTH_FILE, None, only=only))
         self.google = {"state": "idle", "error": None}
         self.done = threading.Event()
@@ -254,10 +277,11 @@ class ConnectApp:
         in_use: dict[str, list[str]] = {"ads": [], "ga4": [], "sheets": [], "gsc": []}
         for c in clients:
             cv = env_values(self._client_file(c))
-            for scope, key in (("ads", "GOOGLE_ADS_CUSTOMER_ID"), ("ga4", "GA4_PROPERTY_ID"), ("sheets", "CRM_SHEET_ID"),
-                               ("gsc", "GSC_SITE_URL")):
+            for scope, key in (("ads", "GOOGLE_ADS_CUSTOMER_ID"), ("ga4", "GA4_PROPERTY_ID"), ("gsc", "GSC_SITE_URL")):
                 if (cv.get(key) or "").strip():
                     in_use[scope].append(c)
+            if _has_sheet(cv):
+                in_use["sheets"].append(c)
         out["in_use"] = in_use
         if name:
             v = env_values(self._client_file(name))
@@ -266,7 +290,7 @@ class ConnectApp:
                 "respondio": bool(v.get("RESPONDIO_API_TOKEN")),
                 "ga4": bool(v.get("GA4_PROPERTY_ID")),
                 "ads": bool(v.get("GOOGLE_ADS_CUSTOMER_ID")),
-                "sheet": bool(v.get("CRM_SHEET_ID")),
+                "sheet": _has_sheet(v),
                 "gsc": bool(v.get("GSC_SITE_URL")),
             }
             acc = re.sub(r"^act_", "", (v.get("META_AD_ACCOUNT_ID") or "").strip())
@@ -321,6 +345,25 @@ class ConnectApp:
             raise ConnectError(f"{self.t['e_rio']}: {_clean_err(exc)}") from None
         self._save(self._client_file(name), {"RESPONDIO_API_TOKEN": token})
         return {"ok": True, "message": self.t["ok_rio"].format(users=info.get("users", "?"))}
+
+    def sheet(self, body: dict) -> dict:
+        name = self._need_client(body.get("client"))
+        try:
+            info = self.sheet_check(self.root, name, str(body.get("link") or ""))
+        except Exception as exc:
+            raise ConnectError(f"{self.t['e_sheet']}: {_clean_err(exc)}") from None
+        if not info.get("ok"):
+            raise ConnectError(f"{self.t['e_sheet']}: {info.get('problem') or ''}")
+        t = self.t
+        used = [f"{x['tab']} ({t['sheet_results'] if x['use'] == 'results' else str(x['rows']) + ' ' + t['sheet_rows']})"
+                for x in info["tabs"] if x["use"]]
+        unclear = [x["tab"] for x in info["tabs"] if not x["use"] and "columns" in x]
+        parts = [t["ok_sheet"].format(tabs=", ".join(used))]
+        if unclear:
+            parts.append(t["sheet_unclear"].format(tabs=", ".join(unclear)))
+        if info.get("previous_sheets"):
+            parts.append(t["ok_sheet_kept"])
+        return {"ok": True, "message": " ".join(parts)}
 
     def google_file(self, body: dict) -> dict:
         text = str(body.get("json") or "")
@@ -403,7 +446,18 @@ class ConnectApp:
                 res["respondio"] = {"ok": True, "message": t["t_rio_ok"].format(users=info.get("users", "?"))}
             except Exception as exc:
                 res["respondio"] = {"ok": False, "message": f"{t['e_rio']}: {_clean_err(exc)}"}
+        if s.crm_sheets:
+            try:
+                for conf in s.crm_sheets:
+                    self.sheet_tabs(s, conf)
+                res["sheet"] = {"ok": True, "message": t["t_sheet_ok"]}
+            except Exception as exc:
+                res["sheet"] = {"ok": False, "message": f"{t['e_sheet']}: {_clean_err(exc)}"}
         return {"ok": True, "results": res, "message": "" if res else t["t_none"]}
+
+    def sheet_tabs(self, s, conf) -> list[str]:
+        from .registry import Registry
+        return Registry(self._configs()).crm_sheet(s, conf).tabs()
 
     # --- HTTP, as a pure function
     def handle(self, method: str, path: str, headers: dict, body: bytes, port: int) -> tuple[int, str, bytes]:
@@ -441,6 +495,7 @@ class ConnectApp:
             return 400, "text/plain", b"bad json"
         routes = {"client": self.new_client, "meta": self.meta, "respondio": self.respondio,
                   "google-file": self.google_file, "google": self.google_start, "google-ids": self.google_ids,
+                  "sheet": self.sheet,
                   "test": self.test_saved}
         if action == "done":
             self.done.set()
@@ -520,6 +575,11 @@ a{color:var(--olive2)}.row{display:flex;gap:16px;flex-wrap:wrap}.row label{displ
 <label for="rio-token" data-t="rio_token"></label><input id="rio-token" type="password" autocomplete="off">
 <button id="rio-b" data-t="save"></button><p class="msg" id="m-rio" role="status"></p></section>
 
+<section id="s-sheet"><div class="top"><h2 data-t="sheet_h"></h2><span class="st" data-st="sheet"></span></div>
+<p class="msg" id="r-sheet" role="status"></p><p data-t="sheet_p"></p>
+<label for="sheet-link" data-t="sheet_link"></label><input id="sheet-link" type="text" autocomplete="off" spellcheck="false" placeholder="https://docs.google.com/spreadsheets/d/…">
+<button id="sheet-b" data-t="sheet_b"></button><p class="msg" id="m-sheet" role="status"></p></section>
+
 <div class="end"><button class="ghost" id="done-b" data-t="done"></button></div><p class="msg ok" id="m-done" role="status"></p>
 </main>
 <script>
@@ -534,12 +594,12 @@ function post(a,body,msg,btn,after){if(btn)btn.disabled=true;
   .then(function(d){say(msg,d.message||'',d.ok);if(d.ok&&after)after();load();})
   .catch(function(e){say(msg,String(e),false);}).finally(function(){if(btn)btn.disabled=false;});}
 function cl(){return $('client').value;}
-function st(k,on){var e=document.querySelector('[data-st="'+k+'"]');e.textContent=on?T.saved:T.missing;e.className='st'+(on?' on':'');}
+function st(k,on){var e=document.querySelector('[data-st="'+k+'"]');e.textContent=on?T.saved:k==='sheet'?T.optional:T.missing;e.className='st'+(on?' on':'');}
 function load(){fetch(base+'/state'+(cl()?'?client='+encodeURIComponent(cl()):'')).then(function(r){return r.json();}).then(function(s){S=s;
   var sel=$('client'),cur=sel.value||s.client;sel.innerHTML='';
   s.clients.forEach(function(c){var o=document.createElement('option');o.value=c;o.textContent=c;sel.appendChild(o);});
   if(cur&&s.clients.indexOf(cur)>=0)sel.value=cur;
-  var x=s.status||{};st('meta',x.meta);st('respondio',x.respondio);st('google',s.google_login&&(x.ga4||x.ads||x.gsc));
+  var x=s.status||{};st('meta',x.meta);st('respondio',x.respondio);st('sheet',x.sheet);st('google',s.google_login&&(x.ga4||x.ads||x.gsc));
   $('g-file').hidden=!!s.google_file;
   var u=s.in_use||{},parts=[];['ads','ga4','sheets','gsc'].forEach(function(k){var c=u[k]||[];if(!c.length)return;
     if(!ticked)$('g-'+k).checked=true;parts.push(T['s_'+k]+' '+T['in']+' '+c.join(', '));});
@@ -555,10 +615,11 @@ $('newc').oninput=function(){say('m-client','',true);};
 $('newc-b').onclick=function(){if(!$('newc').value.trim()){say('m-client','',true);$('newc').focus();return;}post('client',{name:$('newc').value},'m-client',this,function(){$('client').value=$('newc').value.trim().toLowerCase();$('newc').value='';});};
 $('meta-b').onclick=function(){post('meta',{client:cl(),token:$('meta-token').value,account:$('meta-acc').value},'m-meta',this,function(){$('meta-token').value='';});};
 $('rio-b').onclick=function(){post('respondio',{client:cl(),token:$('rio-token').value},'m-rio',this,function(){$('rio-token').value='';});};
+$('sheet-b').onclick=function(){post('sheet',{client:cl(),link:$('sheet-link').value},'m-sheet',this,function(){$('sheet-link').value='';});};
 $('ids-b').onclick=function(){post('google-ids',{client:cl(),ga4:$('ga4').value,ads:$('ads').value,gsc:$('gsc').value},'m-ids',this);};
 $('g-json').onchange=function(){var f=this.files[0];if(!f)return;f.text().then(function(t){post('google-file',{json:t},'m-google',null);});};
 $('g-b').onclick=function(){post('google',{ads:$('g-ads').checked,ga4:$('g-ga4').checked,sheets:$('g-sheets').checked,gsc:$('g-gsc').checked},'m-google',this);};
-$('test-b').onclick=function(){var b=this;b.disabled=true;say('m-test',T.testing,true);['meta','google','respondio'].forEach(function(k){say('r-'+k,'',true);});
+$('test-b').onclick=function(){var b=this;b.disabled=true;say('m-test',T.testing,true);['meta','google','respondio','sheet'].forEach(function(k){say('r-'+k,'',true);});
   fetch(base+'/test',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({client:cl()})})
   .then(function(r){return r.json();}).then(function(d){say('m-test',d.message||'',d.ok);
     Object.keys(d.results||{}).forEach(function(k){var x=d.results[k],m=$('r-'+k);

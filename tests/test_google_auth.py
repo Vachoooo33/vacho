@@ -20,10 +20,10 @@ def test_authorize_writes_root_env_and_prints_no_secret(tmp_path):
     (tmp_path / "secrets/c.json").write_text(json.dumps(
         {"installed": {"client_id": "id.apps", "client_secret": "s3cr3t-value"}}))
     (tmp_path / ".env").write_text("VACHO_TIMEZONE=America/Lima\n")
-    out = authorize(tmp_path, "secrets/c.json", "928-342-6845", flow_runner=lambda p: "rtok-value")
+    out = authorize(tmp_path, "secrets/c.json", "999-000-1111", flow_runner=lambda p: "rtok-value")
     assert "s3cr3t-value" not in json.dumps(out) and "rtok-value" not in json.dumps(out)
     env = (tmp_path / ".env").read_text()
-    assert "GOOGLE_ADS_REFRESH_TOKEN=rtok-value" in env and "GOOGLE_ADS_LOGIN_CUSTOMER_ID=9283426845" in env
+    assert "GOOGLE_ADS_REFRESH_TOKEN=rtok-value" in env and "GOOGLE_ADS_LOGIN_CUSTOMER_ID=9990001111" in env
 
 
 def test_authorize_rejects_web_clients(tmp_path):
@@ -97,7 +97,7 @@ def agency(tmp_path):
     (tmp_path / "clients").mkdir()
     (tmp_path / "c.json").write_text(json.dumps({"installed": {"client_id": "id.apps", "client_secret": "s3cr3t-value"}}))
     (tmp_path / ".env").write_text("GOOGLE_ADS_CLIENT_ID=i\nGOOGLE_ADS_CLIENT_SECRET=s\nGOOGLE_ADS_REFRESH_TOKEN=agency\n"
-                                   "GOOGLE_ADS_LOGIN_CUSTOMER_ID=9283426845\n")
+                                   "GOOGLE_ADS_LOGIN_CUSTOMER_ID=9990001111\n")
     (tmp_path / "clients/tienda.env").write_text("META_AD_ACCOUNT_ID=1\n")
     (tmp_path / "clients/otro.env").write_text("GOOGLE_ADS_CUSTOMER_ID=5550001111\n")
     return tmp_path
@@ -119,7 +119,7 @@ def test_a_client_can_sign_in_with_its_own_google_user(agency):
     cfg = ClientConfigs(agency)
     own, other = cfg.settings("tienda"), cfg.settings("otro")
     assert (own.gads_refresh_token, own.gads_login_customer_id, own.meta_ad_account_id) == ("own-token", "1234567890", "1")
-    assert (other.gads_refresh_token, other.gads_login_customer_id) == ("agency", "9283426845")
+    assert (other.gads_refresh_token, other.gads_login_customer_id) == ("agency", "9990001111")
 
 
 def test_the_wrong_google_user_saves_nothing(agency):

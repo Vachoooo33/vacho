@@ -240,6 +240,9 @@ class Syncer:
             days = sorted({d.isoformat() for ds in missed.values() for d in ds})
             self.store.log_missing(con, s.client, platform, dr.start, dr.end, missed, started, sum(counts.values()))
             out["missing_days"] = days
+            if hasattr(src, "client"):
+                from ..meta_probe import probe
+                out["diagnosis"] = probe(src, date.fromisoformat(days[-1]))
             out["note"] = ("Meta would not hand over these days; the rest is saved. Ask for them again later: / Meta no "
                            "entregó estos días; lo demás quedó guardado. Pídelos otra vez más tarde: "
                            f"vacho sync --client {s.client} --platform {platform} --from {days[0]} --to {days[-1]}")

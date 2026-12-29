@@ -267,6 +267,13 @@ def test_a_day_meta_refuses_is_reported_until_it_arrives(home):
     good = reg.fake_meta.raw
     reg.fake_meta.missed, stuck = None, {date(2026, 12, 2), bad}
 
+    class Down:
+        def get_all(self, path, *args, **how):
+            if path.endswith("/campaigns"):
+                return [{"id": "1"}, {"id": "2"}]
+            raise BusyError("unexpected error (HTTP 400, code 2, subcode 1504044)", platform="Meta")
+    reg.fake_meta.client, reg.fake_meta.account = Down(), "act_222"
+
     def raw(dr, level, daily):
         rows = good(dr, level, daily)
         for d in stuck if level == "campaign" else ():
@@ -277,6 +284,7 @@ def test_a_day_meta_refuses_is_reported_until_it_arrives(home):
     m = syncer(reg).sync("cliente_demo", "2026-12-01..2026-12-07")["platforms"]["meta"]
     assert m["status"] == "partial" and m["missing_days"] == ["2026-12-02", "2026-12-03"]
     assert "--from 2026-12-02 --to 2026-12-03" in m["note"] and reg.fake_meta.missed is None
+    assert "cuenta entera" in m["diagnosis"]["conclusion"]  # why, not only which days
     out = tools.stored_performance(reg, "cliente_demo", "2026-12-01..2026-12-07")
     assert out["missing_days"] == {"meta": ["2026-12-02", "2026-12-03"]}
     assert out["rows"][0]["days"] == 6  # the 2nd was already stored: it stays

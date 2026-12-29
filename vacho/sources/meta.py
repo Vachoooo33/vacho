@@ -157,7 +157,8 @@ class MetaSource:
         params = {**params, "time_range": json.dumps({"since": dr.start.isoformat(), "until": dr.end.isoformat()})}
         one_day = dr.start >= dr.end
         try:
-            rows = self._ask(params, 4 if one_day else 2)
+            # patient with the first stuck day only: after it, waiting out every day would take minutes
+            rows = self._ask(params, 4 if one_day and not self._streak else 2)
             self._streak = 0
             return rows
         except BusyError:

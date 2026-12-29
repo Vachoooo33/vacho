@@ -185,6 +185,8 @@ class Settings:
     meta_lab_pixel_id: str | None = None
     meta_lab_whatsapp: str | None = None   # business WhatsApp number linked to the Page, digits only
     meta_lab_link: str | None = None       # a landing URL for website destinations
+    meta_lab_product_set_id: str | None = None  # 0.60: a product set of the lab's catalog
+    gads_lab_merchant_id: str | None = None     # 0.60: Merchant Center account linked to the Google test account
     meta_lab_app_id: str | None = None
     meta_lab_app_url: str | None = None    # store URL of that app
     meta_lab_live_cap: float | None = None  # 0.50: most the live test may spend, in the account currency
@@ -280,6 +282,8 @@ class Settings:
             meta_lab_pixel_id=(g("META_LAB_PIXEL_ID") or "").strip() or None,
             meta_lab_whatsapp=re.sub(r"\D", "", g("META_LAB_WHATSAPP") or "") or None,
             meta_lab_link=(g("META_LAB_LINK") or "").strip() or None,
+            meta_lab_product_set_id=(g("META_LAB_PRODUCT_SET_ID") or "").strip() or None,
+            gads_lab_merchant_id=re.sub(r"\D", "", g("GOOGLE_ADS_LAB_MERCHANT_ID") or "") or None,
             meta_lab_app_id=(g("META_LAB_APP_ID") or "").strip() or None,
             meta_lab_app_url=(g("META_LAB_APP_URL") or "").strip() or None,
             meta_lab_live_cap=_money(g("META_LAB_LIVE_CAP")),

@@ -47,6 +47,7 @@ Sigue `${CLAUDE_PLUGIN_ROOT}/docs/CONECTAR.md`: es la guía para quien conecta p
 | GA4 | Proyecto de Google Cloud con Analytics Data API, login publicado (Externo) y cliente «App de escritorio» en `secrets/google-oauth-client.json`; luego `vacho google-auth --only ga4` | El usuario de Google como **Lector** en la propiedad. `GA4_CREDENTIALS_FILE` vacío. |
 | Google Ads | Mismo proyecto: Google Ads API con nivel Explorador (ya no hace falta developer token); luego `vacho google-auth --only ga4,ads [--mcc …]` | Usuario con acceso de **solo lectura** a la cuenta. |
 | Respond.io | Token de Developer API | Solo lee contactos y etapas. |
+| Hoja de seguimiento (opcional) | El Google Sheet donde el negocio anota citas, ventas o matrículas. Pide el link y usa `results_sheet_setup`: muestra qué entendió y guarda con su «sí» | El usuario de Google como **Lector** de la hoja. |
 
 Si el usuario se traba más de 10 minutos en un paso, anota cuál y pasa a otra parte. Advierte antes del aviso «Google no verificó esta app»: es normal con su propia app.
 

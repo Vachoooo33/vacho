@@ -279,7 +279,7 @@ def run(argv: list[str]) -> int:
                     help="Live test: real ads for 24 h on the lab account, under its Meta spending limit "
                          "(META_LAB_LIVE_CAP)")
     lb.add_argument("--tipo", action="append", default=[],
-                    help="Google lab: only this campaign type: search, display, pmax, demand_gen (repeat)")
+                    help="Google lab: only this campaign type: search, display, pmax, demand_gen, video, shopping (repeat)")
     lb.add_argument("--preparar", action="store_true",
                     help="Google lab: create a test conversion action once, so conversion bidding can be tried")
     lb.add_argument("--combo", action="append", default=[], help="With --en-vivo: only this combo (repeat)")

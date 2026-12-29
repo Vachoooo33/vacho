@@ -144,6 +144,16 @@ class GoogleAdsSource:
         fields = query_fields(query)
         return [row_payload(r, fields) for r in self._stream(query)]
 
+    def purchase_records(self, dr: DateRange, level: str = "campaign") -> tuple[list[dict], str]:
+        """0.60: conversions and their value per day and category, to tell purchases from calls or forms.
+        → (records, id field). Conversion segments only combine with conversion metrics: no cost here."""
+        resource, _, id_field, _ = LEVELS[level]
+        return self.records(
+            f"SELECT segments.date, campaign.id, {'' if level == 'campaign' else id_field + ', '}"
+            "segments.conversion_action_category, metrics.conversions, metrics.conversions_value "
+            f"FROM {resource} WHERE segments.date BETWEEN '{dr.start.isoformat()}' AND '{dr.end.isoformat()}' "
+            "AND campaign.status != 'REMOVED'"), id_field
+
     def funds_records(self) -> tuple[list[dict], str | None]:
         """0.58.6: approved account budgets and the account currency (see vacho.funds)."""
         from ..funds import GADS_CURRENCY, GADS_QUERY

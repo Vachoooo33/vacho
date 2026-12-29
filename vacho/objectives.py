@@ -83,19 +83,27 @@ OBJECTIVES = {
     },
 }
 
-# needs: page (META_PAGE_ID), ig (META_IG_USER_ID), whatsapp, pixel, link, app (META_LAB_* in the client profile)
+# needs: page (META_PAGE_ID), ig (META_IG_USER_ID), whatsapp, pixel, link, catalog, app (META_LAB_* in the profile)
 NEEDS = {"page": "META_PAGE_ID", "ig": "META_IG_USER_ID", "whatsapp": "META_LAB_WHATSAPP",
-         "pixel": "META_LAB_PIXEL_ID", "link": "META_LAB_LINK", "app": "META_LAB_APP_ID + META_LAB_APP_URL"}
+         "pixel": "META_LAB_PIXEL_ID", "link": "META_LAB_LINK", "app": "META_LAB_APP_ID + META_LAB_APP_URL",
+         "catalog": "META_LAB_PRODUCT_SET_ID"}
 NEED_WORDS = {"page": "Página de Facebook", "ig": "Cuenta de Instagram conectada a la cuenta publicitaria",
               "whatsapp": "Número de WhatsApp Business vinculado a la página", "pixel": "Píxel (dataset) con el evento",
-              "link": "URL de destino", "app": "App registrada en Meta, con su enlace de tienda"}
+              "link": "URL de destino", "catalog": "Catálogo de productos (un conjunto de productos)", "app": "App registrada en Meta, con su enlace de tienda"}
 
 
-def _c(obj, dest, opt, needs, event=None, note=""):
+def _c(obj, dest, opt, needs, event=None, note="", variant=None, bid=None):
+    """variant: tells apart two combos with the same objective, destination and optimization (another event, a
+    catalog, a minimum ROAS). bid: extra bidding fields of the ad set."""
     short = obj.replace("OUTCOME_", "").lower()
-    cid = f"{short}.{(dest or 'none').lower()}.{opt.lower()}"
+    cid = f"{short}.{(dest or 'none').lower()}.{opt.lower()}" + (f".{variant}" if variant else "")
     return {"id": cid, "objective": obj, "destination": dest, "optimization": opt,
-            "needs": ["page", *needs] if "app" not in needs else list(needs), "event": event, "note": note}
+            "needs": ["page", *needs] if "app" not in needs else list(needs), "event": event, "note": note,
+            **({"bid": bid} if bid else {})}
+
+
+# Meta's scale for a minimum ROAS: 10000 = 1.0, so this asks for 2.0
+MIN_ROAS = {"bid_strategy": "LOWEST_COST_WITH_MIN_ROAS", "bid_constraints": {"roas_average_floor": 20000}}
 
 
 SEEDS = [
@@ -124,6 +132,17 @@ SEEDS = [
     _c("OUTCOME_LEADS", "MESSENGER", "LEAD_GENERATION", [], note="Preguntas en Messenger"),
     _c("OUTCOME_SALES", "WEBSITE", "OFFSITE_CONVERSIONS", ["link", "pixel"], event="PURCHASE"),
     _c("OUTCOME_SALES", "WEBSITE", "VALUE", ["link", "pixel"], event="PURCHASE"),
+    # 0.60, stores: an earlier step for whoever still has few purchases, a minimum ROAS and the product catalog
+    _c("OUTCOME_SALES", "WEBSITE", "OFFSITE_CONVERSIONS", ["link", "pixel"], event="INITIATED_CHECKOUT",
+       variant="checkout", note="Tienda con pocas compras: aprende con los pagos iniciados"),
+    _c("OUTCOME_SALES", "WEBSITE", "OFFSITE_CONVERSIONS", ["link", "pixel"], event="ADD_TO_CART",
+       variant="cart", note="Tienda nueva: aprende con los carritos"),
+    _c("OUTCOME_SALES", "WEBSITE", "VALUE", ["link", "pixel"], event="PURCHASE", variant="min_roas", bid=MIN_ROAS,
+       note="Pide un ROAS mínimo (2.0 en la prueba)"),
+    _c("OUTCOME_SALES", "WEBSITE", "OFFSITE_CONVERSIONS", ["link", "pixel", "catalog"], event="PURCHASE",
+       variant="catalog", note="Anuncios de catálogo: cada persona ve los productos que le interesan"),
+    _c("OUTCOME_SALES", "WEBSITE", "VALUE", ["link", "pixel", "catalog"], event="PURCHASE", variant="catalog",
+       note="Catálogo optimizado por valor de compra"),
     _c("OUTCOME_SALES", "WHATSAPP", "CONVERSATIONS", ["whatsapp"]),
     _c("OUTCOME_SALES", "WHATSAPP", "MESSAGING_PURCHASE_CONVERSION", ["whatsapp"]),
     _c("OUTCOME_APP_PROMOTION", None, "APP_INSTALLS", ["app"]),

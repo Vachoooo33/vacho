@@ -35,7 +35,8 @@ EVIDENCE_DAYS = (3, 1)   # changes from 3 days before to 1 day after the break
 GADS_HISTORY = 29        # change_event only serves the last 30 days
 CUR = {"PEN": "S/", "USD": "US$", "EUR": "€", "GBP": "£", "MXN": "MX$", "COP": "COL$", "CLP": "CLP$",
        "ARS": "AR$", "BRL": "R$"}
-UNIT = {"messages_leads": "mensaje o formulario", "messages": "conversación", "leads": "lead", "conversions": "conversión", "results": "resultado"}
+UNIT = {"messages_leads": "mensaje o formulario", "messages": "conversación", "leads": "lead", "conversions": "conversión", "purchases": "compra",
+        "results": "resultado"}
 LABEL = {"meta": "Meta Ads", "google_ads": "Google Ads"}
 # Meta activity types worth explaining a break; the rest (reviews, billing…) rank after them.
 KEY_WORDS = ("budget", "optimization", "bid", "run_status", "status", "create", "target",

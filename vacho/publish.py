@@ -32,6 +32,7 @@ import requests
 
 from .errors import ConfigError, InputError
 from . import notes as team_notes
+from . import sales
 from .dates import today_in
 from .notes import MAX_NOTES, NOTE_CHARS
 
@@ -62,6 +63,8 @@ def _result_kind(platform: str, result_type: str | None) -> str:
         return "messages"
     if actions and all("lead" in a for a in actions):
         return "leads"
+    if actions and all("purchase" in a for a in actions):
+        return "purchases"  # 0.60; an older portal reads it as "results"
     if actions and all("messaging" in a or "lead" in a for a in actions):
         return "messages_leads"  # the portal reads "mensajes y formularios" (crowbar-web 2026-12)
     return "results"
@@ -144,7 +147,7 @@ OBJECTIVE_UNIT = {
 }
 
 
-def _objective_value(unit: str, imp, thru, vv, lpv, eng, link, has_extra: bool):
+def _objective_value(unit: str, imp, thru, vv, lpv, eng, link, bought, has_extra: bool):
     """The row's count in its campaign's unit; None when the store doesn't have it (ThruPlays
     synced before 0.37: a re-sync of those days fills them in)."""
     if unit == "impressions":
@@ -154,7 +157,54 @@ def _objective_value(unit: str, imp, thru, vv, lpv, eng, link, has_extra: bool):
     if unit == "thruplays":
         return None if thru is None else float(thru)
     return float({"video_views": vv, "landing_page_views": lpv, "engagement": eng,
-                  "link_clicks": link}[unit] or 0)
+                  "link_clicks": link, "purchases": bought}[unit] or 0)
+
+
+def build_sales(store, s, start: date, last: date, days: int, currency: str) -> dict | None:
+    """0.60: the two ways of selling as daily series, so the portal can show them side by side for any range:
+    {"direct": [{platform, spend, purchases, value, steps?: {views, carts, checkouts}}], "message": [{platform,
+    spend, conversations}]}. None when nothing sells directly (the portal already shows conversations)."""
+    if not store.exists:
+        return None
+    steps = ", ".join(f"sum({sales.action_sql(names)})" for _, names in sales.STEPS)
+    with store.connect() as con:
+        types = campaign_types(con, s.client, start, last)
+        unit = sales.units(con, s.client, start, last, types)
+        if "purchases" not in unit.values():
+            return None
+        rows = con.execute(
+            f"SELECT platform, account_id, CAST(entity_id AS VARCHAR), date, any_value(currency), sum(coalesce(spend, 0)), "
+            f"sum(coalesce(results, 0)), sum({sales.PURCHASES_SQL}), sum({sales.VALUE_SQL}), "
+            f"sum({sales.num('messaging_conversations_started')}), sum({sales.num('leads')}), {steps} FROM fact_daily "
+            "WHERE client = ? AND level = 'campaign' AND date BETWEEN ? AND ? GROUP BY 1, 2, 3, 4",
+            [s.client, start, last]).fetchall()
+    chats: dict[tuple, list] = {}
+    for plat, acc, cid, _d, _c, _sp, res, _n, _v, msg, lead, *_ in rows:
+        t = chats.setdefault((plat, acc, cid), [0.0, 0.0, 0.0])
+        t[0], t[1], t[2] = t[0] + (msg or 0), t[1] + (lead or 0), t[2] + (res or 0)
+    got: dict[str, dict[str, dict]] = {"direct": {}, "message": {}}
+    cols = {"direct": ("spend", "purchases", "value", *[n for n, _ in sales.STEPS]), "message": ("spend", "conversations")}
+    for plat, acc, cid, d, cur, sp, _res, n, value, msg, _lead, *steps_ in rows:
+        k = (plat, acc, cid)
+        way = sales.route(plat, types.get(k), unit.get(k), *chats[k])
+        if way not in got or (cur or currency) != currency:
+            continue
+        line = got[way].setdefault(plat, {c: [0.0] * days for c in cols[way]})
+        for c, v in zip(cols[way], (sp, n, value, *steps_) if way == "direct" else (sp, msg)):
+            line[c][(d - start).days] += float(v or 0)
+    out: dict = {}
+    for way, plats in got.items():
+        lines = []
+        for plat, line in sorted(plats.items(), key=lambda x: -sum(x[1]["spend"])):
+            row = {c: [round(v, 2) for v in vals] for c, vals in line.items()}
+            if way == "direct":
+                steps_ = {n: row.pop(n) for n, _ in sales.STEPS}
+                if any(any(v) for v in steps_.values()):
+                    row["steps"] = steps_
+            lines.append({"platform": plat, **row})
+        if lines:
+            out[way] = lines
+    return out if out.get("direct") else None
 
 
 def build_detail(con, client: str, account_index: dict, start: date, last: date,
@@ -174,17 +224,17 @@ def build_detail(con, client: str, account_index: dict, start: date, last: date,
         "TRY_CAST(json_extract_string(extra, '$.actions.landing_page_view') AS DOUBLE), "
         "TRY_CAST(json_extract_string(extra, '$.actions.post_engagement') AS DOUBLE), "
         "TRY_CAST(json_extract_string(extra, '$.link_clicks') AS DOUBLE), "
-        "json_extract(extra, '$.actions') IS NOT NULL FROM fact_daily "
+        f"{sales.PURCHASES_SQL}, {sales.KNOWN_SQL} FROM fact_daily "
         "WHERE client = ? AND date BETWEEN ? AND ? AND level IN (SELECT unnest(?)) "
         "AND (coalesce(spend,0) > 0 OR coalesce(impressions,0) > 0 OR coalesce(clicks,0) > 0 "
         "OR coalesce(results,0) > 0) ORDER BY date",
         [client, start, last, list(levels)]).fetchall()
     ents: dict[tuple, dict] = {}
     types = campaign_types(con, client, start, last)
-    units = {k: OBJECTIVE_UNIT[v] for k, v in types.items() if k[0] == "meta" and v in OBJECTIVE_UNIT}
+    units = sales.units(con, client, start, last, types)
     missing: set[tuple] = set()  # campaigns with a day the store can't measure in their unit
     for (plat, acc, lvl, kind, eid, name, cid, sid, d, sp, imp, clk, res,
-         thru, vv, lpv, eng, link, has_extra) in rows:
+         thru, vv, lpv, eng, link, bought, has_extra) in rows:
         if (plat, acc) not in account_index or not eid:
             continue
         k = (plat, acc, lvl, str(eid))
@@ -196,7 +246,7 @@ def build_detail(con, client: str, account_index: dict, start: date, last: date,
         ck = (plat, acc, str(cid if lvl != "campaign" else eid))
         obj = None
         if ck in units:
-            obj = _objective_value(units[ck], imp, thru, vv, lpv, eng, link, has_extra)
+            obj = _objective_value(units[ck], imp, thru, vv, lpv, eng, link, bought, has_extra)
             if obj is None:
                 missing.add(ck)
         e["rows"].append(((d - start).days, sp, imp, clk, res, obj))
@@ -352,6 +402,9 @@ def build_workspace(reg, client: str | None = None, days: int = 180, detail: str
             crm["markers"] = marks
         skipped += [{"platform": "crm", "reason": f"CRM_MARKERS: {x}"} for x in bad]
         ws["crm"] = crm
+    ways = build_sales(store, s, start, last, days, currency)
+    if ways:
+        ws["sales"] = ways
     bookings = build_bookings(store, s, min(last, complete))
     if bookings:
         ws["bookings"] = bookings
@@ -670,6 +723,9 @@ def publish(reg, client: str | None = None, days: int | None = None, dry_run: bo
                "events": [e["label"] for e in ws.get("events", [])],
                "alerts": len(ws.get("alerts", [])),
                "notes": len(ws.get("notes", [])),
+               "sales": None if not ws.get("sales") else {
+                   way: [{"platform": x["platform"], **{c: round(sum(x[c]), 2) for c in x if c not in ("platform", "steps")}}
+                         for x in lines] for way, lines in ws["sales"].items()},
                "bookings": None if not ws.get("bookings") else {
                    "weeks": len(ws["bookings"]["weeks"]), "last_week_end": ws["bookings"]["weeks"][0]["end"],
                    "adsets": len(ws["bookings"]["weeks"][0]["rows"])},

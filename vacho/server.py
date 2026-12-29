@@ -53,6 +53,8 @@ get_crm_funnel joins ad spend with CRM leads, bookings and the final result the 
 per final result per ad set for a month's leads, with a verdict; use it before each month's brief.
 results_sheet_setup (0.60) points a client at the Google Sheet where the business writes down its results
 (bookings, sales, enrolments…); offer it once if the client has none or its sheet stopped being filled in.
+get_sales (0.60): a business sells by message (chat → a person closes) and/or directly (the ad → a purchase on
+the site); it shows both apart, purchases with value and ROAS. Never mix a conversation with a purchase.
 Any kind of business (clinic, shop, school…): call the steps by stage_names, never assume one.
 audit_google_ads is a read-only account audit: ask the user its scope first (whole account,
 campaign types or one campaign; campaign by campaign or not), the period and the goal.
@@ -501,7 +503,8 @@ def _register_store(mcp: FastMCP, reg: Registry) -> None:
         """Totals per campaign, ad set or ad from the local store (no API call): spend,
         impressions, clicks, results, cost per result, CTR, CPM, CPC. Meta campaigns that optimise for
         ThruPlays, video views, reach/impressions, link clicks or engagement carry `goal` (unit, count,
-        cost_per; impressions as CPM) and stay out of the platform's cost_per_result (`by_goal` apart)."""
+        cost_per; impressions as CPM) and stay out of the platform's cost_per_result (`by_goal` apart).
+        Campaigns that sell directly (Meta or Google) carry `goal` purchases with value and ROAS."""
         return tools.stored_performance(reg, client, date_range, level, platform, max_rows)
 
     @mcp.tool(annotations=STORE)
@@ -521,7 +524,7 @@ def _register_store(mcp: FastMCP, reg: Registry) -> None:
             "One read-only DuckDB statement. Tables: fact_daily (client, platform, account_id, "
             "level, entity_kind, date, entity_id, entity_name, campaign_id, campaign_name, "
             "adset_id, adset_name, ad_id, ad_name, currency, spend, impressions, clicks, reach, "
-            "results, result_type, conversions_value, extra JSON), raw_rows (payload JSON as the "
+            "results, result_type, conversions_value, extra JSON with purchases and purchase_value), raw_rows (payload JSON as the "
             "API returned it), ga4_daily (date, source, medium, campaign, sessions, users, "
             "key_events), sync_runs. Views: v_campaign_daily, v_adset_daily, v_ad_daily, "
             "v_account_daily. Always filter by client."))],
@@ -551,6 +554,22 @@ def _register_store(mcp: FastMCP, reg: Registry) -> None:
         origin, sheet entries not found in Respond.io, final step not filled). Run sync_data with
         platforms=['meta','crm'] first. Holds no names or phone numbers."""
         return tools.crm_funnel(reg, client, date_range, level)
+
+    @mcp.tool(annotations=STORE)
+    @_clear_errors
+    def get_sales(date_range: DateRangeArg = "last_30d", client: Client = None,
+                  level: Annotated[Literal["campaign", "adset", "ad"], Field(
+                      description="Rows per campaign (default), ad set or ad.")] = "campaign") -> dict:
+        """How this business sells with its ads, each way apart, from the local store. `direct`: campaigns
+        that take people to a store or site where the purchase closes (Meta purchase/value campaigns, Google
+        Shopping, Performance Max or Search that count purchases): purchases, cost per purchase, value, ROAS,
+        average order and the steps view → cart → checkout → purchase. `message`: campaigns that open a chat
+        and a person closes: conversations and, with the CRM or results sheet, sales closed, their cost and
+        revenue. `lead`: forms and calls. `other`: brand and traffic. Use it for "how are my sales", "what is
+        my ROAS", an online store, or to compare selling by WhatsApp with selling on the web. Show both ways
+        side by side in the user's words and never add or compare a conversation with a purchase; say
+        `warnings` first (purchases without value, no purchases, too few). Run sync_data first."""
+        return tools.sales_by_route(reg, client, date_range, level)
 
     @mcp.tool(annotations=STORE)
     @_clear_errors
@@ -1226,7 +1245,7 @@ def _register_lab(mcp: FastMCP, reg: Registry) -> None:
     @mcp.tool(annotations=WRITE)
     @_clear_errors
     def google_lab_run(types: Annotated[list[str] | None, Field(default=None, max_length=4, description=(
-                           "Campaign types to try: search, display, pmax, demand_gen; default all"))] = None,
+                           "Campaign types to try: search, display, pmax, demand_gen, video, shopping; default all"))] = None,
                        mode: Annotated[str, Field(pattern="^(validar|crear)$", description=(
                            "validar (default): Google checks budget + campaign and creates nothing; crear: "
                            "creates them PAUSED and reads back what Google stored"))] = "validar",

@@ -83,6 +83,8 @@ def _promoted(s, c: dict, src: dict | None, whatsapp: str | None, pixel: str | N
     src_po = (src or {}).get("promoted_object") or {}
     if c["objective"] == "OUTCOME_APP_PROMOTION":
         return None, ["Lanzar apps desde la propuesta todavía no: arma esa campaña en Ads Manager."]
+    if "catalog" in c["needs"] or c.get("bid"):
+        return None, ["Lanzar catálogo o ROAS mínimo desde la propuesta todavía no: arma esa campaña en Ads Manager."]
     if c.get("event"):
         px = pixel or src_po.get("pixel_id") or (s.meta_lab_pixel_id if s.meta_lab else None)
         if not px:

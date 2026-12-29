@@ -131,7 +131,9 @@ Si manejas tus cuentas desde un administrador (MCC), agrega su número: `--mcc 1
 
 **4.1** En Respond.io: *Settings* → *Integrations* → *Developer API* → crea un token. Pégalo como `RESPONDIO_API_TOKEN=`. Vacho solo lee contactos y etapas.
 
-**4.2** Prueba: «¿cómo va mi embudo del CRM este mes?». Para que cada contacto tenga su anuncio de origen y para la hoja de resultados (agendó, compró, asistió…), mira la sección *CRM* de [docs/GUIA.md](GUIA.md).
+**4.2** Prueba: «¿cómo va mi embudo del CRM este mes?». Para que cada contacto tenga su anuncio de origen, mira la sección *CRM* de [docs/GUIA.md](GUIA.md).
+
+**4.3** Opcional: si el negocio anota sus citas, ventas o matrículas en un Google Sheet, dile a Claude «esta es la hoja de seguimiento de <cliente>» y pega el link (también está en `vacho conectar`). Vacho te muestra qué entendió y la usa solo con tu «sí».
 
 Leer conversaciones (tiempos de respuesta del equipo) son datos sensibles: Vacho no lo hace sin una autorización escrita del negocio (`SENSITIVE_DATA_AUTH`, ver la plantilla del cliente).
 
@@ -143,11 +145,13 @@ Search Console es el informe gratis de Google sobre tu web en el buscador: con q
 
 **5.1** En tu proyecto `vacho` de Google Cloud: [Biblioteca](https://console.cloud.google.com/apis/library/searchconsole.googleapis.com) → **Google Search Console API** → *Habilitar*.
 
-**5.2** Vuelve a iniciar sesión incluyendo Search Console (el login nuevo reemplaza al anterior, así que incluye todo lo que uses). Sin `--only` pide todo:
+**5.2** Vuelve a iniciar sesión, sin `--only`, para que el permiso incluya Search Console y todo lo demás:
 
 ```
-vacho google-auth --only ga4,ads,gsc
+vacho google-auth
 ```
+
+El login nuevo **reemplaza** al anterior. Si usas `--only`, Vacho pierde lo que no nombres: por ejemplo, tu hoja de seguimiento (Google Sheets) o Drive.
 
 O en `vacho conectar` → Google, con la casilla *Search Console* marcada → *Conectar Google*.
 

@@ -558,33 +558,33 @@ class Store:
                        round(sum(spend) / nullif(sum(results), 0), 2) AS cost_per_result,
                        min(date) AS first_date, max(date) AS last_date
                 FROM fact_daily WHERE {cond} GROUP BY platform ORDER BY platform""", params)
-            goals = self._goals(con, client, start, end, level) if platform in (None, "meta") else {}
+            goals = self._goals(con, client, start, end, level, platform)
         _apply_goals(rows["rows"], tot["rows"], goals)
         out = {"client": client, "level": level, "totals_by_platform": tot["rows"],
                "row_count": rows["row_count"], "truncated": rows["truncated"],
                "rows": rows["rows"]}
         if goals:
-            out["goal_note"] = ("Meta campaigns that optimise for ThruPlays, video views, reach/impressions, link "
-                                "clicks, landing page views or engagement are measured in that unit (`goal`), "
-                                "not in conversations; their spend is left out of cost_per_result. Never add "
-                                "different units together.")
+            out["goal_note"] = ("Campaigns that sell directly (purchases) and Meta campaigns that optimise for "
+                                "ThruPlays, video views, reach/impressions, link clicks, landing page views or "
+                                "engagement are measured in that unit (`goal`), not in conversations; their spend is "
+                                "left out of Meta's cost_per_result. Never add different units together. "
+                                "get_sales shows direct sales and sales by message side by side.")
             if any(g.get("needs_resync") for g in goals.values()):
                 out["resync_hint"] = ("Some ThruPlay days were synced before Vacho 0.37 and have no ThruPlays: "
                                       "re-sync Meta for those dates (vacho sync --platform meta --from YYYY-MM-DD).")
         return out
 
-    def _goals(self, con, client: str, start: date, end: date, level: str) -> dict:
-        """(platform, account_id, entity_kind, entity_id) -> the entity's result in its Meta campaign's
-        goal unit (thruplays, video_views, impressions, link_clicks, landing_page_views, engagement):
-        {unit, count, spend, results, needs_resync}. Campaigns optimising for conversations or leads
-        are not in it: they keep the platform's result."""
-        from ..publish import OBJECTIVE_UNIT, campaign_types
-        units = {(acc, cid): OBJECTIVE_UNIT[t] for (plat, acc, cid), t in
-                 campaign_types(con, client, start, end).items() if plat == "meta" and t in OBJECTIVE_UNIT}
+    def _goals(self, con, client: str, start: date, end: date, level: str, platform: str | None = None) -> dict:
+        """(platform, account_id, entity_kind, entity_id) -> the entity's result in its campaign's goal
+        unit (purchases on Meta and Google; thruplays, video_views, impressions, link_clicks,
+        landing_page_views, engagement on Meta): {unit, count, spend, results, needs_resync, value}.
+        Campaigns optimising for conversations or leads are not in it: they keep the platform's result."""
+        from ..sales import KNOWN_SQL, PURCHASES_SQL, VALUE_SQL, units as goal_units
+        units = {k: u for k, u in goal_units(con, client, start, end).items() if platform in (None, k[0])}
         if not units:
             return {}
-        rows = con.execute("""
-            SELECT account_id, entity_kind, entity_id,
+        rows = con.execute(f"""
+            SELECT platform, account_id, entity_kind, entity_id,
                    CAST(any_value(CASE WHEN level = 'campaign' THEN entity_id ELSE campaign_id END) AS VARCHAR),
                    sum(coalesce(spend, 0)), sum(coalesce(results, 0)), sum(coalesce(impressions, 0)),
                    sum(TRY_CAST(json_extract_string(extra, '$.thruplays') AS DOUBLE)),
@@ -594,22 +594,30 @@ class Store:
                    sum(TRY_CAST(json_extract_string(extra, '$.actions.landing_page_view') AS DOUBLE)),
                    sum(TRY_CAST(json_extract_string(extra, '$.actions.post_engagement') AS DOUBLE)),
                    sum(TRY_CAST(json_extract_string(extra, '$.link_clicks') AS DOUBLE)),
-                   bool_or(json_extract(extra, '$.actions') IS NOT NULL)
-            FROM fact_daily WHERE client = ? AND level = ? AND platform = 'meta' AND date BETWEEN ? AND ?
-            GROUP BY 1, 2, 3""", [client, level, start, end]).fetchall()
+                   bool_or({KNOWN_SQL}), sum({PURCHASES_SQL}), sum({VALUE_SQL}),
+                   count(*) FILTER (WHERE {PURCHASES_SQL} > 0 AND {VALUE_SQL} IS NULL), any_value(result_type)
+            FROM fact_daily WHERE client = ? AND level = ? AND date BETWEEN ? AND ?
+            GROUP BY 1, 2, 3, 4""", [client, level, start, end]).fetchall()
         out = {}
-        for acc, kind, eid, cid, sp, res, imp, thru, thru_missing, vv, lpv, eng, link, has_actions in rows:
-            unit = units.get((acc, str(cid)))
+        for (plat, acc, kind, eid, cid, sp, res, imp, thru, thru_missing, vv, lpv, eng, link, has_actions,
+             bought, value, no_value, rtype) in rows:
+            unit = units.get((plat, acc, str(cid)))
             if not unit:
                 continue
             count = {"impressions": imp, "thruplays": thru, "video_views": vv, "landing_page_views": lpv,
-                     "engagement": eng, "link_clicks": link}[unit]
+                     "engagement": eng, "link_clicks": link, "purchases": bought}[unit]
             if unit != "impressions" and not has_actions:
                 count = None  # synced before Vacho kept actions: unknown, not zero
-            out[("meta", acc, kind, str(eid))] = {
+            elif unit == "purchases":
+                count = count or 0
+            out[(plat, acc, kind, str(eid))] = {
                 "unit": unit, "count": None if count is None else round(float(count), 2),
                 "spend": float(sp or 0), "results": float(res or 0),
-                "needs_resync": unit == "thruplays" and bool(thru_missing)}
+                "needs_resync": unit == "thruplays" and bool(thru_missing),
+                # already inside the platform's result: Google's conversions, or META_RESULT_ACTIONS=purchase
+                "counted": unit == "purchases" and (plat != "meta" or "purchase" in (rtype or "")),
+                **({"value": None if no_value or value is None else round(float(value), 2)}
+                   if unit == "purchases" else {})}
         return out
 
     def crm_origin_level(self, client: str) -> str | None:
@@ -888,9 +896,14 @@ def goal_cost(unit: str, spend: float, count) -> float | None:
     return round(spend * (1000.0 if unit == "impressions" else 1.0) / count, 2)
 
 
+def _roas(value, spend) -> float | None:
+    return round(value / spend, 2) if value and spend else None
+
+
 def _apply_goals(rows: list[dict], totals: list[dict], goals: dict) -> None:
-    """Put each Meta entity's goal result on its row and keep goal campaigns' spend out of the
-    platform's cost per result (a ThruPlay boost has no conversations: it would inflate it)."""
+    """Put each entity's goal result on its row and keep Meta goal campaigns' spend out of the
+    platform's cost per result (a ThruPlay boost has no conversations: it would inflate it). Purchases
+    that the platform's result already counts stay in it."""
     if not goals:
         return
     for r in rows:
@@ -899,29 +912,37 @@ def _apply_goals(rows: list[dict], totals: list[dict], goals: dict) -> None:
             r["goal"] = {"unit": g["unit"], "count": g["count"],
                          "cost_per": goal_cost(g["unit"], g["spend"], g["count"]),
                          **({"per": 1000} if g["unit"] == "impressions" else {}),
+                         **({"value": g["value"], "roas": _roas(g["value"], g["spend"])} if "value" in g else {}),
                          **({"needs_resync": True} if g["needs_resync"] else {})}
-    by_unit: dict[str, dict] = {}
-    for g in goals.values():
-        u = by_unit.setdefault(g["unit"], {"spend": 0.0, "count": 0.0, "results": 0.0, "unknown": False})
+    by_plat: dict[str, dict[str, dict]] = {}
+    for (plat, *_), g in goals.items():
+        u = by_plat.setdefault(plat, {}).setdefault(g["unit"], {"spend": 0.0, "count": 0.0, "results": 0.0,
+                                                               "unknown": False, "counted": g["counted"], "value": 0.0})
         u["spend"] += g["spend"]
         u["results"] += g["results"]
+        u["value"] = None if u["value"] is None or g.get("value") is None else u["value"] + g["value"]
         if g["count"] is None:
             u["unknown"] = True
         else:
             u["count"] += g["count"]
     for t in totals:
-        if t["platform"] != "meta":
+        by_unit = by_plat.get(t["platform"])
+        if not by_unit:
             continue
-        gs = sum(u["spend"] for u in by_unit.values())
-        gr = sum(u["results"] for u in by_unit.values())
-        rs, rr = (t["spend"] or 0) - gs, (t["results"] or 0) - gr
-        t["results_spend"] = round(rs, 2)
-        t["results"] = round(rr, 2)
-        t["cost_per_result"] = round(rs / rr, 2) if rr > 0 else None
+        apart = [u for u in by_unit.values() if not u["counted"]]
+        if apart:
+            rs = (t["spend"] or 0) - sum(u["spend"] for u in apart)
+            rr = (t["results"] or 0) - sum(u["results"] for u in apart)
+            t["results_spend"] = round(rs, 2)
+            t["results"] = round(rr, 2)
+            t["cost_per_result"] = round(rs / rr, 2) if rr > 0 else None
         t["by_goal"] = {k: {"spend": round(u["spend"], 2), "count": None if u["unknown"] and not u["count"]
                             else round(u["count"], 2),
                             "cost_per": goal_cost(k, u["spend"], u["count"]),
                             **({"per": 1000} if k == "impressions" else {}),
+                            **({"value": None if u["value"] is None else round(u["value"], 2),
+                                "roas": _roas(u["value"], u["spend"])} if k == "purchases" else {}),
+                            **({"already_in_results": True} if u["counted"] else {}),
                             **({"incomplete": True} if u["unknown"] else {})}
                         for k, u in by_unit.items()}
 

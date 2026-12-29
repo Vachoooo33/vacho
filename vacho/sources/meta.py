@@ -8,6 +8,8 @@ Decisions:
   started + leads). 'lead' is already Meta's aggregate of all lead types,
   so adding it to messaging does not double count.
 - `use_unified_attribution_setting=true` so numbers match Ads Manager.
+- 0.60: purchases and their value come apart from `results` (see vacho.sales): a campaign that sells on the
+  website is measured in purchases and ROAS, one that opens chats in conversations.
 """
 
 from __future__ import annotations
@@ -29,6 +31,7 @@ MESSAGING = "onsite_conversion.messaging_conversation_started_7d"
 # Campaign type, for the portal's "Tipo de campaña" filter. Optional: if Meta rejects them,
 # the sync goes on without them (see MetaSource.raw).
 TYPE_FIELDS = ["objective", "optimization_goal"]
+VALUE_FIELDS = ["action_values"]  # what the purchases were worth (0.60); optional in the same way
 
 
 def _num(x, cast=float):
@@ -43,8 +46,11 @@ def _actions(items: list[dict] | None) -> dict[str, float]:
 
 
 def normalize_meta_row(row: dict, level: str, result_actions: list[str], dr: DateRange,
-                       daily: bool) -> PerfRow:
+                       daily: bool, values: bool = True) -> PerfRow:
+    """values=False: Meta refused `action_values`, so the value of the purchases is unknown, not zero."""
+    from ..sales import meta_purchases
     actions = _actions(row.get("actions"))
+    purchases, value = meta_purchases(actions, _actions(row.get("action_values")))
     cpa = _actions(row.get("cost_per_action_type"))
     results = sum(actions.get(a, 0.0) for a in result_actions)
     spend = _num(row.get("spend")) or 0.0
@@ -77,6 +83,9 @@ def normalize_meta_row(row: dict, level: str, result_actions: list[str], dr: Dat
             "link_clicks": _num(row.get("inline_link_clicks"), int),
             "messaging_conversations_started": actions.get(MESSAGING, 0.0),
             "leads": actions.get("lead", 0.0),
+            "purchases": purchases,
+            "purchase_value": round(value, 2) if values else None,
+            "roas": safe_div(value, spend) if values and value else None,
             # Meta leaves the field out on days without ThruPlays: requested, so missing = 0
             "thruplays": sum(_actions(row.get("video_thruplay_watched_actions")).values()),
             "actions": actions,
@@ -88,13 +97,19 @@ def normalize_meta_row(row: dict, level: str, result_actions: list[str], dr: Dat
 class MetaSource:
     def __init__(self, client: MetaReadClient, account: str, result_actions: list[str]):
         self.client, self.account, self.result_actions = client, account, result_actions
-        self.no_type_fields = False
+        self.refused: set[str] = set()  # optional fields this account or API version does not take
+        self._events: dict[str, str] | None = None
+
+    @property
+    def has_values(self) -> bool:
+        return not self.refused & set(VALUE_FIELDS)
 
     def raw(self, dr: DateRange, level: str = "campaign", daily: bool = False) -> list[dict]:
         """Insights rows exactly as the Graph API returns them (used by the local store)."""
         if level not in LEVELS:
             raise InputError(f"level must be one of {sorted(LEVELS)}, got '{level}'.", platform="Meta")
-        fields = BASE_FIELDS + LEVEL_FIELDS[level] + ([] if self.no_type_fields else TYPE_FIELDS)
+        optional = [f for f in TYPE_FIELDS + VALUE_FIELDS if f not in self.refused]
+        fields = BASE_FIELDS + LEVEL_FIELDS[level] + optional
         params = {
             "level": level,
             "fields": ",".join(fields),
@@ -106,14 +121,28 @@ class MetaSource:
         try:
             return self.client.get_all(f"{self.account}/insights", params)
         except APIError as exc:
-            if self.no_type_fields or not any(f in str(exc) for f in TYPE_FIELDS):
+            bad = {f for f in optional if f in str(exc)}
+            if not bad:
                 raise
-            self.no_type_fields = True  # an API version without them: keep syncing, just untyped
+            # an API version without them: keep syncing, just untyped or without the value of the purchases
+            self.refused |= set(TYPE_FIELDS) if bad & set(TYPE_FIELDS) else bad
             return self.raw(dr, level, daily)
 
+    def adset_events(self) -> dict[str, str]:
+        """0.60: ad set id → the event it optimises for (PURCHASE, LEAD…), to tell a store's campaign from one that
+        looks for forms: Meta calls both OFFSITE_CONVERSIONS. Read once; {} if Meta refuses it."""
+        if self._events is None:
+            try:
+                got = self.client.get_all(f"{self.account}/adsets", {"fields": "id,promoted_object", "limit": 500})
+            except APIError:
+                got = []
+            self._events = {str(a["id"]): po["custom_event_type"] for a in got or []
+                            if (po := a.get("promoted_object") or {}).get("custom_event_type") and a.get("id")}
+        return self._events
+
     def performance(self, dr: DateRange, level: str = "campaign", daily: bool = False) -> list[PerfRow]:
-        return [normalize_meta_row(r, level, self.result_actions, dr, daily)
-                for r in self.raw(dr, level, daily)]
+        rows = self.raw(dr, level, daily)
+        return [normalize_meta_row(r, level, self.result_actions, dr, daily, self.has_values) for r in rows]
 
     def age_raw(self, dr: DateRange) -> list[dict]:
         """0.55: campaign insights per day broken down by age (18-24 … 65+)."""

@@ -235,7 +235,8 @@ def quick_view(reg: Registry, client=None, level="campaign", platform=None, max_
             if g:  # measured in its campaign's goal (ThruPlays, impressions…), not conversations
                 row["result_type"] = g["unit"]
                 row[key] = {"spend": r["spend"], "results": g["count"], "cost_per_result": g["cost_per"],
-                            **({"per": 1000} if g.get("per") else {})}
+                            **({"per": 1000} if g.get("per") else {}),
+                            **({"value": g["value"], "roas": g["roas"]} if "roas" in g else {})}
             else:
                 row[key] = {"spend": r["spend"], "results": r["results"], "cost_per_result": r["cost_per_result"]}
     rows = []
@@ -249,7 +250,7 @@ def quick_view(reg: Registry, client=None, level="campaign", platform=None, max_
             row["trend"] = "sin gasto en 7 días"
         elif (row.get("7d") or {}).get("spend") and (row.get("7d") or {}).get("results") is None \
                 and row.get("result_type") in ("thruplays", "video_views", "landing_page_views", "engagement",
-                                               "link_clicks"):
+                                               "link_clicks", "purchases"):
             row["trend"] = "sin datos de su objetivo: re-sincroniza Meta"
         elif (row.get("7d") or {}).get("spend") and not (row.get("7d") or {}).get("results"):
             row["trend"] = "gasta sin resultados en 7 días"
@@ -264,6 +265,7 @@ def quick_view(reg: Registry, client=None, level="campaign", platform=None, max_
             "source": "local store (run sync_data to refresh)",
             "notes": ["trend: cost per result of the last 7 days vs the last 30 (±20%).",
                       "results follow each platform's definition; for business results use get_crm_funnel or get_real_cost.",
+                      "Campaigns that sell directly show purchases, value and ROAS. "
                       "Meta campaigns that optimise for ThruPlays, views, reach/impressions, clicks or engagement "
                       "show that unit in result_type and its cost (impressions: CPM, per 1,000); the platform "
                       "totals' cost_per_result leaves their spend out and by_goal has them apart. Never add units."]}
@@ -274,6 +276,23 @@ def crm_funnel(reg: Registry, client=None, date_range="last_30d", level="campaig
     dr = _dr(reg, s, date_range)
     out = reg.store.crm_funnel(s.client, dr.start, dr.end, level, stages=outcome_stages(s))
     out["date_range"] = dr.as_dict()
+    return out
+
+
+def sales_by_route(reg: Registry, client=None, date_range="last_30d", level="campaign") -> dict:
+    """0.60: direct purchases on one side, sales closed by a person (chat, form, call) on the other."""
+    from .sales import read
+    s = reg.settings(client)
+    dr = _dr(reg, s, date_range)
+    out = read(reg.store, s.client, dr.start, dr.end, level, outcome_stages(s))
+    out["date_range"] = dr.as_dict()
+    out["stage_names"] = stage_names(s)
+    meta = [t for r in out["routes"].values() for t in r["by_platform"] if t["platform"] == "meta"]
+    shop = next((t for t in out["routes"].get("direct", {}).get("by_platform", []) if t["platform"] == "meta"), None)
+    if shop and shop["spend"] >= 0.8 * sum(t["spend"] for t in meta) \
+            and not any("purchase" in a for a in s.meta_result_actions):
+        out["setup_hint"] = ("Este cliente vende casi todo directo en Meta. Con META_RESULT_ACTIONS=omni_purchase en su "
+                             "perfil, el parte, las alertas y el resumen también cuentan compras (re-sincroniza después).")
     return out
 
 

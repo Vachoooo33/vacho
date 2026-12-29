@@ -53,7 +53,7 @@ class Fake:
 
 
 def test_combos_are_unique_and_every_strategy_is_known():
-    assert len(gads_lab.COMBO_IDS) == len(gads_lab.COMBOS) == 32
+    assert len(gads_lab.COMBO_IDS) == len(gads_lab.COMBOS) == 38
     for c in gads_lab.COMBOS:
         assert c["strategy"] in gads_lab.STRATEGIES and c["type"] in gads_lab.TYPE_WORDS
 
@@ -62,7 +62,7 @@ def test_operations_parse_as_real_google_requests():
     from google.ads.googleads.v26.services.types.google_ads_service import MutateGoogleAdsRequest
     from google.protobuf import json_format
     for n, c in enumerate(gads_lab.COMBOS, start=1):
-        ops = gads_lab.operations("9734086195", c, n, "2026-12-15 00:00:00")
+        ops = gads_lab.operations("9734086195", c, n, "2026-12-15 00:00:00", "123456")
         pb = json_format.ParseDict({"customer_id": "9734086195", "mutate_operations": ops, "validate_only": True},
                                    MutateGoogleAdsRequest.pb()())
         camp = MutateGoogleAdsRequest(pb).mutate_operations[1].campaign_operation.create

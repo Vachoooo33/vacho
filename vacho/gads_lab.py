@@ -23,9 +23,9 @@ from .objectives import lab_dir
 PREFIX = "VACHO LAB"
 MODES = ("validar", "crear")
 TYPES = {"search": "SEARCH", "display": "DISPLAY", "pmax": "PERFORMANCE_MAX", "demand_gen": "DEMAND_GEN",
-         "video": "VIDEO"}
+         "video": "VIDEO", "shopping": "SHOPPING"}
 TYPE_WORDS = {"SEARCH": "Búsqueda", "DISPLAY": "Display", "PERFORMANCE_MAX": "Máximo rendimiento",
-              "DEMAND_GEN": "Generación de demanda", "VIDEO": "Video (YouTube)"}
+              "DEMAND_GEN": "Generación de demanda", "VIDEO": "Video (YouTube)", "SHOPPING": "Shopping"}
 # strategy → (Campaign field, its parameters); amounts in account currency units, turned into micros below
 STRATEGIES = {
     "manual_cpc": ("manual_cpc", {}),
@@ -61,10 +61,21 @@ BY_TYPE = {
     "DEMAND_GEN": ("maximize_clicks", "maximize_conversions", "target_cpa", "maximize_conversion_value",
                    "target_roas", "target_cpa_std", "target_roas_std"),
     "VIDEO": ("target_cpm", "target_cpv", "manual_cpv", "maximize_conversions", "target_cpa_std"),
+    "SHOPPING": ("manual_cpc", "maximize_clicks", "target_roas", "target_roas_std"),
 }
 SHORT = {v: k for k, v in TYPES.items()}
 COMBOS = [{"id": f"{SHORT[t]}.{st}", "type": t, "strategy": st} for t, sts in BY_TYPE.items() for st in sts]
+# 0.60: Performance Max with the store's products (a Merchant Center feed), the usual one for an online store
+COMBOS += [{"id": f"pmax_catalog.{st}", "type": "PERFORMANCE_MAX", "strategy": st, "catalog": True}
+           for st in ("maximize_conversion_value", "target_roas")]
 COMBO_IDS = {c["id"] for c in COMBOS}
+MERCHANT = "GOOGLE_ADS_LAB_MERCHANT_ID"
+
+
+def needs_merchant(combo: dict) -> bool:
+    return combo["type"] == "SHOPPING" or bool(combo.get("catalog"))
+
+
 BUDGET = 20  # per day, account currency; a test account never spends it
 MICROS = ("target_cpa_micros", "cpc_bid_ceiling_micros")
 # Errors that stop the whole run (credentials, access, quota, Google's side): they say nothing about a combo
@@ -199,7 +210,7 @@ def _pick(types) -> list[dict]:
     return [c for c in COMBOS if c["type"] in want]
 
 
-def operations(cid: str, combo: dict, n: int, stamp: str) -> list[dict]:
+def operations(cid: str, combo: dict, n: int, stamp: str, merchant: str | None = None) -> list[dict]:
     """Budget + PAUSED campaign for one combo, linked by a temporary id (one atomic request)."""
     budget_rn = f"customers/{cid}/campaignBudgets/-{n}"
     field, params = STRATEGIES[combo["strategy"]]
@@ -212,6 +223,9 @@ def operations(cid: str, combo: dict, n: int, stamp: str) -> list[dict]:
                                     "target_content_network": False, "target_partner_search_network": False}
     if combo["type"] == "PERFORMANCE_MAX":
         camp["brand_guidelines_enabled"] = False
+    if needs_merchant(combo):
+        camp["shopping_setting"] = {"merchant_id": int(merchant or 0),
+                                    **({"campaign_priority": 0} if combo["type"] == "SHOPPING" else {})}
     budget = {"resource_name": budget_rn, "name": f"{PREFIX} · {combo['id']} · {stamp}",
               "amount_micros": BUDGET * 1_000_000, "delivery_method": "STANDARD", "explicitly_shared": False}
     return [{"campaign_budget_operation": {"create": budget}}, {"campaign_operation": {"create": camp}}]
@@ -264,15 +278,22 @@ def run(reg, client: str | None = None, types: list[str] | None = None, mode: st
     now = datetime.now(ZoneInfo(s.timezone))
     stamp = now.strftime("%Y-%m-%d %H:%M:%S")
     cid = gl.cid
-    plan = [{"id": c["id"], "type": c["type"], "strategy": c["strategy"], "action": mode} for c in combos]
+    merchant = s.gads_lab_merchant_id
+    skipped = [c for c in combos if needs_merchant(c) and not merchant]
+    plan = [{"id": c["id"], "type": c["type"], "strategy": c["strategy"],
+             **({"action": "omitir", "missing": [MERCHANT]} if c in skipped else {"action": mode})} for c in combos]
+    combos = [c for c in combos if c not in skipped]
     report = {"client": s.client, "platform": "Google Ads",
               "account": {k: acct.get(k) for k in ("name", "currency", "test_account", "ok", "problems")},
-              "mode": mode, "plan": plan, "summary": {"to_test": len(combos)},
+              "mode": mode, "plan": plan, "summary": {"to_test": len(combos), "skipped": len(skipped)},
               "what_happens": ("validar: Google revisa cada presupuesto + campaña PAUSADA (validate_only) y no crea "
                                "nada." if mode == "validar" else
                                "crear: un presupuesto y una campaña PAUSADA por combinación, sin grupos ni anuncios. "
                                "Vacho lee lo que Google guardó. `vacho lab --archivar` las elimina."),
-              "sample_operations": operations(cid, combos[0], 1, stamp) if combos else []}
+              "sample_operations": operations(cid, combos[0], 1, stamp, merchant) if combos else []}
+    if skipped:
+        report["to_add"] = (f"{len(skipped)} pruebas de tienda (Shopping y Máximo rendimiento con productos) se omiten: "
+                            f"vincula un Merchant Center a la cuenta de prueba y pon su número en {MERCHANT}.")
     if not execute:
         report["dry_run"] = True
         if not acct["ok"]:
@@ -289,7 +310,7 @@ def run(reg, client: str | None = None, types: list[str] | None = None, mode: st
     log = _changelog(reg, s)
     at = now.isoformat(timespec="seconds")
     for n, c in enumerate(combos, start=1):
-        ops = operations(cid, c, n, stamp)
+        ops = operations(cid, c, n, stamp, merchant)
         try:
             names = gl.mutate(ops, validate=(mode == "validar"))
         except Rejected as e:
@@ -491,8 +512,10 @@ GOALS = {
         "es": "Ventas", "en": "Sales",
         "for_es": "Compras con valor: optimizar por ingresos, no solo por cantidad.",
         "picks": ["pmax.maximize_conversion_value", "pmax.target_roas", "search.target_roas",
-                  "search.maximize_conversion_value"],
-        "needs": "Conversiones de compra con valor. ROAS y valor en Display y Generación de demanda piden además "
+                  "search.maximize_conversion_value", "pmax_catalog.maximize_conversion_value",
+                  "pmax_catalog.target_roas", "shopping.target_roas_std"],
+        "needs": "Conversiones de compra con valor. Para mostrar productos (Shopping o Máximo rendimiento con "
+                 "productos), un Merchant Center vinculado. ROAS y valor en Display y Generación de demanda piden además "
                  "historial de conversiones.",
         "success": ["Valor de conversión", "ROAS"],
         "business": "Ventas e ingresos reales (y margen), no el valor que reporta la plataforma.",
@@ -537,7 +560,8 @@ def guide() -> list[dict]:
     out = []
     for c in COMBOS:
         r = _setup(RESULTS.get(c["id"]) or {})
-        out.append({"id": c["id"], "tipo": TYPE_WORDS[c["type"]], "estrategia": STRATEGY_WORDS[c["strategy"]],
+        kind = TYPE_WORDS[c["type"]] + (" con productos" if c.get("catalog") else "")
+        out.append({"id": c["id"], "tipo": kind, "estrategia": STRATEGY_WORDS[c["strategy"]],
                     "status": words[r.get("status")], **({"arreglo": r["fix"]} if r.get("fix") else {}),
                     **({"en_su_lugar": STRATEGY_WORDS[r["use"].split(".", 1)[1]]} if r.get("use") else {})})
     return out

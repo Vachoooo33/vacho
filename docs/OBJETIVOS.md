@@ -22,6 +22,24 @@ Sirve para cualquier negocio: tienda, academia, servicio, clínica. Vacho usa la
 
 Cada objetivo trae sus combinaciones de destino y optimización (por ejemplo Interacción → `WHATSAPP` → `CONVERSATIONS`) con lo que necesitan (página, número de WhatsApp vinculado, píxel con el evento, URL, app). Los valores salen de los enums del SDK oficial de Meta (v27). **Que Meta acepte cada combinación no se supone:** todas empiezan como `por validar` hasta que el laboratorio las prueba.
 
+### Vender en la tienda o vender por mensaje (0.60)
+
+«Ventas» sirve para dos cosas distintas, y la combinación cambia:
+
+| La venta se cierra… | Combinación en Meta | En Google | KPI de éxito |
+|---|---|---|---|
+| En tu web | `WEBSITE` → compras (`sales.website.offsite_conversions`) o valor (`sales.website.value`) | Máximo rendimiento con productos, Shopping, Búsqueda por valor | Costo por compra, ROAS |
+| En tu web, pero con pocas compras | Igual, aprendiendo con pagos iniciados (`…checkout`) o carritos (`…cart`) | Maximizar conversiones | Compras, mirando los pasos previos |
+| En tu web, con catálogo | `…catalog` (cada persona ve los productos que le interesan) | Shopping, Máximo rendimiento con productos | Costo por compra, ROAS |
+| Por WhatsApp | `WHATSAPP` → conversaciones (`sales.whatsapp.conversations`) | Búsqueda hacia el chat o la llamada | Costo por venta cerrada (CRM u hoja) |
+
+Las combinaciones nuevas (carritos, pagos iniciados, ROAS mínimo, catálogo, Shopping y Máximo rendimiento con productos) están **listas para el laboratorio y todavía `por validar`**. Para probarlas:
+
+- Meta: `META_LAB_LINK` y `META_LAB_PIXEL_ID`; para catálogo, además `META_LAB_PRODUCT_SET_ID` (el id de un conjunto de productos de un catálogo de prueba).
+- Google: `GOOGLE_ADS_LAB_MERCHANT_ID`, el número de un Merchant Center vinculado a la cuenta de prueba. Sin él se omiten y el resto corre igual.
+
+Lanzar catálogo o ROAS mínimo desde la propuesta del mes todavía no: esas se arman en Ads Manager.
+
 ## Laboratorio de objetivos
 
 Prueba en Meta cada combinación sobre una **cuenta publicitaria de prueba** y guarda lo que responde: `arranca`, `rechazado` (con el código y el mensaje de Meta), `requiere configuración` (Meta la acepta, pero la página o la cuenta necesita un ajuste de una sola vez; p. ej. aceptar las condiciones de anuncios para clientes potenciales; la guía dice cuál) u `omitido` (falta un dato). La guía muestra esa respuesta con su fecha y la versión de la API.
@@ -119,7 +137,7 @@ El laboratorio dice qué **acepta** Meta con esta versión de la API, no qué **
 
 ## Laboratorio de Google (0.51)
 
-Lo mismo para Google Ads: prueba cada **tipo de campaña × estrategia de puja** (Búsqueda, Display, Máximo rendimiento y Generación de demanda y Video; 32 combinaciones) en una **cuenta de prueba de Google** y guarda lo que Google responde.
+Lo mismo para Google Ads: prueba cada **tipo de campaña × estrategia de puja** (Búsqueda, Display, Máximo rendimiento, Generación de demanda, Video y, desde 0.60, Shopping y Máximo rendimiento con productos; 38 combinaciones) en una **cuenta de prueba de Google** y guarda lo que Google responde.
 
 ### Guardas
 
@@ -147,7 +165,7 @@ Las credenciales de OAuth vienen del `.env` raíz. Una cuenta de prueba no puede
 ```
 vacho lab --client lab_google                       # plan y guarda, sin tocar nada
 vacho lab --client lab_google --preparar --execute --reason "…"   # una vez: acción de conversión de prueba
-vacho lab --client lab_google --execute --reason "…"   # Google valida las 32
+vacho lab --client lab_google --execute --reason "…"   # Google valida las 38 (6 piden Merchant Center)
 vacho lab --client lab_google --tipo search --crear --execute --reason "…"
 vacho lab --client lab_google --matriz              # respuestas para la matriz de Vacho (vacho/gads_matrix.py)
 vacho lab --client lab_google --archivar --execute --reason "…"

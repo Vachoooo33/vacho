@@ -45,8 +45,9 @@ def _s(v) -> str | None:
 
 # ---- normalisers ----------------------------------------------------------------------
 def meta_fact(client: str, account: str, level: str, raw: dict, result_actions: list[str],
-              dr: DateRange, synced) -> dict:
-    p = normalize_meta_row(raw, level, result_actions, dr, daily=True)
+              dr: DateRange, synced, events: dict | None = None, values: bool = True) -> dict:
+    p = normalize_meta_row(raw, level, result_actions, dr, daily=True, values=values)
+    event = (events or {}).get(str(raw.get("adset_id")))  # what the ad set optimises for (0.60)
     return {
         "client": client, "platform": "meta", "account_id": account, "level": level,
         "entity_kind": level, "date": raw.get("date_start"), "entity_id": _s(p.entity_id),
@@ -55,15 +56,20 @@ def meta_fact(client: str, account: str, level: str, raw: dict, result_actions: 
         "adset_name": raw.get("adset_name"), "ad_id": _s(raw.get("ad_id")),
         "ad_name": raw.get("ad_name"), "currency": p.currency, "spend": p.spend,
         "impressions": p.impressions, "clicks": p.clicks, "reach": p.extra.get("reach"),
-        "results": p.results, "result_type": p.result_type, "conversions_value": None,
-        "extra": to_json({k: p.extra.get(k) for k in ("link_clicks", "frequency", "leads",
-                                                      "messaging_conversations_started",
-                                                      "thruplays", "actions", "objective", "optimization_goal")}),
+        "results": p.results, "result_type": p.result_type,
+        "conversions_value": p.extra.get("purchase_value"),  # Meta: what its purchases were worth
+        "extra": to_json({**{k: p.extra.get(k) for k in ("link_clicks", "frequency", "leads",
+                                                         "messaging_conversations_started", "thruplays", "purchases",
+                                                         "purchase_value", "actions", "objective",
+                                                         "optimization_goal")},
+                          **({"event": event} if event else {})}),
         "synced_at": synced,
     }
 
 
-def gads_fact(client: str, account: str, resource: str, payload: dict, perf, synced) -> dict:
+def gads_fact(client: str, account: str, resource: str, payload: dict, perf, synced,
+              bought: tuple[float, float] | None = None) -> dict:
+    """bought: (purchases, value) of that day, None when Google did not say which conversions are purchases."""
     level, kind = GADS_LEVELS[resource]
     adset_id = payload.get("ad_group.id") or payload.get("asset_group.id")
     adset_name = payload.get("ad_group.name") or payload.get("asset_group.name")
@@ -78,7 +84,9 @@ def gads_fact(client: str, account: str, resource: str, payload: dict, perf, syn
         "reach": None, "results": perf.results, "result_type": perf.result_type,
         "conversions_value": perf.extra.get("conversions_value"),
         "extra": to_json({"channel_type": perf.extra.get("channel_type"),
-                          "campaign_status": perf.extra.get("campaign_status")}),
+                          "campaign_status": perf.extra.get("campaign_status"),
+                          **({"purchases": round(bought[0], 2), "purchase_value": round(bought[1], 2)}
+                             if bought is not None else {})}),
         "synced_at": synced,
     }
 
@@ -275,11 +283,14 @@ class Syncer:
 
     def _meta(self, src, s, account: str, w: DateRange) -> list[tuple]:
         out, synced = [], now()
+        read_events = getattr(src, "adset_events", None)
+        events = read_events() if read_events else {}
         for level in META_LEVELS:
             raw_rows, facts = [], []
             for sub in windows(w.start, w.end, 14 if level == "ad" else 31):
                 for r in src.raw(sub, level, daily=True):
-                    f = meta_fact(s.client, account, level, r, s.meta_result_actions, sub, synced)
+                    f = meta_fact(s.client, account, level, r, s.meta_result_actions, sub, synced, events,
+                                  getattr(src, "has_values", True))
                     facts.append(f)
                     raw_rows.append((s.client, "meta", account, level, f["date"], f["entity_id"],
                                      to_json(r), synced))
@@ -288,15 +299,32 @@ class Syncer:
 
     def _gads(self, src, s, account: str, w: DateRange) -> list[tuple]:
         out, synced = [], now()
+        pulled = {r: src.raw(w, r, daily=True) for r in GADS_LEVELS}
+        # which conversions are purchases, and their value. An account with none is asked once, not once per level
+        bought = {"campaign": self._bought(src, w, "campaign")}
+        for r in GADS_LEVELS:
+            bought.setdefault(r, self._bought(src, w, r) if bought["campaign"] else bought["campaign"])
         for resource, (_, kind) in GADS_LEVELS.items():
             raw_rows, facts = [], []
-            for payload, perf in src.raw(w, resource, daily=True):
-                f = gads_fact(s.client, account, resource, payload, perf, synced)
+            for payload, perf in pulled[resource]:
+                got = (None if bought[resource] is None else
+                       bought[resource].get((str(payload.get("segments.date")), str(perf.entity_id)), (0.0, 0.0)))
+                f = gads_fact(s.client, account, resource, payload, perf, synced, got)
                 facts.append(f)
                 raw_rows.append((s.client, "google_ads", account, kind, f["date"], f["entity_id"],
                                  to_json(payload), synced))
             out.append(([kind], raw_rows, facts))
         return out
+
+    @staticmethod
+    def _bought(src, w: DateRange, resource: str) -> dict | None:
+        """(day, id) → (purchases, value). None if Google does not answer it: extra data, never fails the sync."""
+        from ..sales import google_purchases
+        fetch = getattr(src, "purchase_records", None)
+        try:
+            return google_purchases(*fetch(w, resource)) if fetch else None
+        except Exception:  # noqa: BLE001 - the conversions themselves are already in
+            return None
 
     def _ga4(self, src, s, prop: str, w: DateRange) -> list[dict]:
         synced = now()

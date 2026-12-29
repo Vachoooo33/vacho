@@ -207,7 +207,7 @@ def _guard(acct: dict) -> None:
 def _have(s, need: str) -> bool:
     return bool({"page": s.meta_page_id, "ig": s.meta_ig_user_id, "whatsapp": s.meta_lab_whatsapp,
                  "pixel": s.meta_lab_pixel_id, "link": s.meta_lab_link,
-                 "app": s.meta_lab_app_id and s.meta_lab_app_url}[need])
+                 "app": s.meta_lab_app_id and s.meta_lab_app_url, "catalog": s.meta_lab_product_set_id}[need])
 
 
 def promoted_object(s, combo: dict) -> dict | None:
@@ -215,7 +215,8 @@ def promoted_object(s, combo: dict) -> dict | None:
     if "app" in combo["needs"]:
         return {"application_id": s.meta_lab_app_id, "object_store_url": s.meta_lab_app_url}
     if combo.get("event"):
-        return {"pixel_id": s.meta_lab_pixel_id, "custom_event_type": combo["event"]}
+        return {"pixel_id": s.meta_lab_pixel_id, "custom_event_type": combo["event"],
+                **({"product_set_id": s.meta_lab_product_set_id} if "catalog" in combo["needs"] else {})}
     if opt == "LANDING_PAGE_VIEWS":
         return None
     po = {"page_id": s.meta_page_id}
@@ -229,7 +230,7 @@ def adset_params(s, combo: dict, campaign_id: str, budget_minor: int, start: str
          "optimization_goal": combo["optimization"], "billing_event": "IMPRESSIONS",
          "bid_strategy": "LOWEST_COST_WITHOUT_CAP", "daily_budget": int(budget_minor),
          "targeting": {"geo_locations": {"countries": [s.meta_lab_country]}, "age_min": 18},
-         "start_time": start, "status": "PAUSED"}
+         "start_time": start, "status": "PAUSED", **(combo.get("bid") or {})}
     if combo["destination"]:
         p["destination_type"] = combo["destination"]
     po = promoted_object(s, combo)

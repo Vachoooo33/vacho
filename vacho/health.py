@@ -14,6 +14,7 @@ when a sync already covers yesterday (else a not-yet-synced day would read as ze
   (GA4_ADS_CONVERSION_EVENT, default the first of GA4_KEY_EVENTS), last 7 days: > 30% apart.
 - spend: yesterday at 0 or under 30% of the 14-day daily average, or over 1.8×.
 - CPC: yesterday over 1.8× the 14-day average CPC.
+- purchases (0.60): 2 days without a purchase in a store that was selling every day and keeps spending.
 - results sheet (0.60): no new rows for much longer than this business's usual gap, or its last read failed.
 Thresholds are deliberately loose: an alert should mean "look today", not noise.
 """
@@ -26,10 +27,13 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from .errlog import clean
+from .publish import campaign_types
+from .sales import PURCHASES_SQL, store_campaigns
 from .sources.crm import quiet_days
 
 MIN_BASE_CONV = 5
 MIN_CLICKS_2D = 20
+MIN_BASE_SALES = 35  # purchases in 14 days: with 2.5 a day, two days at zero are not bad luck
 SPIKE, DROP = 1.8, 0.30
 MIN_AVG_SPEND = 5.0
 RECON_GAP, RECON_MIN = 0.30, 5
@@ -42,6 +46,17 @@ NAMES = {"google_ads": "Google Ads", "meta": "Meta", "ga4": "GA4", "crm_sheet": 
 def _alert(alerts, severity, check, platform, message, **evidence):
     alerts.append({"severity": severity, "check": check, "platform": platform, "message": message,
                    "evidence": {k: (round(v, 2) if isinstance(v, float) else v) for k, v in evidence.items()}})
+
+
+def purchase_checks(days: dict[date, tuple[float, float]], platform: str, y: date, alerts: list) -> None:
+    """`days`: date → (spend, purchases) of the campaigns that sell directly."""
+    recent = [y, y - timedelta(days=1)]
+    base = sum((days.get(y - timedelta(days=i)) or (0, 0))[1] for i in range(2, 16))
+    if base >= MIN_BASE_SALES and all((days.get(d) or (0, 0))[0] > 0 for d in recent) \
+            and not sum(days[d][1] for d in recent):
+        _alert(alerts, "alta", "compras_cero", platform,
+               f"{NAMES[platform]}: 2 días sin una sola compra (antes: {base:g} en 14 días) y la venta directa sigue "
+               "gastando. ¿Se cayó el evento de compra, el pago o la tienda?", purchases_14d_before=base)
 
 
 def ads_checks(days: dict[date, dict], platform: str, y: date, alerts: list) -> None:
@@ -182,6 +197,17 @@ def check(reg, client: str | None = None, today: date | None = None, save: bool 
                     [s.client, platform, start, y]).fetchall()
                 ads_checks({d: {"spend": sp or 0, "clicks": c or 0, "results": r or 0} for d, sp, c, r in rows},
                            platform, y, alerts)
+                shops = {k[1:] for k in store_campaigns(con, s.client, start, y, campaign_types(con, s.client, start, y))
+                         if k[0] == platform}
+                sold: dict[date, tuple[float, float]] = {}
+                for d, acc, cid, sp, n in con.execute(
+                        f"SELECT date, account_id, entity_id, coalesce(spend, 0), coalesce({PURCHASES_SQL}, 0) FROM "
+                        "fact_daily WHERE client = ? AND platform = ? AND level = 'campaign' AND date BETWEEN ? AND ?",
+                        [s.client, platform, start, y]).fetchall() if shops else []:
+                    if (acc, str(cid)) in shops:
+                        a, b = sold.get(d, (0.0, 0.0))
+                        sold[d] = (a + sp, b + n)
+                purchase_checks(sold, platform, y, alerts)
             ga4 = con.execute("SELECT date, source, medium, sessions, extra FROM ga4_daily WHERE client = ? "
                               "AND date BETWEEN ? AND ?", [s.client, start, y]).fetchall()
             days: dict[date, dict] = {}

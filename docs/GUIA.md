@@ -107,7 +107,7 @@ Si manejas un solo cliente, puedes poner las credenciales directamente en `.env`
 3. Copia el **App Secret** (App settings → Basic) en `META_APP_SECRET`. Con él Vacho firma cada llamada (`appsecret_proof`): si alguien roba el token, no le sirve sin el secret.
 4. Pon el ID de la cuenta publicitaria en `META_AD_ACCOUNT_ID`, con o sin el prefijo `act_`.
 5. `META_API_VERSION` viene en `v24.0`. Meta lanza versiones nuevas varias veces al año y cada una dura unos 2 años: revisa el [changelog](https://developers.facebook.com/docs/graph-api/changelog) y súbela cuando corresponda.
-6. Opcional: en `META_RESULT_ACTIONS` defines qué cuenta como "resultado". Por ejemplo, para un cliente de e-commerce sería `offsite_conversion.fb_pixel_purchase`.
+6. Opcional: en `META_RESULT_ACTIONS` defines qué cuenta como "resultado". Para una tienda que vende casi todo en su web sería `omni_purchase` (el total de compras: web, app y tienda). Si vendes de las dos formas, déjalo como está: desde 0.60 las campañas de compra se miden solas en compras y ROAS (ver «Dos formas de vender»).
 
 ### 5. GA4 Data API
 
@@ -263,6 +263,7 @@ Para backfills grandes usa la terminal: desde Claude, un sync de 180 días a niv
 | `query_data(sql)` | SQL de solo lectura sobre la base (tendencias, fatiga creativa, día de la semana…) |
 | `export_data(table, date_range, client, format)` | CSV para Excel o Parquet para Power BI en `data/exports/` |
 | `publish_report(client, days, dry_run, detail)` | Publica los totales diarios y el desglose al portal de clientes (ver abajo) |
+| `get_sales(date_range, level, client)` | Las dos formas de vender, cada una con sus números: compra directa (compras, costo por compra, valor, ROAS y los pasos vista → carrito → pago → compra) y venta por mensaje (conversaciones y, con tu CRM u hoja, ventas cerradas). Ver «Dos formas de vender» |
 | `get_crm_funnel(date_range, level, client)` | Inversión de Meta + leads, paso intermedio (`booked`) y resultado final (`won`), por campaña, conjunto o anuncio (ver CRM) |
 | `get_real_cost(month, client, level, horizon_days)` | Costo real por conjunto para los leads de un mes (cohorte: lo que esas personas hicieron hasta 60 días después: paso intermedio y resultado final del negocio), con el mes anterior y una lectura por conjunto contra el promedio de la cuenta; ingreso y ROAS si la hoja trae MONTO. Sirve para cualquier negocio. Skill: `/vacho:costo-real` |
 
@@ -280,6 +281,29 @@ Ojo con Google: mientras la app OAuth esté en modo *Testing*, el refresh token 
 
 **Power BI:** exporta a Parquet con `vacho export --table ad --format parquet` y abre el archivo con *Obtener datos → Parquet*.
 
+## Dos formas de vender (0.60)
+
+Un anuncio puede vender de dos maneras, y no se miden igual:
+
+| | Compra directa | Venta por mensaje |
+|---|---|---|
+| Qué pasa | El anuncio lleva a la tienda y la compra se cierra ahí | El anuncio abre un chat y la venta la cierra una persona |
+| Ejemplo | Tienda online, cursos en la web, reservas con pago | Servicios, clínicas, inmobiliarias, tiendas que atienden por WhatsApp |
+| Se mide en | Compras, costo por compra, valor, ROAS | Conversaciones y, sobre todo, ventas cerradas |
+| Dónde está la venta | En la plataforma (Meta, Google) y en los pedidos de la tienda | En tu CRM o en tu hoja de seguimiento |
+
+`get_sales` las muestra lado a lado y **nunca suma una conversación con una compra**. Un mismo negocio puede usar las dos. Pregunta normal: *"¿cómo van mis ventas?"* o *"¿qué me sale mejor, WhatsApp o la web?"*.
+
+**Cómo sabe Vacho cuál es cuál:**
+- **Meta:** por lo que optimiza cada conjunto. Si busca compras (o carritos, o pagos iniciados) es compra directa; si busca un formulario en la web, es un lead, aunque Meta llame igual a las dos cosas. Meta manda la misma compra con varios nombres (total, píxel, app): Vacho usa el total una sola vez.
+- **Google Ads:** por la categoría de cada conversión. Las de *Compra* van aparte de llamadas y formularios. Una campaña cuenta como tienda si es de Shopping o si al menos la mitad de sus conversiones son compras.
+
+**Qué tener listo:** el evento de compra con su monto y moneda. Sin monto hay compras pero no ROAS, y Vacho lo avisa. Lo guardado antes de 0.60 tiene las compras de Meta sin su valor: vuelve a sincronizar esas fechas (`vacho sync --client <cliente> --platform meta --platform google_ads --range 2026-11-01..2026-12-31`).
+
+**Ojo al leer:** Meta y Google se atribuyen cada uno sus compras; si las sumas, cuentas pedidos dos veces. El número real son los pedidos de la tienda. Y el ROAS es venta entre inversión, no ganancia: con 30 % de margen recién empatas cerca de 3,3.
+
+`vacho health` avisa si una tienda que vendía todos los días lleva 2 días sin una compra y la campaña sigue gastando.
+
 ## CRM: del anuncio al resultado real (Respond.io + Google Sheet)
 
 Las plataformas cuentan conversaciones; al negocio le importa lo que pasa después: una cita que se cumple, una venta, una matrícula. Vacho cruza tres fuentes en tu PC:
@@ -292,7 +316,12 @@ El cruce entre Respond.io y el Sheet se hace por teléfono, pero **el teléfono 
 
 **Setup (en `clients/<cliente>.env`):**
 - `RESPONDIO_API_TOKEN`: token de la API de Respond.io (Settings → Integrations → Developer API). Ojo: ese token da acceso a todo el workspace; Vacho solo usa la lista de contactos.
-- `CRM_SHEET_ID`: el id largo de la URL del Sheet. Desde 0.13.2 Vacho lo lee con tu login de `vacho google-auth` (permiso de solo lectura de Sheets): ese usuario de Google tiene que poder **ver** el Sheet. Los logins anteriores a 0.13.2 no incluyen Sheets: vuelve a correr `vacho google-auth`. Para usar una cuenta de servicio, pon su JSON en `CRM_SHEET_CREDENTIALS_FILE`.
+- **La hoja de seguimiento de cada empresa (0.60, opcional).** Es la hoja donde el negocio anota lo que pasó después: citas, ventas, matrículas. Cada cliente señala la suya. Lo más fácil: dile a Claude *"esta es la hoja de seguimiento de <cliente>"* y pega el link (o pégalo en `vacho conectar`). Vacho mira las pestañas, te muestra en palabras simples qué entendió (cuál tiene los registros, cuál el resultado final, qué columna es cada cosa) y guarda solo con tu «sí». No escribe nada en la hoja. Si el cliente no tiene hoja, todo lo demás funciona igual.
+  - Acepta el registro y el resultado en pestañas distintas (p. ej. «Citas» y «Asistencias»).
+  - Une a la persona por el ID de contacto del CRM y, si no está, por teléfono: una fila sin teléfono ya no se pierde.
+  - Un negocio puede tener hasta 5 hojas: al cambiar de hoja, la anterior queda para su historia.
+  - Si la hoja deja de llenarse mucho más de lo normal para ese negocio, `vacho health` lo avisa (o te recuerda que el equipo ya usa otra).
+- `CRM_SHEET_ID`: el id largo de la URL del Sheet, o el link completo. Desde 0.13.2 Vacho lo lee con tu login de `vacho google-auth` (permiso de solo lectura de Sheets): ese usuario de Google tiene que poder **ver** el Sheet. Los logins anteriores a 0.13.2 no incluyen Sheets: vuelve a correr `vacho google-auth`. Para usar una cuenta de servicio, pon su JSON en `CRM_SHEET_CREDENTIALS_FILE`.
 - Si los encabezados del Sheet son distintos, ajusta `CRM_SHEET_COL_*` (ver la plantilla). Vacho busca la fila de encabezados en las primeras 15 filas e ignora tildes, mayúsculas y saltos de línea.
 
 **Uso:**

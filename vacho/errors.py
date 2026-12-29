@@ -36,5 +36,9 @@ class APIError(VachoError):
     """Any other error returned by the platform API."""
 
 
+class BusyError(APIError):
+    """The platform stumbled on its side; asking again usually works."""
+
+
 class GuardrailError(VachoError):
     """A write was blocked by a safety rule (limit exceeded, no confirm...)."""

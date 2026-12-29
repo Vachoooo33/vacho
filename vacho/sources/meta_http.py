@@ -14,13 +14,14 @@ from typing import Any, Callable
 
 import requests
 
-from ..errors import APIError, AuthError, RateLimitError
+from ..errors import APIError, AuthError, BusyError, RateLimitError
 from ..retry import call_with_retry
 
 GRAPH = "https://graph.facebook.com"
 # Throttling codes: 4 app limit, 17 user limit, 32 page limit, 613 calls,
 # 80000-80014 business-use-case (ads insights / ads management) limits.
 THROTTLE_CODES = {4, 17, 32, 613, *range(80000, 80015)}
+TRANSIENT_CODES = {1, 2}  # Meta stumbled on its side: it often answers these with HTTP 400, not 500
 AUTH_CODES = {102, 190, 200, 210, 272, 294, 10}
 MAX_PAGES = 100
 
@@ -54,6 +55,9 @@ def parse_meta_error(resp: requests.Response) -> Exception:
         return AuthError(f"Auth/permission error: {detail}", platform="Meta",
                          hint="Check the token is valid, not expired, has ads_read on this ad "
                               "account, and META_AD_ACCOUNT_ID is correct.")
+    if code in TRANSIENT_CODES or err.get("is_transient") is True:
+        return BusyError(detail, platform="Meta",
+                         hint="Meta had a hiccup on its side, not your keys. Run the same thing again in a few minutes.")
     return APIError(detail, platform="Meta")
 
 
@@ -85,7 +89,7 @@ class MetaReadClient:
                 raise _Retryable(APIError(f"Network error: {exc}", platform="Meta")) from exc
             if resp.status_code >= 400:
                 err = parse_meta_error(resp)
-                if isinstance(err, RateLimitError) or resp.status_code >= 500:
+                if isinstance(err, (RateLimitError, BusyError)) or resp.status_code >= 500:
                     raise _Retryable(err, _retry_delay(resp))
                 raise err
             return resp.json()

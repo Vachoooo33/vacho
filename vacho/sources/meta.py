@@ -15,9 +15,10 @@ Decisions:
 from __future__ import annotations
 
 import json
+from datetime import timedelta
 
 from ..dates import DateRange
-from ..errors import APIError, InputError
+from ..errors import APIError, BusyError, InputError
 from ..schema import PerfRow, safe_div
 from .meta_http import MetaReadClient
 
@@ -119,7 +120,7 @@ class MetaSource:
             "limit": 500,
         }
         try:
-            return self.client.get_all(f"{self.account}/insights", params)
+            return self._insights(params, dr) if daily else self.client.get_all(f"{self.account}/insights", params)
         except APIError as exc:
             bad = {f for f in optional if f in str(exc)}
             if not bad:
@@ -140,6 +141,19 @@ class MetaSource:
                             if (po := a.get("promoted_object") or {}).get("custom_event_type") and a.get("id")}
         return self._events
 
+    def _insights(self, params: dict, dr: DateRange) -> list[dict]:
+        """0.60.2: daily rows. When Meta keeps stumbling on a long range, ask for it in halves, down to one day.
+        Only for daily rows: reach over a whole period cannot be added up from its parts."""
+        params = {**params, "time_range": json.dumps({"since": dr.start.isoformat(), "until": dr.end.isoformat()})}
+        try:
+            return self.client.get_all(f"{self.account}/insights", params)
+        except BusyError:
+            if dr.start >= dr.end:
+                raise
+        mid = dr.start + (dr.end - dr.start) // 2
+        return (self._insights(params, DateRange(dr.start, mid, dr.label))
+                + self._insights(params, DateRange(mid + timedelta(days=1), dr.end, dr.label)))
+
     def performance(self, dr: DateRange, level: str = "campaign", daily: bool = False) -> list[PerfRow]:
         rows = self.raw(dr, level, daily)
         return [normalize_meta_row(r, level, self.result_actions, dr, daily, self.has_values) for r in rows]
@@ -150,13 +164,15 @@ class MetaSource:
                   "fields": "campaign_id,campaign_name,spend,impressions,clicks,actions",
                   "time_range": json.dumps({"since": dr.start.isoformat(), "until": dr.end.isoformat()}),
                   "time_increment": 1, "use_unified_attribution_setting": "true", "limit": 500}
-        return self.client.get_all(f"{self.account}/insights", params)
+        return self._insights(params, dr)
 
     def funds_raw(self) -> dict:
         """0.58.6: the account fields that say what is left to spend (see vacho.funds)."""
         from ..funds import META_FIELDS
         try:
             return self.client.get(self.account, {"fields": META_FIELDS})
+        except BusyError:
+            raise
         except APIError:
             # some tokens or account types refuse one of the fields: read them one by one, keep what answers
             got: dict = {}
@@ -175,5 +191,5 @@ class MetaSource:
                   "fields": "campaign_id,campaign_name,spend,impressions,clicks,actions",
                   "time_range": json.dumps({"since": dr.start.isoformat(), "until": dr.end.isoformat()}),
                   "time_increment": 1, "use_unified_attribution_setting": "true", "limit": 500}
-        return self.client.get_all(f"{self.account}/insights", params)
+        return self._insights(params, dr)
 

@@ -170,7 +170,7 @@ class Syncer:
             return {"status": "skipped", "reason": str(exc)}
 
         dr = self._range(con, s, platform, account, date_range)
-        started, counts = now(), {}
+        started, counts, saved = now(), {}, None
         try:
             for w in windows(dr.start, dr.end, 31):
                 pulled = (self._meta(src, s, account, w) if platform == "meta"
@@ -194,13 +194,19 @@ class Syncer:
                             for f in facts:
                                 counts[f["entity_kind"]] = counts.get(f["entity_kind"], 0) + 1
                     con.execute("COMMIT")
+                    saved = w.end
                 except Exception:
                     con.execute("ROLLBACK")
                     raise
         except VachoError as exc:
             self.store.log_run(con, s.client, platform, dr.start, dr.end, sum(counts.values()),
                                "error", str(exc), started)
-            return {"status": "error", "error": clean(str(exc)), "range": dr.as_dict(), "rows": counts}
+            out = {"status": "error", "error": clean(str(exc)), "range": dr.as_dict(), "rows": counts}
+            if saved and any(counts.values()) and not date_range:  # the next run starts at the last saved day
+                out["saved_until"] = saved.isoformat()
+                out["note"] = (f"Saved up to {saved.isoformat()}. Run the same command again: it goes on from there. / "
+                               "Se guardó hasta ese día. Corre el mismo comando otra vez y sigue desde ahí.")
+            return out
         self.store.log_run(con, s.client, platform, dr.start, dr.end, sum(counts.values()), "ok",
                            None, started)
         out = {"status": "ok", "range": dr.as_dict(), "rows": counts}

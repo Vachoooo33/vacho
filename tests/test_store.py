@@ -6,7 +6,7 @@ import pytest
 from vacho import tools
 from vacho.config import ClientConfigs
 from vacho.dates import parse_date_range
-from vacho.errors import InputError
+from vacho.errors import BusyError, InputError
 from vacho.registry import Registry
 from vacho.sources.google_ads import GoogleAdsSource
 from vacho.store import Store, Syncer
@@ -228,3 +228,26 @@ def test_quick_view_7_15_30(home, monkeypatch):
     assert row["name"] == "Navidad_WA" and row["7d"]["spend"] == 700 and row["trend"] == "estable"
     assert set(q["windows"]) == {"7d", "15d", "30d"} and q["data_until"] == "2026-12-07"
     assert q["totals_by_platform"]["meta"]["7d"]["spend"] == 700
+
+
+def test_a_first_sync_that_breaks_halfway_goes_on_from_there(home):
+    """0.60.2: what was saved stays, the report says so, and the next run brings only what is missing."""
+    (home / ".env").write_text("VACHO_BACKFILL_DAYS=60\n")
+    reg = FakeRegistry(home)
+    good, first = reg.fake_meta.raw, TODAY - timedelta(days=60)
+    second = first + timedelta(days=31)
+
+    def raw(dr, level, daily):
+        if dr.start >= second:
+            raise BusyError("unexpected error", platform="Meta")
+        return good(dr, level, daily)
+    reg.fake_meta.raw = raw
+    m = syncer(reg).sync("cliente_demo")["platforms"]["meta"]
+    last = second - timedelta(days=1)
+    assert m["status"] == "error" and m["saved_until"] == last.isoformat() and "sigue desde ahí" in m["note"]
+    reg.fake_meta.raw = good
+    m = syncer(reg).sync("cliente_demo")["platforms"]["meta"]
+    assert m["status"] == "ok" and m["range"]["start"] > first.isoformat() and "note" not in m
+    with Store(reg.configs.data_dir).connect() as con:
+        days = con.execute("SELECT count(DISTINCT date) FROM fact_daily WHERE entity_kind='campaign'").fetchone()[0]
+    assert days == 60

@@ -1,10 +1,11 @@
 import json
+from datetime import date, timedelta
 
 import pytest
 import responses
 from responses import matchers
 
-from vacho.errors import AuthError, RateLimitError
+from vacho.errors import AuthError, BusyError, RateLimitError
 from vacho.sources.meta import MetaSource
 from vacho.sources.meta_http import MetaReadClient
 
@@ -81,3 +82,46 @@ def test_expired_token_is_auth_error_not_retried(dr):
 def test_read_client_has_no_write_methods():
     c = MetaReadClient("tok")
     assert not any(hasattr(c, m) for m in ("post", "delete", "put", "patch"))
+
+
+STUMBLE = {"error": {"code": 2, "error_subcode": 1504044, "error_user_msg": "Se produjo un error inesperado."}}
+
+
+@responses.activate
+def test_a_stumble_on_metas_side_is_tried_again(dr):
+    """0.60.2: Meta answers "unexpected error" (code 2) with HTTP 400; one hiccup must not stop a sync."""
+    responses.get(BASE, status=400, json=STUMBLE)
+    responses.get(BASE, json={"data": [ROW]})
+    assert len(source().performance(dr)) == 1 and len(responses.calls) == 2
+
+
+@responses.activate
+def test_a_range_meta_cannot_take_is_asked_in_halves(dr):
+    """0.60.2: every day once, none twice, when Meta only answers a week or less at a time."""
+    def answer(req):
+        tr = json.loads(req.params["time_range"])
+        a, b = date.fromisoformat(tr["since"]), date.fromisoformat(tr["until"])
+        if (b - a).days + 1 > 8:
+            return 400, {}, json.dumps(STUMBLE)
+        return 200, {}, json.dumps({"data": [{**ROW, "date_start": str(a + timedelta(days=i)),
+                                              "date_stop": str(a + timedelta(days=i))} for i in range((b - a).days + 1)]})
+    responses.add_callback(responses.GET, BASE, callback=answer)
+    days = [r["date_start"] for r in source().raw(dr, "campaign", daily=True)]
+    assert days == [str(dr.start + timedelta(days=i)) for i in range(30)]
+    assert len(source().age_raw(dr)) == 30 and len(source().segment_raw(dr, "gender")) == 30
+
+
+@responses.activate
+def test_a_whole_period_is_never_added_up_from_halves(dr):
+    responses.get(BASE, status=400, json=STUMBLE)
+    with pytest.raises(BusyError, match="not your keys"):
+        source().performance(dr)  # reach over the period: 4 tries, no halves
+    assert len(responses.calls) == 4
+
+
+@responses.activate
+def test_when_meta_is_down_it_gives_up_soon(dr):
+    responses.get(BASE, status=400, json=STUMBLE)
+    with pytest.raises(BusyError):
+        source().raw(dr, "campaign", daily=True)
+    assert len(responses.calls) <= 24  # one path down to a single day, not every half

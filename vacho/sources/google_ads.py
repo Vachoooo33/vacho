@@ -178,7 +178,8 @@ class GoogleAdsSource:
         if dim == "gender":
             return self.records(f"SELECT segments.date, campaign.id, campaign.name, ad_group_criterion.gender.type, "
                                 f"{m} FROM gender_view {when}"), {}
-        recs = self.records(f"SELECT segments.date, campaign.id, campaign.name, segments.geo_target_region, {m} "
+        # unlike the other views, this one only filters by campaign.status when it is also selected (0.60.2)
+        recs = self.records(f"SELECT segments.date, campaign.id, campaign.name, campaign.status, segments.geo_target_region, {m} "
                             f"FROM user_location_view {when}")
         ids = sorted({r["segments.geo_target_region"] for r in recs if r.get("segments.geo_target_region")})
         names = {}

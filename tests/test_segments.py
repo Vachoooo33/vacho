@@ -118,6 +118,8 @@ def test_google_gender_and_region_with_names():
     assert rows == {"mujeres": 10, "hombres": 5} and "FROM gender_view" in svc.queries[0][1]
     recs, names = src.segment_records(dr, "region")
     assert names == {"geoTargetConstants/20750": "Lima"} and "FROM user_location_view" in svc.queries[1][1]
+    # Google refuses this view when it filters by a field that is not selected
+    assert "campaign.status" in svc.queries[1][1].split(" FROM ")[0] and "campaign.status !=" in svc.queries[1][1]
     rows = sg.gads_rows("t", "123", "region", recs, None, names)
     assert [(r["value"], r["spend"]) for r in rows] == [("Lima", 20)]
 

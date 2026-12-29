@@ -139,8 +139,8 @@ def authorize_client(root: Path, client: str, oauth_file: str, ads_account: str 
     try:
         info = check(s)
     except Exception as exc:  # noqa: BLE001 - whatever Google says, nothing gets saved
-        raise ConfigError(f"No guardé nada: ese correo no pudo leer la cuenta {account}. / Nothing saved: that Google user "
-                          f"could not read account {account}. {str(exc)[:300]}", platform="Google Ads",
+        raise ConfigError(f"No guardé nada: no pude comprobar que ese correo lea la cuenta {account}. / Nothing saved: I "
+                          f"could not check that this Google user reads account {account}. {str(exc)[:300]}", platform="Google Ads",
                           hint="Corre el comando otra vez y elige el correo que ya entra a esa cuenta de Google Ads. / Run it "
                                "again and pick the Google user that already opens that account.") from exc
     upsert_env(file, {**values, "GOOGLE_ADS_CUSTOMER_ID": account, "GOOGLE_ADS_LOGIN_CUSTOMER_ID": login})

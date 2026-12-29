@@ -100,6 +100,8 @@ class MetaSource:
         self.client, self.account, self.result_actions = client, account, result_actions
         self.refused: set[str] = set()  # optional fields this account or API version does not take
         self._events: dict[str, str] | None = None
+        self.missed: dict[str, list] | None = None  # a sync sets {} here: {level: days Meta would not hand over}
+        self._streak = 0  # days in a row without an answer
 
     @property
     def has_values(self) -> bool:
@@ -146,13 +148,29 @@ class MetaSource:
         Only for daily rows: reach over a whole period cannot be added up from its parts."""
         params = {**params, "time_range": json.dumps({"since": dr.start.isoformat(), "until": dr.end.isoformat()})}
         try:
-            return self.client.get_all(f"{self.account}/insights", params)
+            rows = self.client.get_all(f"{self.account}/insights", params)
+            self._streak = 0
+            return rows
         except BusyError:
             if dr.start >= dr.end:
-                raise
+                return self._stuck_day(params, dr.start)
         mid = dr.start + (dr.end - dr.start) // 2
         return (self._insights(params, DateRange(dr.start, mid, dr.label))
                 + self._insights(params, DateRange(mid + timedelta(days=1), dr.end, dr.label)))
+
+    def _stuck_day(self, params: dict, day) -> list[dict]:
+        """One day that Meta refuses: smaller pages first. A sync then leaves that day out and says so, instead
+        of never getting past it; more than a week in a row means Meta is down, and that is an error."""
+        try:
+            rows = self.client.get_all(f"{self.account}/insights", {**params, "limit": 50})
+        except BusyError:
+            self._streak += 1
+            if self.missed is None or self._streak > 7:
+                raise
+            self.missed.setdefault(params["level"], []).append(day)
+            return []
+        self._streak = 0
+        return rows
 
     def performance(self, dr: DateRange, level: str = "campaign", daily: bool = False) -> list[PerfRow]:
         rows = self.raw(dr, level, daily)

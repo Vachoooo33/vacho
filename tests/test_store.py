@@ -251,3 +251,37 @@ def test_a_first_sync_that_breaks_halfway_goes_on_from_there(home):
     with Store(reg.configs.data_dir).connect() as con:
         days = con.execute("SELECT count(DISTINCT date) FROM fact_daily WHERE entity_kind='campaign'").fetchone()[0]
     assert days == 60
+
+
+def test_a_day_meta_refuses_is_reported_until_it_arrives(home):
+    """0.60.2: the rest is saved, what was stored for that day stays, and every total that includes it says so."""
+    from vacho import health
+    reg, bad = FakeRegistry(home), date(2026, 12, 3)
+    syncer(reg).sync("cliente_demo", "2026-12-01..2026-12-02")
+    good = reg.fake_meta.raw
+    reg.fake_meta.missed, stuck = None, {date(2026, 12, 2), bad}
+
+    def raw(dr, level, daily):
+        rows = good(dr, level, daily)
+        for d in stuck if level == "campaign" else ():
+            if dr.start <= d <= dr.end:
+                reg.fake_meta.missed.setdefault(level, []).append(d)
+        return [r for r in rows if level != "campaign" or date.fromisoformat(r["date_start"]) not in stuck]
+    reg.fake_meta.raw = raw
+    m = syncer(reg).sync("cliente_demo", "2026-12-01..2026-12-07")["platforms"]["meta"]
+    assert m["status"] == "partial" and m["missing_days"] == ["2026-12-02", "2026-12-03"]
+    assert "--from 2026-12-02 --to 2026-12-03" in m["note"] and reg.fake_meta.missed is None
+    out = tools.stored_performance(reg, "cliente_demo", "2026-12-01..2026-12-07")
+    assert out["missing_days"] == {"meta": ["2026-12-02", "2026-12-03"]}
+    assert out["rows"][0]["days"] == 6  # the 2nd was already stored: it stays
+    assert "missing_days" not in tools.stored_performance(reg, "cliente_demo", "2026-12-01..2026-12-07", level="ad")
+
+    def days():
+        return [a["evidence"]["days"] for a in health.check(reg, "cliente_demo", TODAY, save=False)["alerts"]
+                if a["check"] == "dias_sin_datos"]
+    assert days() == [["2026-12-02", "2026-12-03"]]
+    stuck.clear()
+    syncer(reg).sync("cliente_demo", "2026-12-02..2026-12-02")
+    assert days() == [["2026-12-03"]]
+    assert syncer(reg).sync("cliente_demo", "2026-12-03..2026-12-03")["platforms"]["meta"]["status"] == "ok"
+    assert days() == [] and "missing_days" not in tools.stored_performance(reg, "cliente_demo", "2026-12-01..2026-12-07")

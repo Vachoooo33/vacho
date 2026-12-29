@@ -124,4 +124,32 @@ def test_when_meta_is_down_it_gives_up_soon(dr):
     responses.get(BASE, status=400, json=STUMBLE)
     with pytest.raises(BusyError):
         source().raw(dr, "campaign", daily=True)
-    assert len(responses.calls) <= 24  # one path down to a single day, not every half
+    assert len(responses.calls) <= 28  # one path down to a single day, not every half
+
+
+@responses.activate
+def test_a_sync_leaves_out_the_day_meta_refuses_and_says_which(dr):
+    """0.60.2: two syncs in a row died on the same week; one stuck day must not hide the months after it."""
+    bad = dr.start + timedelta(days=11)
+
+    def answer(req):
+        tr = json.loads(req.params["time_range"])
+        a, b = date.fromisoformat(tr["since"]), date.fromisoformat(tr["until"])
+        if a <= bad <= b:
+            return 400, {}, json.dumps(STUMBLE)
+        return 200, {}, json.dumps({"data": [{**ROW, "date_start": str(a + timedelta(days=i))} for i in range((b - a).days + 1)]})
+    responses.add_callback(responses.GET, BASE, callback=answer)
+    src = source()
+    with pytest.raises(BusyError):
+        src.raw(dr, "campaign", daily=True)  # outside a sync nothing is left out in silence
+    src.missed = {}
+    assert len(src.raw(dr, "campaign", daily=True)) == 29 and src.missed == {"campaign": [bad]}
+
+
+@responses.activate
+def test_a_sync_with_meta_down_is_an_error_not_a_list_of_days(dr):
+    responses.get(BASE, status=400, json=STUMBLE)
+    src = source()
+    src.missed = {}
+    with pytest.raises(BusyError):
+        src.raw(dr, "campaign", daily=True)

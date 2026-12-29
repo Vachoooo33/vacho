@@ -443,6 +443,32 @@ class Store:
                     [client, platform, start, end, rows, status, clean(error) if error else error, started, now()])
         self.scrub_run_errors(con)
 
+    def log_missing(self, con, client, platform, start, end, missed: dict, started, rows: int = 0) -> None:
+        """0.60.2: a sync that saved everything but some days. Kept as data: `missing: 2026-09-28 ad,campaign; …`."""
+        days: dict[str, list] = {}
+        for level, ds in missed.items():
+            for d in ds:
+                days.setdefault(d.isoformat(), []).append(level)
+        text = "missing: " + "; ".join(f"{d} {','.join(sorted(lv))}" for d, lv in sorted(days.items()))
+        con.execute("INSERT INTO sync_runs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    [client, platform, start, end, rows, "partial", text, started, now()])
+
+    @staticmethod
+    def missing_days(con, client: str) -> dict[str, dict[str, list[str]]]:
+        """{platform: {day: [levels]}} a platform would not hand over and no later sync has brought yet."""
+        out: dict[str, dict[str, list[str]]] = {}
+        for platform, start, end, status, error in con.execute(
+                "SELECT platform, start_date, end_date, status, error FROM sync_runs WHERE client = ? AND "
+                "status IN ('ok', 'partial') ORDER BY finished_at", [client]).fetchall():
+            gaps = out.setdefault(platform, {})
+            for d in [d for d in gaps if start and end and start.isoformat() <= d <= end.isoformat()]:
+                del gaps[d]
+            if status == "partial" and (error or "").startswith("missing: "):
+                for part in error.removeprefix("missing: ").split("; "):
+                    d, _, levels = part.partition(" ")
+                    gaps[d] = levels.split(",")
+        return {p: dict(sorted(g.items())) for p, g in out.items() if g}
+
     @staticmethod
     def scrub_run_errors(con) -> int:
         """Masks tokens, keys, emails and phones in errors logged before 0.31.1 (an old network error could
@@ -559,10 +585,17 @@ class Store:
                        min(date) AS first_date, max(date) AS last_date
                 FROM fact_daily WHERE {cond} GROUP BY platform ORDER BY platform""", params)
             goals = self._goals(con, client, start, end, level, platform)
+            gaps = {p: [d for d, lv in g.items() if level in lv and start.isoformat() <= d <= end.isoformat()]
+                    for p, g in self.missing_days(con, client).items() if platform in (None, p)}
         _apply_goals(rows["rows"], tot["rows"], goals)
         out = {"client": client, "level": level, "totals_by_platform": tot["rows"],
                "row_count": rows["row_count"], "truncated": rows["truncated"],
                "rows": rows["rows"]}
+        gaps = {p: ds for p, ds in gaps.items() if ds}
+        if gaps:
+            out["missing_days"] = gaps
+            out["missing_note"] = ("The platform would not hand over these days: these totals are short. Say so, and "
+                                   "re-sync them (vacho sync --platform meta --from DAY --to DAY).")
         if goals:
             out["goal_note"] = ("Campaigns that sell directly (purchases) and Meta campaigns that optimise for "
                                 "ThruPlays, video views, reach/impressions, link clicks, landing page views or "

@@ -39,6 +39,16 @@ def windows(start: date, end: date, days: int) -> list[DateRange]:
     return out
 
 
+def spans(w: DateRange, skip) -> list[tuple[date, date]]:
+    """The window without the days in `skip`: what is stored for those days must stay as it was."""
+    out, start = [], w.start
+    for d in sorted(set(skip)):
+        if start < d:
+            out.append((start, d - timedelta(days=1)))
+        start = d + timedelta(days=1)
+    return out + ([(start, w.end)] if start <= w.end else [])
+
+
 def _s(v) -> str | None:
     return None if v in (None, "") else str(v)
 
@@ -171,6 +181,9 @@ class Syncer:
 
         dr = self._range(con, s, platform, account, date_range)
         started, counts, saved = now(), {}, None
+        missed: dict[str, list] = {}
+        if hasattr(src, "missed"):
+            src.missed = missed
         try:
             for w in windows(dr.start, dr.end, 31):
                 pulled = (self._meta(src, s, account, w) if platform == "meta"
@@ -189,8 +202,11 @@ class Syncer:
                         counts["source_medium_campaign"] = counts.get("source_medium_campaign", 0) + len(pulled)
                     else:
                         for kinds, raw, facts in pulled:
-                            self.store.replace_window(con, platform, s.client, account, kinds,
-                                                      w.start, w.end, raw, facts)
+                            for a, b in spans(w, [d for d in missed.get(kinds[0], []) if w.start <= d <= w.end]):
+                                lo, hi = a.isoformat(), b.isoformat()
+                                self.store.replace_window(
+                                    con, platform, s.client, account, kinds, a, b,
+                                    [r for r in raw if lo <= str(r[4]) <= hi], [f for f in facts if lo <= str(f["date"]) <= hi])
                             for f in facts:
                                 counts[f["entity_kind"]] = counts.get(f["entity_kind"], 0) + 1
                     con.execute("COMMIT")
@@ -199,6 +215,8 @@ class Syncer:
                     con.execute("ROLLBACK")
                     raise
         except VachoError as exc:
+            if missed and saved:
+                self.store.log_missing(con, s.client, platform, dr.start, saved, missed, started)
             self.store.log_run(con, s.client, platform, dr.start, dr.end, sum(counts.values()),
                                "error", str(exc), started)
             out = {"status": "error", "error": clean(str(exc)), "range": dr.as_dict(), "rows": counts}
@@ -207,9 +225,19 @@ class Syncer:
                 out["note"] = (f"Saved up to {saved.isoformat()}. Run the same command again: it goes on from there. / "
                                "Se guardó hasta ese día. Corre el mismo comando otra vez y sigue desde ahí.")
             return out
-        self.store.log_run(con, s.client, platform, dr.start, dr.end, sum(counts.values()), "ok",
-                           None, started)
-        out = {"status": "ok", "range": dr.as_dict(), "rows": counts}
+        finally:
+            if hasattr(src, "missed"):
+                src.missed = None  # only a sync may leave a day out
+        out = {"status": "partial" if missed else "ok", "range": dr.as_dict(), "rows": counts}
+        if missed:
+            days = sorted({d.isoformat() for ds in missed.values() for d in ds})
+            self.store.log_missing(con, s.client, platform, dr.start, dr.end, missed, started, sum(counts.values()))
+            out["missing_days"] = days
+            out["note"] = ("Meta would not hand over these days; the rest is saved. Ask for them again later: / Meta no "
+                           "entregó estos días; lo demás quedó guardado. Pídelos otra vez más tarde: "
+                           f"vacho sync --client {s.client} --platform {platform} --from {days[0]} --to {days[-1]}")
+        else:
+            self.store.log_run(con, s.client, platform, dr.start, dr.end, sum(counts.values()), "ok", None, started)
         if platform in ("meta", "google_ads"):
             out["ages"] = self._ages(con, s, platform, src, account, dr)
             for dim in ("gender", "region"):

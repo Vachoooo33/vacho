@@ -126,7 +126,7 @@ def sync_checks(runs: list[tuple], y: date, alerts: list) -> None:
     # look like the daily sync stopped
     best: dict[str, date] = {}
     for platform, status, end, _ in runs:
-        if status == "ok" and end and (platform not in best or end > best[platform]):
+        if status in ("ok", "partial") and end and (platform not in best or end > best[platform]):
             best[platform] = end
     seen = set()
     for platform, status, end, error in runs:
@@ -135,13 +135,23 @@ def sync_checks(runs: list[tuple], y: date, alerts: list) -> None:
             continue
         seen.add(platform)
         name = NAMES.get(platform, platform)
-        if status != "ok":
+        if status not in ("ok", "partial"):
             _alert(alerts, "alta", "sync_fallo", platform,
                    f"{name}: el último sync falló ({clean(str(error or ''))[:140]}). Los datos no están al día.")
         elif end and (y - end).days >= STALE_DAYS:
             _alert(alerts, "alta", "datos_viejos", platform,
                    f"{name}: el último sync bueno llega hasta {end.isoformat()}. ¿Corre la tarea diaria?",
                    last_day=end.isoformat())
+
+
+def missing_checks(client: str, missing: dict, alerts: list) -> None:
+    """0.60.2: days a platform would not hand over. They would read as days without spend."""
+    for platform, days in missing.items():
+        first, last = min(days), max(days)
+        _alert(alerts, "media", "dias_sin_datos", platform,
+               f"{NAMES.get(platform, platform)} no entregó {len(days)} día(s): {', '.join(list(days)[:5])}. Los totales que "
+               f"los incluyen salen cortos. Pídelos otra vez: vacho sync --client {client} --platform {platform} "
+               f"--from {first} --to {last}", days=list(days))
 
 
 def sheet_checks(days: list[date], today: date, alerts: list) -> None:
@@ -188,6 +198,7 @@ def check(reg, client: str | None = None, today: date | None = None, save: bool 
             runs = con.execute("SELECT platform, status, end_date, error FROM sync_runs WHERE client = ? "
                                "ORDER BY finished_at DESC LIMIT 50", [s.client]).fetchall()
             sync_checks([r for r in runs if r[0] not in off], y, alerts)
+            missing_checks(s.client, store.missing_days(con, s.client), alerts)
             for platform in ADS_PLATFORMS:
                 if not covered(platform, "fact_daily", " AND platform = ?"):
                     continue

@@ -175,7 +175,7 @@ def test_state_lists_google_scopes_any_client_uses(home):
     (home / "clients/otra.env").write_text("CRM_SHEET_ID=1abc\nGA4_PROPERTY_ID=99\n")
     (home / "clients/tienda.env").write_text("GOOGLE_ADS_CUSTOMER_ID=8223367517\nGA4_PROPERTY_ID=12\n")
     use = call(app(home), "state", method="GET")[1]["in_use"]
-    assert use == {"ads": ["tienda"], "ga4": ["otra", "tienda"], "sheets": ["otra"], "gsc": []}
+    assert use == {"ads": ["tienda"], "ga4": ["otra", "tienda"], "sheets": ["otra"], "gsc": [], "drive": []}
     assert "1abc" not in json.dumps(use)
 
 
@@ -196,3 +196,16 @@ def test_link_reaches_a_pipe_right_away(home):
     finally:
         p.kill()
         p.wait(5)
+
+
+def test_google_login_keeps_drive_when_a_client_launches_from_a_tracker(home):
+    """0.60.1: one login for all; connecting Google for a new client must not take Drive away from the others."""
+    calls, done = [], threading.Event()
+    a = app(home, google_login=lambda only: (calls.append(only), done.set()))
+    call(a, "google-file", {"json": GOOGLE_JSON})
+    (home / "clients/otro.env").write_text("TRACKER_SHEET_ID=abc123\n")
+    use = call(a, "state", method="GET")[1]["in_use"]
+    assert use["drive"] == ["otro"] and use["sheets"] == ["otro"]
+    call(a, "client", {"name": "nuevo"})
+    assert call(a, "google", {"ads": True, "sheets": True})[0] == 200
+    assert done.wait(2) and calls == ["ads,sheets,drive"]

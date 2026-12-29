@@ -92,7 +92,8 @@ def publish_deck_notes(reg, client: str | None, month: str | None = None, notes:
         return {"dry_run": True, "ok": True, **summary,
                 "next": ("Show the texts to the user. Send only after their OK: dry_run=False and confirm=True "
                          "(CLI: --yes).") + (" With no text, sending deletes this month's analysis." if not clean else "")}
-    from .publish import _target
+    from .publish import _target, require_portal
+    require_portal(s)
     url, key = _target(reg)
     body = {"slug": s.client, "month": month, "notes": clean}
     try:

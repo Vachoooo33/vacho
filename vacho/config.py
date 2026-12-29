@@ -149,6 +149,7 @@ class Settings:
     crm_handoff_text: str = "en breve le brindamos"  # AI hand-off phrase for `vacho atencion`
     sensitive_data_auth: str | None = None  # SENSITIVE_DATA_AUTH="Who authorised|YYYY-MM-DD" (conversations)
     publish_start: str | None = None  # YYYY-MM-DD: the portal never shows data before this day
+    publish_on: bool = True  # VACHO_PUBLISH: false keeps this client on this PC, off the portal (0.60.1)
     publish_days: int = 180  # VACHO_PUBLISH_DAYS: days sent by publish and the scheduled publish (max 400)
     publish_detail: str = "ad"  # VACHO_PUBLISH_DETAIL: ad | adset | campaign | none
     # Google Ads
@@ -230,6 +231,8 @@ class Settings:
             client=client,
             timezone=g("VACHO_TIMEZONE", "America/Lima"),
             client_name=(g("VACHO_CLIENT_NAME") or "").strip() or None,
+            # privacy fails closed: anything written there that is not a clear yes keeps the client off the portal
+            publish_on=_tristate(po) is True if (po := (g("VACHO_PUBLISH") or "").strip()) else True,
             publish_start=(g("VACHO_PUBLISH_START") or "").strip() or None,
             publish_days=int(pd) if (pd := (g("VACHO_PUBLISH_DAYS") or "").strip()).isdigit() else 180,
             publish_detail=(g("VACHO_PUBLISH_DETAIL") or "ad").strip().lower() or "ad",

@@ -92,7 +92,8 @@ def publish_doc(reg, client: str | None, path: str, month: str | None = None, ti
         return {"dry_run": True, "ok": True, **summary,
                 "next": "Show this to the user. Send only after their OK: dry_run=False and confirm=True "
                         "(CLI: --yes)."}
-    from .publish import _target
+    from .publish import _target, require_portal
+    require_portal(s)
     url, key = _target(reg)
     body = {"slug": s.client, "month": month, "title": title, "html": html}
     try:

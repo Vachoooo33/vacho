@@ -445,3 +445,52 @@ def test_attention_board_published_newest_first_without_contacts(home):
     assert a["recontact"] == [[40, 35], [None, None]] and len(a["weeks"][0]) == 10
     with reg.store.connect() as con:
         assert reg.store.attention_stored(con, "cliente_demo")[date(2026, 12, 6)]["computed"] > date.min
+
+
+def test_a_client_can_stay_off_the_portal(home, monkeypatch, tmp_path):
+    """0.60.1: --off closes every door (daily totals, monthly report, deck texts) and --on opens them again."""
+    from vacho import deck_notes, report_doc
+    seeded(home)
+    (home / ".env").open("a").write("\nVACHO_PUBLISH_KEY=vch_" + "a" * 20 + "\n")
+    sent = []
+    for mod in (publish, report_doc, deck_notes):
+        monkeypatch.setattr(mod.requests, "post", lambda *a, **k: sent.append(a) or 1 / 0)
+    before = (home / "clients/cliente_demo.env").read_text()
+    out = publish.set_portal(FakeRegistry(home), "cliente_demo", False)
+    assert out["portal"] == "off" and (home / "clients/cliente_demo.env").read_text().startswith(before.rstrip("\n"))
+    reg = FakeRegistry(home)
+    page = home / "r.html"
+    page.write_text("<!doctype html><html><head><title>x</title></head><body><h1>Informe</h1></body></html>")
+    with pytest.raises(publish.PortalOff, match="stays on this PC"):
+        publish.publish(reg, "cliente_demo", days=10)
+    with pytest.raises(publish.PortalOff):
+        report_doc.publish_doc(reg, "cliente_demo", str(page), "2026-11", dry_run=False, confirm=True)
+    with pytest.raises(publish.PortalOff):
+        deck_notes.publish_deck_notes(reg, "cliente_demo", "2026-11", {}, dry_run=False, confirm=True)
+    assert sent == [] and publish.publish(reg, "cliente_demo", days=10, dry_run=True)["portal"].startswith("off")
+    publish.set_portal(FakeRegistry(home), "cliente_demo", True)
+    with pytest.raises(ZeroDivisionError):
+        publish.publish(FakeRegistry(home), "cliente_demo", days=10)
+    assert len(sent) == 1
+    for bad in (None, "no_existe"):
+        with pytest.raises(InputError):
+            publish.set_portal(FakeRegistry(home), bad, False)
+    assert not (home / "clients/no_existe.env").exists()
+
+
+def test_an_unclear_portal_switch_means_off():
+    from vacho.config import Settings
+    on = lambda v: Settings.from_values({"VACHO_PUBLISH": v} if v is not None else {}, "c").publish_on  # noqa: E731
+    assert on(None) and on("") and on("true") and on("sí")
+    assert not any(on(v) for v in ("false", "no", "0", "off", "flase", "nunca"))
+
+
+def test_the_daily_run_skips_a_client_kept_off_the_portal(home, monkeypatch, capsys):
+    from vacho import cli, tools
+    seeded(home)
+    publish.set_portal(FakeRegistry(home), "cliente_demo", False)
+    monkeypatch.setenv("VACHO_HOME", str(home))
+    monkeypatch.setattr(tools, "sync_data", lambda reg, c, *a: {"client": c, "platforms": {"meta": {"status": "ok"}}})
+    monkeypatch.setattr(publish.requests, "post", lambda *a, **k: pytest.fail("it reached the portal"))
+    code = cli.run(["sync", "--client", "cliente_demo", "--publish", "--quiet"])
+    assert '"status": "skipped"' in capsys.readouterr().out and code == 0

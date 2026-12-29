@@ -5,6 +5,7 @@
     vacho export [--client NAME] [--table campaign|adset|ad|account|ga4|raw] [--range ...]
                  [--format csv|parquet]
     vacho publish [--client NAME] [--days N] [--detail ad|adset|campaign|none] [--dry-run]
+    vacho publish --client NAME --off | --on        keep a client on this PC, off the portal (or undo it)
     vacho schedule install [--at 07:00] | remove | show
     vacho backup [--to DIR] [--keep 8]             plans, changelog, reports (Sundays 23:00 via schedule)
     vacho freeroam [google-ads|meta] [--client NAME] [--execute]     ***** EXPERIMENTAL *****
@@ -208,6 +209,11 @@ def run(argv: list[str]) -> int:
     pb.add_argument("--detail", default=None, choices=["ad", "adset", "campaign", "none"],
                     help="Deepest breakdown level sent to the portal (default: VACHO_PUBLISH_DETAIL, else ad)")
     pb.add_argument("--dry-run", action="store_true", help="Show what would be sent; send nothing")
+    door = pb.add_mutually_exclusive_group()
+    door.add_argument("--off", dest="portal", action="store_false", default=None,
+                      help="Keep this client on this PC: it never goes to the portal, not even with the daily run")
+    door.add_argument("--on", dest="portal", action="store_true", default=None,
+                      help="Undo --off: this client goes to the portal again")
     inf = sub.add_parser("informe", help="Publish the month's business report (HTML) to the client portal")
     inf.add_argument("--client")
     inf.add_argument("--file", required=True, help="Path to the report's .html file")
@@ -437,8 +443,9 @@ def run(argv: list[str]) -> int:
             plats = [a.plataforma.replace("-", "_")] if a.plataforma else None
             return 0 if _freeroam(reg, [a.client] if a.client else None, a.execute, None, platforms=plats) else 1
         if a.cmd == "publish":
-            from .publish import publish
-            _print(publish(reg, a.client, a.days, a.dry_run, a.detail))
+            from .publish import publish, set_portal
+            _print(set_portal(reg, a.client, a.portal) if a.portal is not None else
+                   publish(reg, a.client, a.days, a.dry_run, a.detail))
             return 0
         if a.cmd == "informe":
             from .report_doc import publish_doc

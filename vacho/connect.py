@@ -109,6 +109,12 @@ def gsc_site(raw: str):
     return False
 
 
+def _has_tracker(env: dict) -> bool:
+    """The monthly launch reads (and writes) the tracker sheet and takes its pieces from Drive."""
+    return bool((env.get("TRACKER_SHEET_ID") or "").strip()) or (
+        (env.get("META_LAUNCH_ENABLED") or "").strip().lower() in ("1", "true", "yes", "on"))
+
+
 def _has_sheet(env: dict) -> bool:
     return any((v or "").strip() for k, v in env.items() if re.fullmatch(r"CRM_SHEET_(\d_)?ID", k))
 
@@ -132,7 +138,7 @@ T = {
         "google_login": "Conectar Google", "google_wait": "Esperando a Google en la otra pestaña…",
         "google_ok": "Google conectado", "ga4": "ID de la propiedad de GA4 (solo números)",
         "ads": "ID de la cuenta de Google Ads (123-456-7890)",
-        "scopes": "Permisos", "s_ads": "Google Ads", "s_ga4": "GA4", "s_sheets": "Hoja de seguimiento (Sheets)",
+        "scopes": "Permisos", "s_ads": "Google Ads", "s_ga4": "GA4", "s_sheets": "Hoja de seguimiento (Sheets)", "s_drive": "Drive, solo lectura",
         "s_gsc": "Search Console", "gsc": "Propiedad de Search Console (sc-domain:tudominio.com o https://www.tudominio.com/)",
         "e_gsc": "La propiedad de Search Console va como sc-domain:tudominio.com o https://www.tudominio.com/",
         "rio_h": "Respond.io", "rio_p": "Token de la Developer API. Vacho solo lee contactos y etapas.",
@@ -173,7 +179,7 @@ T = {
         "google_login": "Connect Google", "google_wait": "Waiting for Google in the other tab…",
         "google_ok": "Google connected", "ga4": "GA4 property ID (numbers only)",
         "ads": "Google Ads account ID (123-456-7890)",
-        "scopes": "Permissions", "s_ads": "Google Ads", "s_ga4": "GA4", "s_sheets": "Results sheet (Sheets)",
+        "scopes": "Permissions", "s_ads": "Google Ads", "s_ga4": "GA4", "s_sheets": "Results sheet (Sheets)", "s_drive": "Drive, read-only",
         "s_gsc": "Search Console", "gsc": "Search Console property (sc-domain:yourdomain.com or https://www.yourdomain.com/)",
         "e_gsc": "The Search Console property is written sc-domain:yourdomain.com or https://www.yourdomain.com/",
         "rio_h": "Respond.io", "rio_p": "Developer API token. Vacho only reads contacts and stages.",
@@ -261,6 +267,23 @@ class ConnectApp:
             upsert_env(path, values)
         _private(path)
 
+    def _in_use(self, clients: list[str]) -> dict[str, list[str]]:
+        """Which clients use each Google permission. One login serves every client and a new one replaces it with
+        only what is asked, so whatever any client already uses must be asked again. Drive has no box on the page:
+        it goes along on its own when a client launches from a tracker (0.60.1)."""
+        in_use: dict[str, list[str]] = {"ads": [], "ga4": [], "sheets": [], "gsc": [], "drive": []}
+        for c in clients:
+            cv = env_values(self._client_file(c))
+            for scope, key in (("ads", "GOOGLE_ADS_CUSTOMER_ID"), ("ga4", "GA4_PROPERTY_ID"), ("gsc", "GSC_SITE_URL")):
+                if (cv.get(key) or "").strip():
+                    in_use[scope].append(c)
+            tracker = _has_tracker(cv)
+            if _has_sheet(cv) or tracker:
+                in_use["sheets"].append(c)
+            if tracker:
+                in_use["drive"].append(c)
+        return in_use
+
     # --- state (booleans and names only, never a key)
     def state(self) -> dict:
         cfg = self._configs()
@@ -272,17 +295,7 @@ class ConnectApp:
                "google_file": (self.root / OAUTH_FILE).is_file(),
                "google_login": bool(root_env.get("GOOGLE_ADS_REFRESH_TOKEN")),
                "links": LINKS}
-        # one Google login serves every client: a new one replaces it with only the ticked scopes,
-        # so tick what any client already uses
-        in_use: dict[str, list[str]] = {"ads": [], "ga4": [], "sheets": [], "gsc": []}
-        for c in clients:
-            cv = env_values(self._client_file(c))
-            for scope, key in (("ads", "GOOGLE_ADS_CUSTOMER_ID"), ("ga4", "GA4_PROPERTY_ID"), ("gsc", "GSC_SITE_URL")):
-                if (cv.get(key) or "").strip():
-                    in_use[scope].append(c)
-            if _has_sheet(cv):
-                in_use["sheets"].append(c)
-        out["in_use"] = in_use
+        out["in_use"] = self._in_use(clients)
         if name:
             v = env_values(self._client_file(name))
             out["status"] = {
@@ -384,6 +397,8 @@ class ConnectApp:
 
     def google_start(self, body: dict) -> dict:
         only = ",".join(k for k in ("ads", "ga4", "sheets", "gsc") if body.get(k)) or "ads,ga4"
+        if self._in_use(self._configs().list_clients())["drive"]:
+            only += ",drive"
         if not (self.root / OAUTH_FILE).is_file():
             raise ConnectError(self.t["e_file"])
         with self._lock:
@@ -601,8 +616,8 @@ function load(){fetch(base+'/state'+(cl()?'?client='+encodeURIComponent(cl()):''
   if(cur&&s.clients.indexOf(cur)>=0)sel.value=cur;
   var x=s.status||{};st('meta',x.meta);st('respondio',x.respondio);st('sheet',x.sheet);st('google',s.google_login&&(x.ga4||x.ads||x.gsc));
   $('g-file').hidden=!!s.google_file;
-  var u=s.in_use||{},parts=[];['ads','ga4','sheets','gsc'].forEach(function(k){var c=u[k]||[];if(!c.length)return;
-    if(!ticked)$('g-'+k).checked=true;parts.push(T['s_'+k]+' '+T['in']+' '+c.join(', '));});
+  var u=s.in_use||{},parts=[];['ads','ga4','sheets','gsc','drive'].forEach(function(k){var c=u[k]||[];if(!c.length)return;
+    if(!ticked&&$('g-'+k))$('g-'+k).checked=true;parts.push(T['s_'+k]+' '+T['in']+' '+c.join(', '));});
   ticked=true;$('g-use').textContent=parts.length?T.in_use.replace('{list}',parts.join(' · ')):'';
   var ids=s.ids||{};[['meta-acc','meta'],['ga4','ga4'],['ads','ads'],['gsc','gsc']].forEach(function(p){$(p[0]).placeholder=ids[p[1]]?T.now+' '+ids[p[1]]:'';});
   document.querySelectorAll('[data-link]').forEach(function(a){a.href=s.links[a.getAttribute('data-link')];});

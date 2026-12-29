@@ -346,6 +346,31 @@ class NothingToPublish(InputError):
     """The client has nothing the portal shows (e.g. only Search Console). The daily run skips it."""
 
 
+class PortalOff(NothingToPublish):
+    """VACHO_PUBLISH=false in the client's profile: its data stays on this PC. The daily run skips it."""
+
+
+def require_portal(s) -> None:
+    """Every door that sends a client's data to the portal goes through here."""
+    if not s.publish_on:
+        raise PortalOff(f"'{s.client}' stays on this PC: it is set not to go to the portal.",
+                        hint=f"To send it: vacho publish --client {s.client} --on")
+
+
+def set_portal(reg, client: str | None, on: bool) -> dict:
+    """`vacho publish --client X --off|--on`: writes VACHO_PUBLISH in that client's profile, nothing else."""
+    from .google_auth import upsert_env
+    path = reg.configs.clients_dir / f"{client}.env" if client else None
+    if not path or client not in reg.configs.list_clients():
+        raise InputError("Say which client: --client NAME (its profile must exist in clients/).")
+    upsert_env(path, {"VACHO_PUBLISH": "true" if on else "false"})
+    return {"client": client, "portal": "on" if on else "off", "file": str(path),
+            "note": ("The daily run and `vacho publish` send this client to the portal again." if on else
+                     "From now on nothing of this client goes to the portal: not the daily run, not a manual "
+                     "publish. It keeps syncing on this PC. What was already sent stays in the portal until you "
+                     "delete that space there.")}
+
+
 def build_workspace(reg, client: str | None = None, days: int = 180, detail: str = "ad") -> dict:
     if not 1 <= int(days) <= 400:
         raise InputError("days must be between 1 and 400.")
@@ -756,6 +781,8 @@ def publish(reg, client: str | None = None, days: int | None = None, dry_run: bo
     """days/detail default to the client's VACHO_PUBLISH_DAYS / VACHO_PUBLISH_DETAIL (180 / ad), so the
     scheduled publish keeps the same window as a manual one (e.g. 365 days for a yearly view)."""
     s = reg.settings(client)
+    if not dry_run:
+        require_portal(s)
     days = days if days is not None else s.publish_days
     detail = detail or s.publish_detail
     built = build_workspace(reg, client, days, detail)
@@ -799,7 +826,7 @@ def publish(reg, client: str | None = None, days: int | None = None, dry_run: bo
                            "measured in ThruPlays in the portal.")
     summary["payload_kb"] = round(len(json.dumps(built, separators=(",", ":"))) / 1024, 1)
     if dry_run:
-        return {"dry_run": True, **summary}
+        return {"dry_run": True, **({} if s.publish_on else {"portal": "off: this client is set to stay on this PC"}), **summary}
     url, key = _target(reg)
     try:
         r = requests.post(url, data=json.dumps(built, separators=(",", ":")).encode("utf-8"), timeout=60,

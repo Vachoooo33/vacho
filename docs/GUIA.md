@@ -392,6 +392,7 @@ vacho publish --client cliente_demo
 - `--dry-run` muestra qué se mandaría (totales por cuenta) sin enviar nada.
 - Por defecto manda 180 días (`--days`, máximo 400), terminando en el último día guardado.
 - `VACHO_PUBLISH_START=AAAA-MM-DD` en `clients/<cliente>.env` corta el inicio en todo publish, a mano o programado. Úsalo cuando los datos viejos se midieron distinto (p. ej. otra conversión principal) y mostrarlos daría un CPL falso.
+- **Un cliente que no va al portal (0.60.1):** `vacho publish --client cliente_demo --off`. Se queda solo en tu PC: ni la tarea diaria ni un publish a mano lo mandan, y sigue sincronizando igual. Córrelo apenas creas el perfil, antes de la próxima tarea diaria. `--on` lo deshace. Lo que ya se había mandado sigue en el portal hasta que borres ese espacio.
 - Cada cliente es un espacio en el portal (su id es el nombre del perfil). Republicar lo reemplaza y mantiene con quién está compartido.
 - Si una cuenta reporta en otra moneda, se deja fuera y aparece en `skipped`: el portal no mezcla monedas.
 - Desde Claude: `publish_report(client, days, dry_run, detail)`, que por defecto es dry-run y con desglose hasta anuncio.

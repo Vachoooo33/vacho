@@ -251,6 +251,8 @@ def test_a_first_sync_that_breaks_halfway_goes_on_from_there(home):
     assert m["diagnosis"]["conclusion"] and m["diagnosis"]["tests"][0]["error"] == "code 2 subcode 1504044"
     last = second - timedelta(days=1)
     assert m["status"] == "error" and m["saved_until"] == last.isoformat() and "sigue desde ahí" in m["note"]
+    m = syncer(reg).sync("cliente_demo", f"{first}..{TODAY - timedelta(days=1)}")["platforms"]["meta"]
+    assert f"--platform meta --from {second} --to {TODAY - timedelta(days=1)}" in m["note"]  # asked dates: the exact command
     reg.fake_meta.raw = good
     m = syncer(reg).sync("cliente_demo")["platforms"]["meta"]
     assert m["status"] == "ok" and m["range"]["start"] > first.isoformat() and "note" not in m

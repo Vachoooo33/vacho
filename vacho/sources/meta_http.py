@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
+import re
 import time
 from typing import Any, Callable
 
@@ -24,6 +26,8 @@ THROTTLE_CODES = {4, 17, 32, 613, *range(80000, 80015)}
 TRANSIENT_CODES = {1, 2}  # Meta stumbled on its side: it often answers these with HTTP 400, not 500
 AUTH_CODES = {102, 190, 200, 210, 272, 294, 10}
 MAX_PAGES = 100
+HICCUP = ("Meta had a hiccup on its side, not your keys. A read: run it again in a few minutes. A change: check in Ads "
+          "Manager whether it went through before repeating it.")
 
 
 class _Retryable(Exception):
@@ -38,11 +42,33 @@ def appsecret_proof(token: str, secret: str | None) -> dict:
     return {"appsecret_proof": hmac.new(secret.encode(), token.encode(), hashlib.sha256).hexdigest()}
 
 
-def parse_meta_error(resp: requests.Response) -> Exception:
+def _error_of(resp: requests.Response) -> dict:
+    """The error Meta sent. When its service is struggling the JSON can arrive cut or with something glued on
+    (0.60.2): what matters is still read from it, or a passing hiccup would look like an unknown error."""
     try:
-        err = resp.json().get("error", {})
+        body = resp.json()
     except ValueError:
-        err = {}
+        body = None
+        text = resp.text or ""
+        if "{" in text:
+            try:
+                body, _ = json.JSONDecoder().raw_decode(text, text.index("{"))
+            except ValueError:
+                pass
+    if isinstance(body, dict):
+        return body["error"] if isinstance(body.get("error"), dict) else {}
+    err: dict[str, Any] = {}
+    for key, value in re.findall(r'"(code|error_subcode|message|error_user_msg|fbtrace_id|is_transient)"\s*:\s*'
+                                 r'(\d+|true|false|"(?:[^"\\]|\\.)*")', resp.text or ""):
+        try:
+            err.setdefault(key, json.loads(value))
+        except ValueError:
+            pass
+    return err
+
+
+def parse_meta_error(resp: requests.Response) -> Exception:
+    err = _error_of(resp)
     code = err.get("code")
     msg = err.get("error_user_msg") or err.get("message") or resp.text[:300]
     detail = f"{msg} (HTTP {resp.status_code}, code {code}, subcode {err.get('error_subcode')}, " \
@@ -55,9 +81,8 @@ def parse_meta_error(resp: requests.Response) -> Exception:
         return AuthError(f"Auth/permission error: {detail}", platform="Meta",
                          hint="Check the token is valid, not expired, has ads_read on this ad "
                               "account, and META_AD_ACCOUNT_ID is correct.")
-    if code in TRANSIENT_CODES or err.get("is_transient") is True:
-        return BusyError(detail, platform="Meta",
-                         hint="Meta had a hiccup on its side, not your keys. Run the same thing again in a few minutes.")
+    if code in TRANSIENT_CODES or err.get("is_transient") is True or resp.status_code >= 500:
+        return BusyError(detail, platform="Meta", hint=HICCUP)
     return APIError(detail, platform="Meta")
 
 
@@ -91,15 +116,23 @@ class MetaReadClient:
                 resp = self._session.get(url, params=query, timeout=self._timeout)
             except requests.RequestException as exc:
                 raise _Retryable(APIError(f"Network error: {exc}", platform="Meta")) from exc
-            if resp.status_code >= 400:
+            if resp.status_code < 400:
+                try:
+                    body = resp.json()
+                except ValueError:
+                    err = BusyError("The answer arrived cut.", platform="Meta", hint=HICCUP)
+                else:
+                    if not (isinstance(body, dict) and isinstance(body.get("error"), dict) and "data" not in body):
+                        return body
+                    err = parse_meta_error(resp)
+            else:
                 err = parse_meta_error(resp)
-                stumbles += isinstance(err, BusyError)
-                if stumbles >= busy_tries:
-                    raise err
-                if isinstance(err, (RateLimitError, BusyError)) or resp.status_code >= 500:
-                    raise _Retryable(err, _retry_delay(resp))
+            stumbles += isinstance(err, BusyError)
+            if stumbles >= busy_tries:
                 raise err
-            return resp.json()
+            if isinstance(err, (RateLimitError, BusyError)):
+                raise _Retryable(err, _retry_delay(resp))
+            raise err
 
         try:
             return call_with_retry(once, lambda e: (isinstance(e, _Retryable),

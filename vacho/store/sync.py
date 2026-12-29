@@ -225,10 +225,13 @@ class Syncer:
             if isinstance(exc, BusyError) and hasattr(src, "client"):
                 from ..meta_probe import probe
                 out["diagnosis"] = probe(src, w.end)
-            if saved and any(counts.values()) and not date_range:  # the next run starts at the last saved day
+            if saved and any(counts.values()):  # the next run starts at the last saved day; asked dates do not
                 out["saved_until"] = saved.isoformat()
-                out["note"] = (f"Saved up to {saved.isoformat()}. Run the same command again: it goes on from there. / "
-                               "Se guardó hasta ese día. Corre el mismo comando otra vez y sigue desde ahí.")
+                again = (f"vacho sync --client {s.client} --platform {platform} --from {saved + timedelta(days=1)} --to {dr.end}"
+                         if date_range else "")
+                out["note"] = (f"Saved up to {saved.isoformat()}. Run {'this' if again else 'the same command'} to go on from "
+                               f"there. / Se guardó hasta ese día. Corre {'esto' if again else 'el mismo comando otra vez'} y "
+                               f"sigue desde ahí{': ' + again if again else '.'}")
             return out
         finally:
             if hasattr(src, "missed"):

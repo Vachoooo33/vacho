@@ -200,3 +200,26 @@ def test_after_a_failed_sync_the_cause_is_named(dr, breaks, says):
     assert "TiendaDemo" not in text and "tok" not in text  # ids and counts only
     if "pasajero" not in says:
         assert any("code 2" in x.get("error", "") for x in out["tests"])
+
+
+# What Meta really sent on 2026-12-29: HTTP 400, code 2, and a body that is not clean JSON
+UNAVAILABLE = ('{"error":{"message":"Service temporarily unavailable","code":2,"type":"OAuthException","error_subcode":1504044,'
+               '"is_transient":false,"error_user_msg":"Se produjo un error inesperado.","error_user_title":"Error"}}')
+
+
+@responses.activate
+@pytest.mark.parametrize("status, body", [
+    (400, UNAVAILABLE + UNAVAILABLE), (400, UNAVAILABLE[:-12]), (200, UNAVAILABLE), (200, '{"data":[{"spend":'), (503, "<html>"),
+])
+def test_a_hiccup_is_recognised_even_when_its_answer_arrives_broken(dr, status, body):
+    responses.get(BASE, status=status, body=body)
+    responses.get(BASE, json={"data": [ROW]})
+    assert len(source().raw(dr, "campaign", daily=True)) == 1 and len(responses.calls) == 2
+
+
+@responses.activate
+def test_the_message_of_a_broken_answer_is_still_readable(dr):
+    responses.get(BASE, status=400, body=UNAVAILABLE[:-12])
+    with pytest.raises(BusyError) as exc:
+        source().raw(dr, "campaign", daily=False)
+    assert "Se produjo un error inesperado. (HTTP 400, code 2, subcode 1504044" in str(exc.value) and '"error"' not in str(exc.value)

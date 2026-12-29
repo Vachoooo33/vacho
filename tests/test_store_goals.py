@@ -3,6 +3,7 @@
 from datetime import date
 
 from vacho import tools
+from vacho.dates import parse_date_range
 
 from .test_store import FakeRegistry, home, syncer  # noqa: F401  (fixture)
 
@@ -24,6 +25,11 @@ def boosted(home, extra="json_object('optimization_goal', 'THRUPLAY', 'thruplays
     return reg
 
 
+def pin_today(monkeypatch):
+    """The quick view reads "the last 7/15/30 days": pin today right after the fixture's data, not the real clock."""
+    monkeypatch.setattr("vacho.tools._dr", lambda reg, s, v: parse_date_range(v, today=date(2026, 12, 8)))
+
+
 def perf(reg, level="campaign"):
     return reg.store.performance("cliente_demo", D0, D1, level)
 
@@ -43,7 +49,8 @@ def test_boost_is_measured_in_thruplays_and_left_out_of_cost_per_result(home):
     assert adsets["s2"]["goal"]["unit"] == "thruplays" and "goal" not in adsets["s1"]
 
 
-def test_quick_view_shows_the_goal_unit(home):
+def test_quick_view_shows_the_goal_unit(home, monkeypatch):
+    pin_today(monkeypatch)
     reg = boosted(home)
     out = tools.quick_view(reg, "cliente_demo")
     row = next(r for r in out["rows"] if r["name"] == "Boost")
@@ -53,9 +60,7 @@ def test_quick_view_shows_the_goal_unit(home):
 
 
 def test_synced_before_037_asks_for_a_resync_instead_of_zero(home, monkeypatch):
-    from vacho.dates import parse_date_range
-    # the quick view reads "the last 7 days": pin today right after the fixture's data, not the real clock
-    monkeypatch.setattr("vacho.tools._dr", lambda reg, s, v: parse_date_range(v, today=date(2026, 12, 8)))
+    pin_today(monkeypatch)
     reg = boosted(home, "json_object('optimization_goal', 'THRUPLAY', 'actions', json_object())")
     out = perf(reg)
     c2 = next(r for r in out["rows"] if r["entity_id"] == "c2")

@@ -294,6 +294,44 @@ def test_portal_block_matches_the_store_and_is_absent_without_direct_sales(shop)
     assert publish.build_sales(shop.store, s, date(2026, 11, 24), D1, 14, "PEN") is None
 
 
+def test_an_account_that_sells_both_ways_is_two_lines(shop):
+    built = publish.build_workspace(shop, "tienda_demo", 10)
+    acc = built["workspace"]["accounts"]
+    got = {a["label"]: (a["result"], sum(a["daily"]["spend"]), sum(a["daily"]["results"])) for a in acc}
+    # the 8 conversations a day cost 25 (chat and video), not 65: the store's 40 are apart, with its purchases
+    assert got == {"Meta Ads": ("messages_leads", 250, 80), "Meta Ads · web": ("purchases", 400, 20),
+                   "Google Ads": ("conversions", 100, 20), "Google Ads · web": ("purchases", 300, 30)}
+    for a in built["detail"]["accounts"]:  # each campaign under its own line, and the parts still add up
+        mine = [i for i, e in enumerate(a["entities"]) if e[0] == "c"]
+        assert sum(r[2] for r in a["rows"] if r[0] in mine) == got[acc[a["account"]]["label"]][1]
+    web = next(a for a in built["detail"]["accounts"] if acc[a["account"]]["label"] == "Meta Ads · web")
+    assert [e[:3] for e in web["entities"]] == [["c", -1, "Web"], ["s", 0, "Web amplio"]]
+
+
+def test_an_account_that_only_sells_directly_is_one_line_in_purchases(shop):
+    with shop.store.connect() as con:
+        con.execute("DELETE FROM fact_daily WHERE entity_id IN ('m2', 'g2')")
+    acc = publish.build_workspace(shop, "tienda_demo", 10)["workspace"]["accounts"]
+    assert [(a["label"], a["result"], sum(a["daily"]["results"]), sum(a["daily"]["spend"])) for a in acc] == [
+        ("Google Ads", "purchases", 30, 300), ("Meta Ads", "purchases", 20, 450)]
+
+
+def test_store_campaigns_do_not_read_as_money_without_sales_in_the_real_cost(shop):
+    def crm(n, campaign):
+        with shop.store.connect() as con:
+            for i in range(n):
+                con.execute("INSERT INTO crm_contacts (client, contact_id, contact_key, created_date, campaign_name, synced_at) "
+                            "VALUES ('tienda_demo', ?, ?, ?, ?, now())", [f"{campaign}{i}", f"{campaign}{i}", D1, campaign])
+    crm(8, "WhatsApp")
+    f = shop.store.crm_funnel("tienda_demo", D0, D1, today=date(2026, 12, 8))
+    assert {r["origin"]: r["spend"] for r in f["rows"]} == {"WhatsApp": 200, "Video": 50}
+    assert f["data_quality"]["direct_sales_spend_left_out"] == 400 and "get_sales" in f["notes"][0]
+    crm(21, "Web")  # the team knows more people from it than purchases it had: it also sells by chat, so it counts
+    f = shop.store.crm_funnel("tienda_demo", D0, D1, today=date(2026, 12, 8))
+    assert {r["origin"]: r["spend"] for r in f["rows"]}["Web"] == 400
+    assert "direct_sales_spend_left_out" not in f["data_quality"]
+
+
 def test_alert_when_a_shop_that_sold_every_day_stops():
     y = date(2026, 12, 9)
     days = {y - timedelta(days=i): (50.0, 0.0 if i < 2 else 3.0) for i in range(16)}

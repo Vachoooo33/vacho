@@ -207,10 +207,41 @@ def build_sales(store, s, start: date, last: date, days: int, currency: str) -> 
     return out if out.get("direct") else None
 
 
+def split_accounts(con, client: str, start: date, last: date, by_acc: dict) -> dict[tuple, dict]:
+    """0.60: {(platform, account_id): {date: spend, impressions, clicks, results = purchases}} with only the campaigns
+    that sell directly. An account that sells both ways is published as two lines: with one, the store's spend would
+    raise the cost of every conversation, and its purchases would not show at all."""
+    direct = {k: v for k, v in sales.units(con, client, start, last).items() if v == "purchases"}
+    out: dict[tuple, dict] = {}
+    if not direct:
+        return out
+    for plat, acc, cid, d, sp, imp, clk, res, bought in con.execute(
+            "SELECT platform, account_id, CAST(entity_id AS VARCHAR), date, sum(coalesce(spend, 0)), "
+            "sum(coalesce(impressions, 0)), sum(coalesce(clicks, 0)), sum(coalesce(results, 0)), "
+            f"sum(coalesce({sales.PURCHASES_SQL}, 0)) FROM fact_daily WHERE client = ? AND level = 'campaign' "
+            "AND date BETWEEN ? AND ? GROUP BY 1, 2, 3, 4", [client, start, last]).fetchall():
+        k = (plat, acc)
+        # the client's own result already is the purchase (META_RESULT_ACTIONS): nothing to separate
+        if (plat, acc, cid) not in direct or k not in by_acc or _result_kind(plat, by_acc[k]["rtype"]) == "purchases":
+            continue
+        r = out.setdefault(k, {}).setdefault(d, {"spend": 0.0, "impressions": 0, "clicks": 0, "results": 0.0, "own": 0.0})
+        for c, v in zip(r, (sp, imp, clk, bought, res)):
+            r[c] += v
+    return out
+
+
+def _without(rows: dict[date, dict], part: dict[date, dict]) -> dict[date, dict]:
+    """The account's days without its direct sales (`own` = what those campaigns added to the account's result)."""
+    return {d: {c: max(0.0, float(r.get(c) or 0) - float(part[d]["own" if c == "results" else c])) if d in part else r.get(c)
+                for c in ("spend", "impressions", "clicks", "results")} for d, r in rows.items()}
+
+
 def build_detail(con, client: str, account_index: dict, start: date, last: date,
-                 level: str = "ad") -> dict | None:
+                 level: str = "ad", direct_index: dict | None = None) -> dict | None:
     """Campaign / ad set / ad breakdown for the accounts in account_index ({(platform,
-    account_id): index in workspace.accounts}). None when level is "none" or nothing ran."""
+    account_id): index in workspace.accounts}). direct_index: the same for the line of an account that holds only its
+    direct sales (split_accounts). None when level is "none" or nothing ran."""
+    direct_index = direct_index or {}
     if level == "none":
         return None
     if level not in DETAIL_LEVELS:
@@ -264,11 +295,17 @@ def build_detail(con, client: str, account_index: dict, start: date, last: date,
         if len(cand) > MAX_ENTITIES[lvl]:
             omitted[lvl] = len(cand) - MAX_ENTITIES[lvl]
 
+    def in_store(k) -> bool:  # its campaign sells directly
+        return units.get((k[0], k[1], k[3] if k[2] == "campaign" else str(ents[k]["campaign"]))) == "purchases"
+
+    store_ents = {k for k in kept if in_store(k)}
     units = {k: u for k, u in units.items() if k not in missing}
     out_accounts, total_rows = [], 0
-    for (plat, acc), idx in sorted(account_index.items(), key=lambda x: x[1]):
+    lines = [(i, k, False) for k, i in account_index.items()] + [(i, k, True) for k, i in direct_index.items()]
+    for idx, (plat, acc), only_store in sorted(lines):
         order = [k for lvl in levels for k in sorted(
-            (k for k in kept if k[:2] == (plat, acc) and k[2] == lvl),
+            (k for k in kept if k[:2] == (plat, acc) and k[2] == lvl
+             and ((plat, acc) not in direct_index or (k in store_ents) == only_store)),
             key=lambda k: (-ents[k]["spend"], k[3]))]
         pos = {k: i for i, k in enumerate(order)}
         entities, drows = [], []
@@ -352,6 +389,8 @@ def build_workspace(reg, client: str | None = None, days: int = 180, detail: str
         a["rows"][d] = {"spend": spend, "impressions": imp, "clicks": clk, "results": res}
         if cur:
             a["currency"][cur] += 1
+    with store.connect() as con:
+        shop = split_accounts(con, s.client, start, last, by_acc)
     by_prop: dict[str, dict] = {}
     for prop, d, ke in ga4:
         by_prop.setdefault(prop, {})[d] = {"results": ke}
@@ -364,17 +403,25 @@ def build_workspace(reg, client: str | None = None, days: int = 180, detail: str
     labels = _labels(list(by_acc) + [("ga4", p) for p in by_prop])
     accounts = []
     skipped = []
-    account_index = {}
+    account_index, direct_index = {}, {}
+    cols = ["spend", "impressions", "clicks", "results"]
     for key, a in by_acc.items():
         acc_cur = a["currency"].most_common(1)[0][0] if a["currency"] else currency
         if acc_cur != currency:  # the portal sums in one currency; never mix silently
             skipped.append({"platform": key[0], "reason": f"currency {acc_cur} != {currency}"})
             continue
         account_index[key] = len(accounts)
-        accounts.append({"platform": key[0], "label": labels[key],
-                         "result": _result_kind(key[0], a["rtype"]),
-                         "daily": _series(a["rows"], start, days,
-                                          ["spend", "impressions", "clicks", "results"])})
+        line = {"platform": key[0], "label": labels[key], "result": _result_kind(key[0], a["rtype"])}
+        part = shop.get(key)
+        rest = _without(a["rows"], part) if part else a["rows"]
+        if part and not any(r["results"] for r in rest.values()):  # it only sells directly: one line, in purchases
+            line["result"] = "purchases"
+            rest, part = {d: {**r, "results": part.get(d, {}).get("results", 0)} for d, r in a["rows"].items()}, None
+        accounts.append({**line, "daily": _series(rest, start, days, cols)})
+        if part:
+            direct_index[key] = len(accounts)
+            accounts.append({**line, "label": f"{labels[key]} · web", "result": "purchases",
+                             "daily": _series(part, start, days, cols)})
     for prop, rows in by_prop.items():
         accounts.append({"platform": "ga4", "label": labels[("ga4", prop)], "result": "key_events",
                          "daily": _series(rows, start, days, ["results"])})
@@ -391,7 +438,7 @@ def build_workspace(reg, client: str | None = None, days: int = 180, detail: str
     if start <= complete < last:
         ws["complete_to"] = complete.isoformat()
     with store.connect() as con:
-        det = build_detail(con, s.client, account_index, start, last, detail)
+        det = build_detail(con, s.client, account_index, start, last, detail, direct_index)
         events = build_events(con, s, start, last, days)
         crm = build_crm(con, s, start, last, days)
     if events:

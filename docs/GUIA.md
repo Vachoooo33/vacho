@@ -298,6 +298,8 @@ Un anuncio puede vender de dos maneras, y no se miden igual:
 - **Meta:** por lo que optimiza cada conjunto. Si busca compras (o carritos, o pagos iniciados) es compra directa; si busca un formulario en la web, es un lead, aunque Meta llame igual a las dos cosas. Meta manda la misma compra con varios nombres (total, píxel, app): Vacho usa el total una sola vez.
 - **Google Ads:** por la categoría de cada conversión. Las de *Compra* van aparte de llamadas y formularios. Una campaña cuenta como tienda si es de Shopping o si al menos la mitad de sus conversiones son compras.
 
+**En el portal:** si una cuenta vende de las dos formas sale en dos líneas, «Meta Ads» y «Meta Ads · web» (lo mismo en Google). Así el gasto de la tienda no encarece cada conversación. Por lo mismo, el costo real (`get_real_cost`) deja fuera las campañas que venden en la web: esas ventas no las registra tu equipo, y dirían «sin ventas» sin ser verdad. Si tu equipo recibe por chat a más personas de esa campaña que compras tuvo, sí cuenta.
+
 **Qué tener listo:** el evento de compra con su monto y moneda. Sin monto hay compras pero no ROAS, y Vacho lo avisa. Lo guardado antes de 0.60 tiene las compras de Meta sin su valor: vuelve a sincronizar esas fechas (`vacho sync --client <cliente> --platform meta --platform google_ads --range 2026-11-01..2026-12-31`).
 
 **Ojo al leer:** Meta y Google se atribuyen cada uno sus compras; si las sumas, cuentas pedidos dos veces. El número real son los pedidos de la tienda. Y el ROAS es venta entre inversión, no ganancia: con 30 % de margen recién empatas cerca de 3,3.

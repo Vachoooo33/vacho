@@ -672,6 +672,7 @@ class Store:
         stages=(booked, won): CRM lifecycle stage names (CRM_BOOKED_STAGES / CRM_WON_STAGES) that also
         count as an outcome for contacts with no sheet row, so the funnel works without the sheet. The
         CRM keeps only the current stage, so such a contact counts once, on its lead date."""
+        from ..sales import PURCHASES_SQL, units as goal_units
         from ..sources.crm import norm_text, quiet_days
 
         today = today or date.today()
@@ -724,9 +725,11 @@ class Store:
             sheet_days = [r[0] for r in con.execute("SELECT DISTINCT date FROM crm_outcomes WHERE client = ?",
                                                     [client]).fetchall()]
             spend = con.execute(f"""
-                SELECT {col}, sum(spend), any_value(currency) FROM fact_daily
+                SELECT {col}, account_id, CAST(campaign_id AS VARCHAR), sum(spend), any_value(currency),
+                       sum({PURCHASES_SQL}) FROM fact_daily
                 WHERE client = ? AND platform = 'meta' AND level = ? AND date BETWEEN ? AND ?
-                GROUP BY 1""", [client, level, start, end]).fetchall()
+                GROUP BY 1, 2, 3""", [client, level, start, end]).fetchall()
+            goal = goal_units(con, client, start, end)
             history = con.execute(f"""
                 SELECT {level}_id, {col}, max(date) FROM fact_daily
                 WHERE client = ? AND platform = 'meta' AND level = ? AND {col} IS NOT NULL
@@ -795,9 +798,15 @@ class Store:
             r["won_unknown"] += unk
             r["revenue"] += rev or 0
             r["with_amount"] += n_amount
-        for name, sp, cur in spend:
-            row(name, meta_name=True)["spend"] += sp or 0
+        direct_spend = 0.0
+        for name, acc, cid, sp, cur, bought in spend:
             currency = currency or cur
+            # 0.60: a campaign that sells on the website closes there, not with the team: here it would read as money
+            # with no sale. It stays only if the CRM knows more people from it than purchases it had.
+            if goal.get(("meta", acc, cid)) == "purchases" and (bought or 0) >= rows.get(keyof(name), {}).get("leads", 0):
+                direct_spend += sp or 0
+                continue
+            row(name, meta_name=True)["spend"] += sp or 0
         div = lambda a, b: round(a / b, 2) if b else None  # noqa: E731
         has_revenue = any(r["with_amount"] for r in rows.values())
         out = []
@@ -848,8 +857,11 @@ class Store:
                 "entries_still_to_come": coming,  # event date today or later: not a gap
                 "sheet_last_entry": last_entry.isoformat() if last_entry else None,
                 "names_with_spend_but_no_crm_match": spend_only[:20],
+                **({"direct_sales_spend_left_out": round(direct_spend, 2)} if direct_spend else {}),
             },
-            "notes": gap_note + ["Spend is Meta only and is matched to the CRM by name (case and accents "
+            "notes": gap_note + (["The spend of campaigns that sell on the website is left out "
+                                  "(direct_sales_spend_left_out): those sales close in the store; see get_sales."]
+                                 if direct_spend else []) + ["Spend is Meta only and is matched to the CRM by name (case and accents "
                       "ignored); renamed ads break the match, see names_with_spend_but_no_crm_match."] + ([] if cohort else [
                       "Leads are counted by contact creation date and sheet entries by the sheet "
                       "date, both inside the range: a lead from late last month that booked this "

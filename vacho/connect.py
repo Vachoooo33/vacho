@@ -176,6 +176,7 @@ T = {
         "t_none": "Nada guardado todavía.",
         "in_use": "Ya en uso: {list}. Si desmarcas uno, esos clientes lo pierden al volver a conectar Google: el inicio de sesión es uno para todos.",
         "in": "en",
+        "google_own": "Este cliente entra con su propio correo de Google. «Conectar Google» es el inicio de sesión de los demás clientes: no lo toques para este.",
     },
     "en": {
         "title": "Connect accounts", "lead": "Paste your keys here: they go straight to your computer, not to the chat.",
@@ -225,6 +226,7 @@ T = {
         "t_none": "Nothing saved yet.",
         "in_use": "Already in use: {list}. If you untick one, those clients lose it when you connect Google again: there is one login for all of them.",
         "in": "for",
+        "google_own": "This client signs in with its own Google user. “Connect Google” is the login of your other clients: leave it alone for this one.",
     },
 }
 
@@ -291,6 +293,8 @@ class ConnectApp:
         in_use: dict[str, list[str]] = {"ads": [], "ga4": [], "sheets": [], "gsc": [], "drive": []}
         for c in clients:
             cv = env_values(self._client_file(c))
+            if (cv.get("GOOGLE_ADS_REFRESH_TOKEN") or "").strip():
+                continue  # signs in with its own Google user (0.60.2): the shared login does not serve it
             for scope, key in (("ads", "GOOGLE_ADS_CUSTOMER_ID"), ("ga4", "GA4_PROPERTY_ID"), ("gsc", "GSC_SITE_URL")):
                 if (cv.get(key) or "").strip():
                     in_use[scope].append(c)
@@ -315,6 +319,7 @@ class ConnectApp:
         out["in_use"] = self._in_use(clients)
         if name:
             v = env_values(self._client_file(name))
+            out["google_own"] = bool((v.get("GOOGLE_ADS_REFRESH_TOKEN") or "").strip())
             out["status"] = {
                 "meta": bool(v.get("META_ACCESS_TOKEN") and v.get("META_AD_ACCOUNT_ID")),
                 "write": bool(v.get("META_WRITE_ACCESS_TOKEN")),
@@ -477,6 +482,10 @@ class ConnectApp:
             values["GA4_PROPERTY_ID"] = ga4
         if ads:
             values["GOOGLE_ADS_CUSTOMER_ID"] = ads
+            old = env_values(self._client_file(name))
+            if (old.get("GOOGLE_ADS_REFRESH_TOKEN") or "").strip() and _ads_id(old.get("GOOGLE_ADS_LOGIN_CUSTOMER_ID")) == \
+                    _ads_id(old.get("GOOGLE_ADS_CUSTOMER_ID")):
+                values["GOOGLE_ADS_LOGIN_CUSTOMER_ID"] = ads  # its own login enters straight to the account
         self._save(self._client_file(name), values)
         return {"ok": True, "message": self.t["ok_ids"]}
 
@@ -675,11 +684,11 @@ function load(){fetch(base+'/state'+(cl()?'?client='+encodeURIComponent(cl()):''
   var sel=$('client'),cur=sel.value||s.client;sel.innerHTML='';
   s.clients.forEach(function(c){var o=document.createElement('option');o.value=c;o.textContent=c;sel.appendChild(o);});
   if(cur&&s.clients.indexOf(cur)>=0)sel.value=cur;
-  var x=s.status||{};st('meta',x.meta);st('write',x.write);st('respondio',x.respondio);st('sheet',x.sheet);st('google',s.google_login&&(x.ga4||x.ads||x.gsc));
+  var x=s.status||{};st('meta',x.meta);st('write',x.write);st('respondio',x.respondio);st('sheet',x.sheet);st('google',(s.google_login||s.google_own)&&(x.ga4||x.ads||x.gsc));
   $('g-file').hidden=!!s.google_file;
   var u=s.in_use||{},parts=[];['ads','ga4','sheets','gsc','drive'].forEach(function(k){var c=u[k]||[];if(!c.length)return;
     if(!ticked&&$('g-'+k))$('g-'+k).checked=true;parts.push(T['s_'+k]+' '+T['in']+' '+c.join(', '));});
-  ticked=true;$('g-use').textContent=parts.length?T.in_use.replace('{list}',parts.join(' · ')):'';
+  ticked=true;$('g-use').textContent=(s.google_own?T.google_own+' ':'')+(parts.length?T.in_use.replace('{list}',parts.join(' · ')):'');
   var ids=s.ids||{};[['meta-acc','meta'],['ga4','ga4'],['ads','ads'],['gsc','gsc']].forEach(function(p){$(p[0]).placeholder=ids[p[1]]?T.now+' '+ids[p[1]]:'';});
   document.querySelectorAll('[data-link]').forEach(function(a){a.href=s.links[a.getAttribute('data-link')];});
   if(s.google.state==='waiting'){say('m-google',T.google_wait,true);setTimeout(load,2000);}

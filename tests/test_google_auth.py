@@ -90,3 +90,66 @@ def test_only_asks_for_the_scopes_the_user_needs(tmp_path):
     out = authorize(tmp_path, "c.json", flow_runner=lambda p: "t", only="ga4")
     assert out["scopes"] == ["GA4 (read-only)"] and "only covers" in out["note"]
     assert "note" not in authorize(tmp_path, "c.json", flow_runner=lambda p: "t")
+
+
+@pytest.fixture
+def agency(tmp_path):
+    (tmp_path / "clients").mkdir()
+    (tmp_path / "c.json").write_text(json.dumps({"installed": {"client_id": "id.apps", "client_secret": "s3cr3t-value"}}))
+    (tmp_path / ".env").write_text("GOOGLE_ADS_CLIENT_ID=i\nGOOGLE_ADS_CLIENT_SECRET=s\nGOOGLE_ADS_REFRESH_TOKEN=agency\n"
+                                   "GOOGLE_ADS_LOGIN_CUSTOMER_ID=9283426845\n")
+    (tmp_path / "clients/tienda.env").write_text("META_AD_ACCOUNT_ID=1\n")
+    (tmp_path / "clients/otro.env").write_text("GOOGLE_ADS_CUSTOMER_ID=5550001111\n")
+    return tmp_path
+
+
+def test_a_client_can_sign_in_with_its_own_google_user(agency):
+    """0.60.2: nobody is added to the client's account and the login of the others stays as it was."""
+    from vacho.google_auth import authorize_client
+    before, seen = (agency / ".env").read_text(), []
+
+    def check(s):
+        seen.append((s.gads_refresh_token, s.gads_customer_id, s.gads_login_customer_id))
+        return {"name": "Tienda Demo", "currency": "PEN"}
+    out = authorize_client(agency, "tienda", "c.json", "123-456-7890", flow_runner=lambda p: "own-token", check=check)
+    assert out["account"]["name"] == "Tienda Demo" and out["scopes"] == ["Google Ads"]
+    assert "own-token" not in json.dumps(out) and "s3cr3t-value" not in json.dumps(out)
+    assert seen == [("own-token", "1234567890", "1234567890")]  # not through the agency's manager account
+    assert (agency / ".env").read_text() == before
+    cfg = ClientConfigs(agency)
+    own, other = cfg.settings("tienda"), cfg.settings("otro")
+    assert (own.gads_refresh_token, own.gads_login_customer_id, own.meta_ad_account_id) == ("own-token", "1234567890", "1")
+    assert (other.gads_refresh_token, other.gads_login_customer_id) == ("agency", "9283426845")
+
+
+def test_the_wrong_google_user_saves_nothing(agency):
+    from vacho.google_auth import authorize_client
+    file = agency / "clients/tienda.env"
+    before = file.read_text()
+
+    def check(s):
+        raise RuntimeError("USER_PERMISSION_DENIED")
+    with pytest.raises(ConfigError, match="No guardé nada.*USER_PERMISSION_DENIED"):
+        authorize_client(agency, "tienda", "c.json", "1234567890", flow_runner=lambda p: "own-token", check=check)
+    for args in (("nadie", "c.json", "1234567890"), ("tienda", "c.json", None), ("tienda", "c.json", "12")):
+        with pytest.raises(ConfigError):  # said before opening Google's page
+            authorize_client(agency, *args, flow_runner=lambda p: pytest.fail("opened Google"), check=check)
+    assert file.read_text() == before
+
+
+def test_a_clients_own_login_asks_for_what_that_client_already_uses(agency):
+    from vacho.google_auth import authorize_client
+    file = agency / "clients/tienda.env"
+    file.write_text("GA4_PROPERTY_ID=77\nCRM_SHEET_ID=abc\nGOOGLE_ADS_CUSTOMER_ID=123-456-7890\n")
+    out = authorize_client(agency, "tienda", "c.json", flow_runner=lambda p: "t", check=lambda s: {})
+    assert out["scopes"] == ["Google Ads", "GA4 (read-only)", "Sheets"]
+
+
+def test_google_auth_command_for_one_client(agency, monkeypatch, capsys):
+    from vacho import cli, google_auth
+    monkeypatch.setenv("VACHO_HOME", str(agency))
+    got = {}
+    monkeypatch.setattr(google_auth, "authorize_client", lambda *a, **k: got.update(a=a, k=k) or {"ok": True})
+    assert cli.run(["google-auth", "--client", "tienda", "--cuenta", "123-456-7890"]) == 0
+    assert got["a"][1] == "tienda" and got["a"][3] == "123-456-7890"
+    assert cli.run(["google-auth", "--cuenta", "123-456-7890"]) == 2 and "--client" in capsys.readouterr().err

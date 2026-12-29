@@ -7,6 +7,8 @@ Decisions:
   printed, so they do not end up in a terminal log or a chat with Claude.
 - Root .env, not a client profile: one agency login (MCC) serves every client; each client
   profile only needs GOOGLE_ADS_CUSTOMER_ID.
+- 0.60.2: a client that would rather not add anyone to its account signs in with its own Google user
+  (`--client`): that login goes in its own profile, is checked before saving, and never touches the root one.
 """
 
 from __future__ import annotations
@@ -77,27 +79,83 @@ def read_oauth_client(path: Path) -> tuple[str, str]:
     return block["client_id"], block["client_secret"]
 
 
-def authorize(root: Path, oauth_file: str, login_customer_id: str | None = None,
-              flow_runner=None, only: str | None = None) -> dict:
-    scopes, names = scopes_for(only)
-    path = Path(oauth_file)
-    if not path.is_absolute():
-        path = root / path
+def _sign_in(path: Path, scopes: list[str], flow_runner=None, prompt: str = "consent") -> dict[str, str]:
     client_id, client_secret = read_oauth_client(path)
     if flow_runner is None:
         from google_auth_oauthlib.flow import InstalledAppFlow
 
         def flow_runner(p):
             flow = InstalledAppFlow.from_client_secrets_file(str(p), scopes=scopes)
-            return flow.run_local_server(port=0, prompt="consent", access_type="offline",
+            return flow.run_local_server(port=0, prompt=prompt, access_type="offline",
                                          open_browser=True).refresh_token
     token = flow_runner(path)
     if not token:
         raise ConfigError("Google returned no refresh token.", platform="Google Ads",
                           hint="Remove Vacho from myaccount.google.com → Security → Third-party "
                                "access and run `vacho google-auth` again.")
-    values = {"GOOGLE_ADS_CLIENT_ID": client_id, "GOOGLE_ADS_CLIENT_SECRET": client_secret,
-              "GOOGLE_ADS_REFRESH_TOKEN": token}
+    return {"GOOGLE_ADS_CLIENT_ID": client_id, "GOOGLE_ADS_CLIENT_SECRET": client_secret,
+            "GOOGLE_ADS_REFRESH_TOKEN": token}
+
+
+def _ads_account(s) -> dict:
+    """The account these settings reach, as Google names it. Raises if this login cannot see it."""
+    from .sources.google_ads import GoogleAdsSource, build_google_ads_client
+    rows = GoogleAdsSource(build_google_ads_client(s), s.gads_customer_id).records(
+        "SELECT customer.descriptive_name, customer.currency_code FROM customer LIMIT 1")
+    c = rows[0] if rows else {}
+    return {"name": c.get("customer.descriptive_name"), "currency": c.get("customer.currency_code")}
+
+
+def authorize_client(root: Path, client: str, oauth_file: str, ads_account: str | None = None,
+                     mcc: str | None = None, flow_runner=None, only: str | None = None, check=_ads_account) -> dict:
+    """The client's own Google login, for that client alone. Saved only if it can read its Google Ads account."""
+    from dataclasses import replace
+
+    from .config import ClientConfigs, env_values
+    from .connect import _has_sheet, _has_tracker
+    cfg = ClientConfigs(root)
+    if client not in cfg.list_clients():
+        raise ConfigError(f"No existe el cliente «{client}». / No client called '{client}'.", platform="Google",
+                          hint="Créalo primero en `vacho conectar`. / Create it first in `vacho conectar`.")
+    file = Path(cfg.clients_dir) / f"{client}.env"
+    env = env_values(file)
+    account = re.sub(r"\D", "", ads_account or env.get("GOOGLE_ADS_CUSTOMER_ID") or "")
+    if len(account) != 10:
+        raise ConfigError("Falta el número de la cuenta de Google Ads: 10 dígitos. / The Google Ads account number is "
+                          "missing: 10 digits.", platform="Google Ads", hint="--cuenta 123-456-7890")
+    # everything Google that this client uses goes through its own login from now on, so ask for all of it at once
+    uses = ["ads"] + [k for k, on in (("ga4", env.get("GA4_PROPERTY_ID")), ("gsc", env.get("GSC_SITE_URL")),
+                                      ("sheets", _has_sheet(env) or _has_tracker(env)), ("drive", _has_tracker(env))) if on]
+    scopes, names = scopes_for(only or ",".join(uses))
+    if ADWORDS_SCOPE not in scopes:
+        raise ConfigError("Con --client, incluye ads en --only. / With --client, include ads in --only.", platform="Google")
+    path = Path(oauth_file)
+    values = _sign_in(path if path.is_absolute() else root / path, scopes, flow_runner, prompt="select_account consent")
+    # an empty value would fall back to the agency's manager account, which cannot see this one
+    login = re.sub(r"\D", "", mcc or "") or account
+    s = replace(cfg.settings(client), gads_client_id=values["GOOGLE_ADS_CLIENT_ID"],
+                gads_client_secret=values["GOOGLE_ADS_CLIENT_SECRET"], gads_refresh_token=values["GOOGLE_ADS_REFRESH_TOKEN"],
+                gads_customer_id=account, gads_login_customer_id=login)
+    try:
+        info = check(s)
+    except Exception as exc:  # noqa: BLE001 - whatever Google says, nothing gets saved
+        raise ConfigError(f"No guardé nada: ese correo no pudo leer la cuenta {account}. / Nothing saved: that Google user "
+                          f"could not read account {account}. {str(exc)[:300]}", platform="Google Ads",
+                          hint="Corre el comando otra vez y elige el correo que ya entra a esa cuenta de Google Ads. / Run it "
+                               "again and pick the Google user that already opens that account.") from exc
+    upsert_env(file, {**values, "GOOGLE_ADS_CUSTOMER_ID": account, "GOOGLE_ADS_LOGIN_CUSTOMER_ID": login})
+    return {"ok": True, "client": client, "account": info, "env_file": str(file), "scopes": names,
+            "note": f"Solo «{client}» usa este correo; los demás clientes siguen igual. / Only '{client}' uses this login.",
+            "next": f"vacho sync --client {client} --platform google_ads"}
+
+
+def authorize(root: Path, oauth_file: str, login_customer_id: str | None = None,
+              flow_runner=None, only: str | None = None) -> dict:
+    scopes, names = scopes_for(only)
+    path = Path(oauth_file)
+    if not path.is_absolute():
+        path = root / path
+    values = _sign_in(path, scopes, flow_runner)
     if login_customer_id:
         values["GOOGLE_ADS_LOGIN_CUSTOMER_ID"] = re.sub(r"\D", "", login_customer_id)
     written = upsert_env(root / ".env", values)
@@ -113,7 +171,8 @@ def authorize(root: Path, oauth_file: str, login_customer_id: str | None = None,
     shadowed = shadowing_clients(root)
     if shadowed:
         out["warning"] = (f"These client profiles have their own GOOGLE_ADS_REFRESH_TOKEN, which wins over "
-                          f"the login just saved: {', '.join(shadowed)}. Empty that line there to use it.")
+                          f"the login just saved: {', '.join(shadowed)}. If that client signs in with its own Google "
+                          "user, leave it; if not, empty that line there.")
     return out
 
 

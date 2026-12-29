@@ -37,6 +37,7 @@
                                                    plugin + terminal command + daily task, in one go
     vacho conectar [--client <name>] [--lang es|en] [--no-browser]   (keys go in a local page, not the chat)
     vacho google-auth [--oauth-file secrets/google-oauth-client.json] [--mcc 123-456-7890]
+    vacho google-auth --client NAME --cuenta 123-456-7890      the client's own Google login, for it alone
 
 Without --client, sync runs for every configured client.
 """
@@ -309,6 +310,8 @@ def run(argv: list[str]) -> int:
     ga.add_argument("--mcc", help="Your manager account id; saved as GOOGLE_ADS_LOGIN_CUSTOMER_ID")
     ga.add_argument("--only", default=None,
                     help="Ask Google only for these, comma-separated: ads, ga4, sheets, drive, gsc (default: all)")
+    ga.add_argument("--client", default=None, help="Sign in with this client's own Google user, for this client alone")
+    ga.add_argument("--ads-account", "--cuenta", default=None, help="With --client: its Google Ads account, 123-456-7890")
     a = ap.parse_args(argv)
 
     reg = Registry()
@@ -318,8 +321,13 @@ def run(argv: list[str]) -> int:
             _print(serve(reg.configs.root, a.client, a.lang, a.port, open_browser=not a.no_browser))
             return 0
         if a.cmd == "google-auth":
-            from .google_auth import authorize
-            _print(authorize(reg.configs.root.resolve(), a.oauth_file, a.mcc, only=a.only))
+            from .google_auth import authorize, authorize_client
+            root = reg.configs.root.resolve()
+            if a.ads_account and not a.client:
+                print("Error: --cuenta va con --client / --ads-account goes with --client", file=sys.stderr)
+                return 2
+            _print(authorize_client(root, a.client, a.oauth_file, a.ads_account, a.mcc, only=a.only) if a.client
+                   else authorize(root, a.oauth_file, a.mcc, only=a.only))
             return 0
         if a.cmd == "update":
             from .update import update

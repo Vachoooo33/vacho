@@ -129,6 +129,14 @@ Si manejas tus cuentas desde un administrador (MCC), agrega su número: `--mcc 1
 
 **3.4** Prueba: «audita mi Google Ads de los últimos 30 días». Por seguridad, usa una cuenta de Google con acceso de **solo lectura** a Google Ads: Google no tiene un permiso de solo lectura para la API.
 
+**3.5 Si un cliente prefiere no agregar a nadie en su cuenta** (desde la 0.60.2): entra con el correo del propio cliente, solo para él. No hace falta administrador (MCC) ni invitaciones, y tu inicio de sesión para los demás clientes no se toca.
+
+```
+vacho google-auth --client <cliente> --cuenta 123-456-7890
+```
+
+En la página de Google elige el correo que ya abre esa cuenta de Google Ads. Vacho comprueba que puede leerla y recién ahí guarda; si no puede, no guarda nada. El cliente corta el acceso cuando quiera en [myaccount.google.com/connections](https://myaccount.google.com/connections). Desde ese momento, todo lo de Google de ese cliente (GA4, Search Console, su hoja) va con ese correo.
+
 ---
 
 ## 4. Respond.io (opcional)

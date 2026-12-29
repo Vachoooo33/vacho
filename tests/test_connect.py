@@ -179,6 +179,16 @@ def test_state_lists_google_scopes_any_client_uses(home):
     assert "1abc" not in json.dumps(use)
 
 
+def test_a_client_with_its_own_google_login_is_apart(home):
+    """0.60.2: it does not count among those the shared login serves, and a new account ID keeps entering straight."""
+    file = home / "clients/tienda.env"
+    file.write_text("GOOGLE_ADS_REFRESH_TOKEN=own-secret\nGOOGLE_ADS_CUSTOMER_ID=1234567890\nGOOGLE_ADS_LOGIN_CUSTOMER_ID=1234567890\n")
+    st = call(app(home), "state", method="GET")[1]
+    assert st["google_own"] is True and st["in_use"]["ads"] == [] and "own-secret" not in json.dumps(st)
+    assert call(app(home), "google-ids", {"client": "tienda", "ads": "222-333-4444"})[0] == 200
+    assert "GOOGLE_ADS_LOGIN_CUSTOMER_ID=2223334444" in file.read_text()
+
+
 def test_link_reaches_a_pipe_right_away(home):
     # Claude runs vacho conectar in the background: the link must not sit in a pipe buffer
     import subprocess

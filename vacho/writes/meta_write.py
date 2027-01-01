@@ -19,21 +19,23 @@ Guardrail layers (each one alone would block a bad write):
 from __future__ import annotations
 
 import re
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from typing import Any, Callable
 from zoneinfo import ZoneInfo
 
 import requests
 
 from ..dates import ended, meta_time
-from ..errors import APIError, GuardrailError, InputError, RateLimitError, VachoError
+from ..errors import (APIError, GuardrailError, InputError, LostAnswer, RateLimitError, VachoError,
+                      may_have_landed)
 from ..retry import call_with_retry
 from ..sources.meta_http import MetaReadClient, _Retryable, _retry_delay, parse_meta_error
 from .changelog import Changelog
 
 ENTITY_FIELDS = {
-    "campaign": "id,name,status,effective_status,account_id,daily_budget,lifetime_budget",
-    "adset": "id,name,status,effective_status,account_id,campaign_id,daily_budget,lifetime_budget,start_time,end_time",
+    "campaign": "id,name,status,effective_status,account_id,daily_budget,lifetime_budget,budget_remaining",
+    "adset": "id,name,status,effective_status,account_id,campaign_id,daily_budget,lifetime_budget,budget_remaining,"
+             "start_time,end_time",
     "ad": "id,name,status,effective_status,account_id,adset_id",
 }
 ALLOWED_STATUS = {"ACTIVE", "PAUSED"}
@@ -78,8 +80,8 @@ class MetaWriteClient(MetaReadClient):
                 resp = self._session.post(url, data={**params, **self._auth}, timeout=self._timeout)
             except requests.RequestException as exc:
                 # Network errors on writes are NOT retried: the write may have landed.
-                raise APIError(f"Network error during write (state unknown, re-check entity): "
-                               f"{exc}", platform="Meta") from exc
+                raise LostAnswer(f"Network error during write (state unknown, re-check entity): "
+                                 f"{exc}", platform="Meta") from exc
             if resp.status_code >= 400:
                 err = parse_meta_error(resp)
                 if isinstance(err, RateLimitError):  # throttled = not applied, safe to retry
@@ -92,6 +94,16 @@ class MetaWriteClient(MetaReadClient):
                                    max_attempts=3, sleep=self._sleep)
         except _Retryable as r:
             raise r.err from None
+
+
+def real_budgets(obj: dict) -> dict:
+    """Meta may send "0" for the kind of budget an object does not have: that is no budget."""
+    return {**obj, **{f: None for f in ("daily_budget", "lifetime_budget") if str(obj.get(f) or "0") == "0" and f in obj}}
+
+
+def _later(a: datetime | None, b: datetime | None) -> bool:
+    """Does `a` end after `b`? None = no end."""
+    return b is not None and (a is None or a > b)
 
 
 class MetaWriter:
@@ -115,7 +127,7 @@ class MetaWriter:
             raise GuardrailError(f"{entity_type} {entity_id} belongs to ad account "
                                  f"{obj.get('account_id')}, not this client's ({expected}).",
                                  platform="Meta")
-        return obj
+        return real_budgets(obj)
 
     @staticmethod
     def _gate(dry_run: bool, confirm: bool, reason: str) -> None:
@@ -132,12 +144,27 @@ class MetaWriter:
         base = dict(client=self.client_name, platform="meta", entity_type=entity_type,
                     entity_id=obj["id"], entity_name=obj.get("name"), action=action, field=field,
                     before=before, reason=reason.strip())
+        raw, lost = None, None
         try:
             self.client.post(obj["id"], params)
         except Exception as exc:
-            self.log.append(**base, after=after, status="failed", error=str(exc))
-            raise
-        actual = fmt(self.client.get(obj["id"], {"fields": ENTITY_FIELDS[entity_type]}).get(field))
+            if not may_have_landed(exc):
+                self.log.append(**base, after=after, status="failed", error=str(exc))
+                raise
+            lost = exc
+        try:
+            raw = self.client.get(obj["id"], {"fields": ENTITY_FIELDS[entity_type]}).get(field)
+        except VachoError:
+            if lost:  # nobody knows: it counts for today's limit, just in case
+                self.log.append(**base, after=after, status="unknown", error=str(lost))
+                raise lost from None
+            self.log.append(**base, after=after, status="executed", error="not read back")
+            return {"executed": True, "verified_after": None, "logged_to": str(self.log.path),
+                    "note": "Meta took it, but it could not be read back: look at it in a minute."}
+        if lost and str(raw) != str(params[field]):
+            self.log.append(**base, after=after, status="failed", error=str(lost))
+            raise lost
+        actual = fmt(raw)
         self.log.append(**base, after=actual, status="executed")
         return {"executed": True, "verified_after": actual, "logged_to": str(self.log.path)}
 
@@ -282,6 +309,50 @@ class MetaWriter:
         return {"level": "high" if high else "medium", "why": f"{why} {words(m, currency)}",
                 "second_confirmation": high or no_plan, "month": m}
 
+    def _payer(self, obj: dict) -> tuple[dict, list[datetime | None]]:
+        """Who pays for this ad set → (itself, []) or (its CBO campaign, the ends of the other ad sets that keep it
+        spending)."""
+        if obj.get("daily_budget") or obj.get("lifetime_budget") or not obj.get("campaign_id"):
+            return obj, []
+        camp = real_budgets(self.client.get(str(obj["campaign_id"]), {"fields": ENTITY_FIELDS["campaign"]}))
+        others = self.client.get_all(f"{obj['campaign_id']}/adsets", {"fields": "id,status,end_time", "limit": 200})
+        return camp, [meta_time(a.get("end_time")) for a in others if str(a.get("id")) != str(obj["id"])
+                      and a.get("status") == "ACTIVE" and not ended(a.get("end_time"))]
+
+    def _month_of_dates(self, obj: dict, payer: dict, ends: list, k: int, currency: str, now: datetime,
+                        was: tuple, new: tuple) -> tuple[dict | None, bool]:
+        """What the month would spend with the `new` (start, end) → (projection, does it spend more than with `was`)."""
+        over = bool(was[1] and was[1] <= now)
+
+        def until(end, gone=False) -> datetime | None:
+            pool = [*ends, *([] if gone else [end])]
+            return now if not pool else None if None in pool else max(pool)
+        before, after = until(was[1], over), until(new[1])
+        sooner = bool(new[0] and was[0] and new[0] < was[0])
+        if payer.get("daily_budget"):
+            daily = int(payer["daily_budget"]) / k
+            if not self.month:
+                return None, False
+            m = self.month(self.client, {**payer, "start_time": new[0].isoformat() if new[0] else None}
+                           if payer is obj else payer, daily, currency, old_daily=daily,
+                           end_time=after.isoformat() if after else None)
+            return m, _later(after, before) or sooner
+        if not payer.get("lifetime_budget") or not self.month:
+            return None, False
+        remaining = payer.get("budget_remaining")
+        left = int(payer["lifetime_budget"] if remaining in (None, "") else remaining) / k
+        month_end = (now.replace(day=1, hour=0, minute=0, second=0, microsecond=0) + timedelta(days=32)).replace(day=1)
+
+        def share(start, end) -> float:
+            """The part of what is left that is spent before the month ends: all of it if nothing says when it stops."""
+            begin = max(now, start or now)
+            if begin >= month_end or (end and end <= begin):
+                return 0.0
+            return left if not end else left * min(1.0, (month_end - begin) / (end - begin))
+        mine = share(new[0] if payer is obj else None, after)
+        m = self.month(self.client, payer, 0, currency, own=mine)
+        return m, mine > share(was[0] if payer is obj else None, before) + 0.5
+
     def set_schedule(self, adset_id: str, end: str | None = None, start: str | None = None, *, dry_run: bool = True,
                      confirm: bool = False, reason: str = "", over_plan_ok: bool = False) -> dict:
         """Dates of an ad set (0.61): its end, and its start only if it has not started. Times are the ad
@@ -310,7 +381,7 @@ class MetaWriter:
         first, last = new_start or started, new_end or old_end
         if first and last and first >= last:
             raise GuardrailError("The start must be before the end.", platform="Meta")
-        was_over, daily = ended(obj.get("end_time"), now), int(obj.get("daily_budget") or 0) / k
+        was_over = ended(obj.get("end_time"), now)
         preview = {"entity_type": "adset", "entity_id": obj["id"], "name": obj.get("name"), "field": "schedule",
                    "status": obj.get("effective_status"), "timezone": str(tz),
                    "before": {"start": obj.get("start_time"), "end": obj.get("end_time")},
@@ -319,21 +390,33 @@ class MetaWriter:
         if (not new_end or new_end == old_end) and (not new_start or new_start == started):
             return {**preview, "no_op": True, "message": "Same dates; nothing to do."}
         warnings = []
+        payer, ends = self._payer(obj)
+        daily = int(payer.get("daily_budget") or 0) / k
         if was_over and new_end and obj.get("effective_status") == "ACTIVE":
             warnings.append("It had ended and it is still ACTIVE: with the new date it starts spending again at once"
-                            + (f" ({currency} {daily:.2f} a day)." if daily else "."))
+                            + (f" ({currency} {daily:.2f} a day{', the whole campaign' if payer is not obj else ''})."
+                               if daily else "."))
         elif new_end and obj.get("effective_status") != "ACTIVE":
             warnings.append(f"It is {obj.get('effective_status')}: the date alone does not turn it on.")
-        if obj.get("lifetime_budget"):
-            warnings.append("Lifetime budget: another end date spreads what is left over more or fewer days.")
-        elif daily and self.month:
-            m = self.month(self.client, obj, daily, currency, old_daily=daily, end_time=preview["after"]["end"])
+        if payer.get("lifetime_budget"):
+            left = str(payer.get("budget_remaining") or "")
+            warnings.append("Lifetime budget: another end date spreads what is left"
+                            + (f" ({currency} {int(left) / k:.2f})" if left.isdigit() else "")
+                            + " over more or fewer days.")
+        m, spends_more = self._month_of_dates(obj, payer, ends, k, currency, now, (started, old_end), (first, last))
+        if m:
             preview["month"], preview["month_in_words"] = m, words(m, currency)
-            if m["over"]:
+            if spends_more and m["over"]:
                 warnings.append(f"Over the month's plan. {words(m, currency)}")
                 if not dry_run and not over_plan_ok:
                     raise GuardrailError(f"With these dates the month goes over its plan. {words(m, currency)} Only with "
                                          "the user's yes to that: over_plan_ok=True.", platform="Meta")
+            elif spends_more and m["projection"] is None:
+                warnings.append("I could not check it against the month's plan.")
+                if not dry_run and not over_plan_ok:
+                    raise GuardrailError("The account's spend could not be read, so this cannot be checked against the "
+                                         "month's plan. Try again in a few minutes, or over_plan_ok=True with the user's "
+                                         "yes to going ahead without that check.", platform="Meta")
         if warnings:
             preview["warnings"] = warnings
         if dry_run:
@@ -342,13 +425,25 @@ class MetaWriter:
                   **({"start_time": new_start.isoformat()} if new_start else {})}
         base = dict(client=self.client_name, platform="meta", entity_type="adset", entity_id=obj["id"],
                     entity_name=obj.get("name"), action="change_schedule", reason=reason.strip())
+        lost = None
         try:
             self.client.post(obj["id"], params)
         except Exception as exc:
+            lost = exc
+        try:
+            if lost and not may_have_landed(lost):
+                raise lost
+            stored = self.client.get(obj["id"], {"fields": ENTITY_FIELDS["adset"]})
+            if lost and any(meta_time(stored.get(f)) != meta_time(v) for f, v in params.items()):
+                raise lost
+        except Exception as exc:
             for f, v in params.items():
-                self.log.append(**base, field=f, before=obj.get(f), after=v, status="failed", error=str(exc))
-            raise
-        stored = self.client.get(obj["id"], {"fields": ENTITY_FIELDS["adset"]})
+                self.log.append(**base, field=f, before=obj.get(f), after=v, error=str(lost or exc),
+                                status="executed" if not lost else "failed" if exc is lost else "unknown")
+            if lost:
+                raise lost from None
+            return {**preview, "executed": True, "logged_to": str(self.log.path), "verified_after": None,
+                    "note": "Meta took it, but it could not be read back: look at it in a minute."}
         for f in params:
             self.log.append(**base, field=f, before=obj.get(f), after=stored.get(f), status="executed")
         out = {**preview, "executed": True, "logged_to": str(self.log.path),

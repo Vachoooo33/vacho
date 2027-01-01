@@ -219,9 +219,13 @@ def test_schedule_guardrails(log):
     with pytest.raises(GuardrailError, match="already started"):
         w.set_schedule("555", start="2099-01-01")
     assert w.set_schedule("555", "2099-12-31 23:59")["no_op"]
-    assert "Over the month's plan" in w.set_schedule("555", "2099-11-30")["warnings"][0]
+    assert "warnings" not in w.set_schedule("555", "2099-11-30")  # ending sooner never costs more
+    assert "Over the month's plan" in w.set_schedule("555", "2100-01-31")["warnings"][0]
     with pytest.raises(GuardrailError, match="over_plan_ok"):
-        w.set_schedule("555", "2099-11-30", dry_run=False, confirm=True, reason="x")
+        w.set_schedule("555", "2100-01-31", dry_run=False, confirm=True, reason="x")
+    blind = writer(log, guard=lambda *a, **k: {"projection": None, "plan": 1000, "pct": None, "over": False})
+    with pytest.raises(GuardrailError, match="could not be read"):
+        blind.set_schedule("555", "2100-01-31", dry_run=False, confirm=True, reason="x")
     assert not posts()
 
 

@@ -1,5 +1,6 @@
 """0.28: boost of organic posts from the tracker's 'Boost orgánico' tab. Fake Google + fake Meta."""
 
+import json
 import pytest
 
 from vacho import boost as bo
@@ -273,3 +274,140 @@ def test_month_rows_needs_its_header_and_columns():
     with pytest.raises(InputError):
         bo.month_rows([["Mes", "Objetivo", "Link post"]], "2026-12")
     assert bo.month_rows([HEAD], "2026-12") == []
+
+
+@pytest.mark.parametrize("per_post,each", [(False, 5000), (True, 1250)])
+def test_a_cut_copy_gets_its_name_and_budget_on_the_next_run(home, per_post, each):
+    """0.61: a stop between copying and setting the budget left last month's budget in the copy."""
+    class Cut(BoostMeta):
+        def rename(self, oid, name):
+            raise KeyboardInterrupt
+    how = dict(google=FakeGoogle(tab()), source_adset_id="800", per_post=per_post, execute=True, confirm=True,
+               reason="boost", daily_budget=50)
+    with pytest.raises(KeyboardInterrupt):
+        bo.run(reg(home), "cd", "2026-12", meta=Cut(), **how)
+    m = BoostMeta()
+    bo.run(reg(home), "cd", "2026-12", meta=m, **how)
+    copies = sum(c[0] == "copy" for c in m.calls)
+    assert copies == (3 if per_post else 0)
+    assert [c[2] for c in m.calls if c[0] == "budget"] == [each] * (copies + 1)
+    assert sum(c[0] == "rename" for c in m.calls) == copies + 1
+
+
+def test_boost_waits_its_turn_like_any_launch(home):
+    from vacho import launch_guard as lg
+    with lg.only_one(home, "cd", "lanzamiento"):
+        with pytest.raises(GuardrailError, match="en marcha"):
+            bo.run(reg(home), "cd", "2026-12", google=FakeGoogle(tab()), meta=BoostMeta(), execute=True, confirm=True,
+                   reason="x")
+
+
+def test_no_cents_currency_is_read_even_when_only_a_half_copy_is_left(home, monkeypatch):
+    """0.61: with the currency unknown, 20,000 CLP a day became 2,000,000."""
+    monkeypatch.setattr(BoostMeta, "get", _clp(BoostMeta.get))
+    how = dict(google=FakeGoogle([r for n, r in enumerate(tab()) if n < 1 + _first_ready(home)]), source_adset_id="800",
+               per_post=True, execute=True, confirm=True, reason="boost", daily_budget=20000)
+
+    class Cut(BoostMeta):
+        def rename(self, oid, name):
+            raise KeyboardInterrupt
+    with pytest.raises(KeyboardInterrupt):
+        bo.run(reg(home), "cd", "2026-12", meta=Cut(), **how)
+    m = BoostMeta()
+    bo.run(reg(home), "cd", "2026-12", meta=m, **how)
+    assert [c[2] for c in m.calls if c[0] == "budget"] == [20000]
+
+
+def _clp(get):
+    return lambda self, path, params=None: {"currency": "CLP"} if (params or {}).get("fields") == "currency" \
+        else get(self, path, params)
+
+
+def _first_ready(home):
+    """How many rows of the tab it takes to have exactly one post ready."""
+    for n in range(1, len(tab())):
+        r = bo.run(reg(home), "cd", "2026-12", google=FakeGoogle(tab()[:n + 1]), meta=BoostMeta(), per_post=True,
+                   source_adset_id="800", daily_budget=50)
+        if sum(bool(c.get("ready")) for c in r["rows"]) == 1:
+            return n
+    raise AssertionError("no single ready row")
+
+
+@pytest.mark.parametrize("per_post", [False, True])
+def test_a_copy_whose_answer_was_lost_is_adopted(home, per_post):
+    """0.61: Meta made the copy and the answer never came. The next run finds it instead of copying again."""
+    from datetime import datetime, timezone
+
+    from vacho.errors import LostAnswer
+    born = []
+
+    class Lost(BoostMeta):
+        def __init__(self, lose=False):
+            super().__init__()
+            self.lose, real = lose, self.read.get_all
+
+            def get_all(path, params):
+                if "source_adset_id" in str(params.get("fields")):
+                    return born
+                return real(path, params)
+            self.read.get_all = get_all
+
+        def copy_adset(self, adset_id, start, end):
+            self.calls.append(("copy", adset_id))
+            n = str(7000 + len(born))
+            born.append({"id": n, "name": "CD | Boost NOVIEMBRE - Copia", "source_adset_id": adset_id,
+                         "created_time": datetime.now(timezone.utc).isoformat()})
+            if self.lose:
+                raise LostAnswer("timeout", platform="Meta")
+            return n
+    how = dict(google=FakeGoogle(tab()), source_adset_id="800", per_post=per_post, execute=True, confirm=True,
+               reason="boost", daily_budget=50)
+    try:
+        bo.run(reg(home), "cd", "2026-12", meta=Lost(True), **how)
+    except LostAnswer:
+        pass
+    asked = len(born)
+    assert asked == (4 if per_post else 1)
+    m = Lost()
+    r = bo.run(reg(home), "cd", "2026-12", meta=m, **how)
+    assert len(born) == asked and not any(c[0] == "copy" for c in m.calls) and len(r["created"]) == 4
+    assert sorted(c[1] for c in m.calls if c[0] == "rename") == [str(7000 + n) for n in range(asked)]
+    assert sum(c[2] for c in m.calls if c[0] == "budget") == 5000
+
+
+def test_a_second_batch_cut_halfway_keeps_its_total(home):
+    """Same total and number of posts as the first batch: the rest must keep this batch's share."""
+    how = dict(source_adset_id="800", per_post=True, execute=True, confirm=True, reason="boost", daily_budget=50)
+    first = BoostMeta()
+    bo.run(reg(home), "cd", "2026-12", google=FakeGoogle(tab()), meta=first, **how)
+    p = next((home / "launch").rglob("*.json"))
+    d = json.loads(p.read_text())
+    assert d["split"]["each"] == 12.5
+    d["split"]["rows"], d["rows"] = [900, 901, 902, 903], {}  # an earlier batch, other rows
+    p.write_text(json.dumps(d))
+
+    class Cut(BoostMeta):
+        def copy_adset(self, *a):
+            if any(c[0] == "ad" for c in self.calls):
+                raise KeyboardInterrupt
+            return super().copy_adset(*a)
+    cut, rest = Cut(), BoostMeta()
+    with pytest.raises(KeyboardInterrupt):
+        bo.run(reg(home), "cd", "2026-12", google=FakeGoogle(tab()), meta=cut, **how)
+    bo.run(reg(home), "cd", "2026-12", google=FakeGoogle(tab()), meta=rest, **how)
+    assert sum(c[2] for c in cut.calls + rest.calls if c[0] == "budget") == 5000
+
+
+def test_a_stop_given_early_counts_in_a_boost(home, monkeypatch):
+    import time
+    made = []
+
+    class Client(BoostMeta):
+        def __init__(self, *a, stop_file=None, **k):
+            super().__init__()
+            self.started, self.stop_file = time.time() + 60, stop_file
+            made.append(self)
+    monkeypatch.setattr(bo.la, "LaunchClient", Client)
+    before = time.time()
+    bo.run(reg(home), "cd", "2026-12", google=FakeGoogle(tab()), execute=True, confirm=True, reason="x", daily_budget=50)
+    assert before - 1 <= made[0].started <= time.time() and made[0].stop_file

@@ -44,7 +44,9 @@ def make_backup(home: Path, dest: str | Path | None = None, keep: int = 8,
                 continue
             for p in sorted(base.rglob("*")):
                 rel = p.relative_to(home).as_posix()
-                if p.is_file() and not NEVER.search(rel):
+                if folder == "launch" and p.suffix != ".json":  # the downloaded videos live there too
+                    continue
+                if p.is_file() and p.suffix != ".lock" and not NEVER.search(rel):
                     z.write(p, rel)
                     files.append(rel)
     old = sorted(p for p in out_dir.iterdir() if NAME.match(p.name))[:-keep]

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any
@@ -15,8 +16,9 @@ from zoneinfo import ZoneInfo
 
 import requests
 
-from .errors import GuardrailError, InputError, RateLimitError, VachoError
+from .errors import APIError, GuardrailError, InputError, RateLimitError, VachoError, may_have_landed
 from . import launch as la
+from .launch_guard import LaunchStopped, only_one, stop_path
 
 TAB = "Boost orgánico"
 BOOST_GOALS = {"THRUPLAY", "VIDEO_VIEWS", "TWO_SECOND_CONTINUOUS_VIDEO_VIEWS", "POST_ENGAGEMENT",
@@ -212,6 +214,20 @@ def run(reg, client: str | None = None, month: str | None = None, execute: bool 
         source_adset_id: str | None = None, target_adset_id: str | None = None,
         adset_name: str | None = None, daily_budget: float | None = None, share_session=None,
         per_post: bool = False, adset_template: str | None = None) -> dict:
+    """See _run. Executing runs one at a time per client, and can be stopped (launch_guard, 0.61)."""
+    how = dict(google=google, meta=meta, tab=tab, source_adset_id=source_adset_id, target_adset_id=target_adset_id,
+               adset_name=adset_name, daily_budget=daily_budget, share_session=share_session, per_post=per_post,
+               adset_template=adset_template, started=time.time())
+    if not execute:
+        return _run(reg, client, month, False, confirm, reason, **how)
+    with only_one(reg.configs.root, reg.settings(client).client, "boost de publicaciones"):
+        return _run(reg, client, month, True, confirm, reason, **how)
+
+
+def _run(reg, client: str | None, month: str | None, execute: bool, confirm: bool, reason: str, google=None, meta=None,
+         tab: str = TAB, source_adset_id: str | None = None, target_adset_id: str | None = None,
+         adset_name: str | None = None, daily_budget: float | None = None, share_session=None, per_post: bool = False,
+         adset_template: str | None = None, started: float | None = None) -> dict:
     """per_post: one ad set per row (copies of source_adset_id, named with adset_template, the daily budget
     split evenly), like a campaign with one ThruPlay ad set per post. Without it, all ads in one ad set."""
     s = reg.settings(client)
@@ -236,7 +252,9 @@ def run(reg, client: str | None = None, month: str | None = None, execute: bool 
         report["questions"].append(f"La pestaña '{tab}' no tiene filas de {la.MONTHS_ES[int(month[5:]) - 1]}.")
         return la._save_report(reg, s, report)
     if meta is None and s.meta_write_access_token and s.meta_ad_account_id:
-        meta = la.LaunchClient(s.meta_write_access_token, s.meta_app_secret, s.meta_api_version, s.meta_account)
+        meta = la.LaunchClient(s.meta_write_access_token, s.meta_app_secret, s.meta_api_version, s.meta_account,
+                               stop_file=stop_path(reg.configs.root))
+        meta.started = started or meta.started
     if meta is None:
         report["questions"].append("Sin token de escritura de Meta: solo leí la pestaña.")
         report["rows"] = rows
@@ -378,6 +396,12 @@ def run(reg, client: str | None = None, month: str | None = None, execute: bool 
     log = Changelog(reg.configs.root / s.changelog_path, tz)
     base = dict(client=s.client, platform="meta", reason=reason.strip())
     adset_id = (a.get("existing") or {}).get("id")
+    if not adset_id and st.get("asked"):
+        adset_id = la.lost_copy(meta, s.meta_account, st["asked"])
+        if adset_id:
+            st.update(adset=adset_id, half={"name": st["asked"]["name"], "budget": st["asked"]["budget"]})
+        st.pop("asked")
+        la._save_state(sp, st)
     if not adset_id:
         src = a["copy_from"]
         start = la._tz_iso(date.today(), tz, end=False)
@@ -392,39 +416,50 @@ def run(reg, client: str | None = None, month: str | None = None, execute: bool 
         if lifetime and not daily_budget:
             raise GuardrailError("El conjunto de base usa presupuesto total: pasa daily_budget (Vacho lo crea con "
                                  "presupuesto diario en vez de arrastrar el total).", platform="Meta")
+        st["asked"] = {**la.asked_copy(src["id"], a["new_name"]), "budget": daily_budget}
+        la._save_state(sp, st)
         try:
             if lifetime:
                 raise _Create()
             adset_id = meta.copy_adset(src["id"], start, end)
-            st["adset"] = adset_id
+            st.update(adset=adset_id, half={"name": a["new_name"], "budget": daily_budget})
+            st.pop("asked")
             la._save_state(sp, st)
-            meta.rename(adset_id, a["new_name"])
             action = "boost_copy_adset"
         except (VachoError, _Create) as exc:
-            if st.get("adset") or (not isinstance(exc, _Create) and not la.must_recreate(exc)):
+            if not isinstance(exc, _Create) and not la.must_recreate(exc):
+                if not may_have_landed(exc):
+                    st.pop("asked", None)
+                    la._save_state(sp, st)
                 raise
             cfg = meta.get(src["id"], {"fields": la.LaunchClient.RECREATE_FIELDS}) or {}
             if str(cfg.get("account_id", "")) != s.meta_account.removeprefix("act_"):
                 raise GuardrailError("The source ad set is not in this client's ad account.", platform="Meta")
             minor = None
             if lifetime:
-                cur_ = (meta.get(s.meta_account, {"fields": "currency"}) or {}).get("currency", "USD")
+                cur_ = _currency(meta, s)
                 minor = brief_mod.to_minor(daily_budget, cur_)
             adset_id = meta.create_adset_like(cfg, a["new_name"], start, end, minor,
                                               la._new_attribution(cfg.get("attribution_spec")))
             st["adset"] = adset_id
+            st.pop("asked", None)
             la._save_state(sp, st)
             action = "boost_recreate_adset"
             report["questions"].append("Meta no aceptó copiar el conjunto por su atribución: lo recreé igual con "
                                        "1 día después del clic.")
         log.append(**base, entity_type="adset", entity_id=adset_id, entity_name=a["new_name"], action=action,
                    field="copy", before=src["id"], after="PAUSED", status="executed")
-        if daily_budget and not lifetime:
-            cur_ = (meta.get(s.meta_account, {"fields": "currency"}) or {}).get("currency", "USD")
-            meta.set_copy_budget(adset_id, brief_mod.to_minor(daily_budget, cur_))
-            log.append(**base, entity_type="adset", entity_id=adset_id, entity_name=a["new_name"],
-                       action="boost_set_budget", field="daily_budget", before="copy", after=str(daily_budget),
+    if st.get("half") and st.get("adset") == adset_id:  # a fresh copy, or one left half done by a stop: name and budget
+        half = st["half"]
+        meta.rename(adset_id, half["name"])
+        if half["budget"]:
+            cur_ = _currency(meta, s)
+            meta.set_copy_budget(adset_id, brief_mod.to_minor(half["budget"], cur_))
+            log.append(**base, entity_type="adset", entity_id=adset_id, entity_name=half["name"],
+                       action="boost_set_budget", field="daily_budget", before="copy", after=str(half["budget"]),
                        status="executed")
+        st.pop("half")
+        la._save_state(sp, st)
     report["adset"]["id"] = adset_id
     for c in ready:
         rs = st["rows"].setdefault(str(c["row"]), {})
@@ -450,6 +485,9 @@ def run(reg, client: str | None = None, month: str | None = None, execute: bool 
             c["result"] = f"falló: {str(exc)[:200]}"
             log.append(**base, entity_type="ad", entity_id="", entity_name=c["name"], action="boost_create_ad",
                        field="status", before="", after="", status="failed", error=str(exc)[:300])
+            if isinstance(exc, LaunchStopped):
+                report["questions"].append(str(exc).removeprefix("[Meta] "))
+                break
             if isinstance(exc, RateLimitError) or la.DEV_MODE_RX.search(str(exc)):
                 report["questions"].append("Meta frenó la corrida (límite de llamadas o app en desarrollo): paré. "
                                            "Lo hecho quedó guardado; reintenta y Vacho sigue donde quedó.")
@@ -457,6 +495,14 @@ def run(reg, client: str | None = None, month: str | None = None, execute: bool 
     report["questions"].append("Revisa los previews y prende el conjunto y los anuncios en Ads Manager (Vacho no "
                                "activa nada).")
     return la._save_report(reg, s, report)
+
+
+def _currency(meta, s) -> str:
+    """Never guessed: a wrong one puts budgets 100 times too high in currencies without cents."""
+    code = (meta.get(s.meta_account, {"fields": "currency"}) or {}).get("currency")
+    if not code:
+        raise APIError("No pude leer la moneda de la cuenta: no pongo presupuestos a ciegas.", platform="Meta")
+    return str(code)
 
 
 class _Create(Exception):
@@ -511,6 +557,10 @@ def _per_post(reg, s, meta, report: dict, month: str, execute: bool, reason: str
     ready = [c for c in ready if c["ready"]]
     new_sets = [c for c in ready if not c["adset_existing"]]
     per = round(daily_budget / len(new_sets), 2) if daily_budget and new_sets else None
+    cut, still = st.get("split") or {}, {c["row"] for c in new_sets}
+    resumed = bool(per and cut.get("total") == daily_budget and still <= set(cut["rows"]))
+    if resumed:
+        per = cut["each"]  # the rest of a run that was cut: the same share, or the total would grow
     report["adset"] = {"mode": "per_post", "copy_from": {"id": src["id"], "name": src["name"]},
                        "template": template, "new_adsets": len(new_sets), "daily_budget_each": per,
                        "daily_budget_total": daily_budget}
@@ -535,27 +585,45 @@ def _per_post(reg, s, meta, report: dict, month: str, execute: bool, reason: str
                                  "reparte entre los conjuntos).", platform="Meta")
     if not execute or not ready:
         return la._save_report(reg, s, report)
+    if per and not resumed:
+        st["split"] = {"total": daily_budget, "each": per, "rows": sorted(still)}
+        la._save_state(sp, st)
 
     log = Changelog(reg.configs.root / s.changelog_path, tz)
     base = dict(client=s.client, platform="meta", reason=reason.strip())
-    currency = (meta.get(s.meta_account, {"fields": "currency"}) or {}).get("currency", "USD") if per else None
+    owed = any((st["rows"].get(str(c["row"])) or {}).get(k) for c in ready for k in ("half", "asked"))
+    currency = None
+    if per or owed:
+        currency = _currency(meta, s)
     y, m = int(month[:4]), int(month[5:7])
     for c in ready:
         rs = st["rows"].setdefault(str(c["row"]), {})
         try:
             adset_id = rs.get("adset") or c["adset_existing"]
+            if not adset_id and rs.get("asked"):
+                adset_id = la.lost_copy(meta, s.meta_account, rs["asked"],
+                                        {str(x.get("adset")) for x in st["rows"].values()})
+                if adset_id:
+                    rs.update(adset=adset_id, half={"name": rs["asked"]["name"], "budget": rs["asked"]["budget"]})
+                rs.pop("asked")
+                la._save_state(sp, st)
             if not adset_id:
                 start = la._tz_iso(date.today(), tz, end=False)
                 end = la._tz_iso(la.parse_date(c["end"]) or date(y, m, 28), tz, end=True)
+                rs["asked"] = {**la.asked_copy(src["id"], c["adset_name"]), "budget": per}
+                la._save_state(sp, st)
                 try:
                     if lifetime:
                         raise _Create()
                     adset_id = meta.copy_adset(src["id"], start, end)
-                    rs["adset"] = adset_id
+                    rs.update(adset=adset_id, half={"name": c["adset_name"], "budget": per})
+                    rs.pop("asked")
                     la._save_state(sp, st)
-                    meta.rename(adset_id, c["adset_name"])
                 except (VachoError, _Create) as exc:
-                    if rs.get("adset") or (not isinstance(exc, _Create) and not la.must_recreate(exc)):
+                    if not isinstance(exc, _Create) and not la.must_recreate(exc):
+                        if not may_have_landed(exc):
+                            rs.pop("asked", None)
+                            la._save_state(sp, st)
                         raise
                     cfg = meta.get(src["id"], {"fields": la.LaunchClient.RECREATE_FIELDS}) or {}
                     if str(cfg.get("account_id", "")) != s.meta_account.removeprefix("act_"):
@@ -565,13 +633,17 @@ def _per_post(reg, s, meta, report: dict, month: str, execute: bool, reason: str
                                                       brief_mod.to_minor(per, currency) if per else None,
                                                       la._new_attribution(cfg.get("attribution_spec")))
                     rs["adset"], rs["budget_set"] = adset_id, bool(per)
+                    rs.pop("asked", None)
                     la._save_state(sp, st)
                 log.append(**base, entity_type="adset", entity_id=adset_id, entity_name=c["adset_name"],
                            action="boost_copy_adset", field="copy", before=src["id"], after="PAUSED",
                            status="executed")
-            if per and not rs.get("budget_set") and not c["adset_existing"]:
-                meta.set_copy_budget(adset_id, brief_mod.to_minor(per, currency))
-                rs["budget_set"] = True
+            if rs.get("half"):  # a fresh copy, or one left half done by a stop: name and budget
+                meta.rename(adset_id, rs["half"]["name"])
+                if rs["half"]["budget"]:
+                    meta.set_copy_budget(adset_id, brief_mod.to_minor(rs["half"]["budget"], currency))
+                    rs["budget_set"] = True
+                rs.pop("half")
                 la._save_state(sp, st)
             c["adset_id"] = adset_id
             if not rs.get("creative_id"):
@@ -595,6 +667,9 @@ def _per_post(reg, s, meta, report: dict, month: str, execute: bool, reason: str
             c["result"] = f"falló: {str(exc)[:200]}"
             log.append(**base, entity_type="ad", entity_id="", entity_name=c["name"], action="boost_create_ad",
                        field="status", before="", after="", status="failed", error=str(exc)[:300])
+            if isinstance(exc, LaunchStopped):
+                report["questions"].append(str(exc).removeprefix("[Meta] "))
+                break
             if isinstance(exc, RateLimitError) or la.DEV_MODE_RX.search(str(exc)):
                 report["questions"].append("Meta frenó la corrida: paré. Lo hecho quedó guardado; reintenta y Vacho "
                                            "sigue donde quedó.")

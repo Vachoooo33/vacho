@@ -6,9 +6,9 @@ import time
 
 import pytest
 
-from .test_launch import FakeGoogle, FakeMeta, Resp, home, reg, sheet  # noqa: F401 - `home` is a fixture
+from .test_launch import BriefMeta, FakeGoogle, FakeMeta, Resp, home, reg, sheet  # noqa: F401 - `home` is a fixture
 from vacho import copy_rules, launch as la, launch_access, launch_compare, launch_guard as lg
-from vacho.errors import APIError, GuardrailError, InputError, RateLimitError
+from vacho.errors import APIError, ConfigError, GuardrailError, InputError, RateLimitError
 
 GO = dict(execute=True, confirm=True, reason="enero")
 DEV = {"error": {"message": "La publicación se creó con una app en modo de desarrollo", "code": 100, "error_subcode": 1885183}}
@@ -109,6 +109,127 @@ def test_stop_in_the_middle_saves_and_resumes(home):
     assert [c[1] for c in m.calls if c[0] == "ad"] == ["Progreso"] and len(again["created"]) == 2
 
 
+def test_cut_right_after_copying_finishes_name_and_budget(home, monkeypatch):
+    """The copied ad set must not stay with last month's budget when the run is cut before setting it."""
+    from datetime import date
+    from vacho import brief, portal_plan
+    monkeypatch.setattr(portal_plan, "current",
+                        lambda reg, client, month: ({"total": 15000, "platforms": {"meta": 11000}}, None))
+    brief.save(reg(home), "cd", "2026-12", {"mode": "copy", "source_adset_id": "600", "adset_name": "DIC | Wave15",
+                                            "daily_budget": 300, "previous": "pause"}, meta=BriefMeta(),
+               today=date(2026, 12, 12))
+
+    class Cut(BriefMeta):
+        def rename(self, oid, name):
+            raise KeyboardInterrupt
+    with pytest.raises(KeyboardInterrupt):
+        la.run(reg(home), "cd", "2026-12", google=FakeGoogle(sheet()), meta=Cut(), **GO)
+    m = BriefMeta()
+    r = la.run(reg(home), "cd", "2026-12", google=FakeGoogle(sheet()), meta=m, **GO)
+    assert ("rename", "600", "DIC | Wave15") in m.calls and ("budget", "600", 30000) in m.calls and r["created"]
+    assert not any(c[0] == "copy" for c in m.calls)
+    st = json.loads(la.state_path(home, "cd", "2026-12").read_text())
+    assert "setup" not in st and st["budget_set"]
+
+
+def _brief(home, monkeypatch):
+    from datetime import date
+    from vacho import brief, portal_plan
+    monkeypatch.setattr(portal_plan, "current",
+                        lambda reg, client, month: ({"total": 15000, "platforms": {"meta": 11000}}, None))
+    brief.save(reg(home), "cd", "2026-12", {"mode": "copy", "source_adset_id": "600", "adset_name": "DIC | Wave15",
+                                            "daily_budget": 300, "previous": "pause"}, meta=BriefMeta(),
+               today=date(2026, 12, 12))
+
+
+def test_a_budget_meta_refused_once_is_finished_later(home, monkeypatch):
+    """The ads were created; with nothing left to create, the next run still fixes the budget."""
+    _brief(home, monkeypatch)
+
+    class Refused(BriefMeta):
+        def set_copy_budget(self, adset_id, minor):
+            raise APIError("unexpected", platform="Meta")
+    r = la.run(reg(home), "cd", "2026-12", google=FakeGoogle(sheet()), meta=Refused(), **GO)
+    assert r["created"] and any("presupuesto del mes pasado" in q for q in r["questions"])
+    m = BriefMeta()
+    m.existing |= {"Demo producto", "Progreso"}
+    la.run(reg(home), "cd", "2026-12", google=FakeGoogle(sheet()), meta=m, **GO)
+    assert [c for c in m.calls if c[0] in ("copy", "ad", "budget")] == [("budget", "600", 30000)]
+    assert "setup" not in json.loads(la.state_path(home, "cd", "2026-12").read_text())
+
+
+def test_a_copy_whose_answer_was_lost_is_found_not_repeated(home, monkeypatch):
+    from datetime import datetime, timezone
+    from vacho.errors import LostAnswer
+    _brief(home, monkeypatch)
+    born = [{"id": "6999", "name": "Hecho a mano", "source_adset_id": "600", "status": "ACTIVE",
+             "created_time": "2099-01-01T00:00:00+0000"}]  # someone's own duplicate, already on
+
+    class Lost(BriefMeta):
+        def __init__(self, lose=False):
+            super().__init__()
+            self.lose, real = lose, self.read.get_all
+            self.read.get_all = lambda path, params: born if "source_adset_id" in str(params.get("fields")) else \
+                real(path, params)
+
+        def copy_adset(self, adset_id, start, end):
+            self.calls.append(("copy", adset_id))
+            born.append({"id": "7001", "name": "Noviembre - Copia", "source_adset_id": adset_id,
+                         "created_time": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S+0000")})
+            raise LostAnswer("timeout", platform="Meta")
+    with pytest.raises(APIError):
+        la.run(reg(home), "cd", "2026-12", google=FakeGoogle(sheet()), meta=Lost(), **GO)
+    m = Lost()
+    r = la.run(reg(home), "cd", "2026-12", google=FakeGoogle(sheet()), meta=m, **GO)
+    assert len(born) == 2 and r["created"] and ("budget", "7001", 30000) in m.calls
+    assert ("rename", "7001", "DIC | Wave15") in m.calls
+
+
+def test_a_stop_given_while_reading_the_tracker_counts(home, monkeypatch):
+    made = []
+
+    class Client(FakeMeta):
+        def __init__(self, *a, stop_file=None, **k):
+            super().__init__()
+            self.started, self.stop_file = time.time() + 60, stop_file
+            made.append(self)
+    monkeypatch.setattr(la, "LaunchClient", Client)
+    before = time.time()
+    la.run(reg(home), "cd", "2026-12", google=FakeGoogle(sheet()), **GO)
+    assert before - 1 <= made[0].started <= time.time() and made[0].stop_file == lg.stop_path(home)
+
+
+def test_a_damaged_state_is_never_taken_as_nothing_done(home):
+    p = la.state_path(home, "cd", "2026-12")
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text('{"adset": "600", "ro')
+    m = FakeMeta()
+    with pytest.raises(ConfigError, match="dañado"):
+        la.run(reg(home), "cd", "2026-12", google=FakeGoogle(sheet()), meta=m, **GO)
+    assert not m.calls
+
+
+def test_two_runs_starting_together_only_one_goes(tmp_path):
+    import threading
+    go, got = threading.Barrier(6), []
+
+    def one():
+        go.wait()
+        try:
+            with lg.only_one(tmp_path, "cd", "x"):
+                got.append("in")
+                done.wait(5)
+        except GuardrailError:
+            got.append("no")
+            if got.count("no") == 5:
+                done.set()
+    done = threading.Event()
+    runs = [threading.Thread(target=one) for _ in range(6)]
+    [t.start() for t in runs]
+    [t.join() for t in runs]
+    assert sorted(got) == ["in"] + ["no"] * 5
+
+
 def test_only_one_launch_at_a_time(tmp_path):
     with lg.only_one(tmp_path, "cd", "lanzamiento"):
         assert lg.running(tmp_path)[0]["client"] == "cd"
@@ -154,9 +275,13 @@ def test_access_page_in_another_portfolio(home):
     page = next(c for c in out["checks"] if c["check"] == "página")
     assert not out["ready"] and "otro portafolio" in page["steps"][0] and "Assign partners" in page["steps"][1]
     assert page["link"].startswith("https://business.facebook.com/settings/")
+    out = launch_access.check(reg(home), "cd", client(Graph(data)))  # Meta takes the whole test ad: its list was short
+    page = next(c for c in out["checks"] if c["check"] == "página")
+    assert out["ready"] and page["status"] == "ok" and "anuncio de prueba" in page["msg"] and "steps" not in page
     data["act_868/promote_pages"] = {"data": [{"id": "111"}]}  # the account sees it: only the user's access is missing
+    data["act_868/adsets"] = {"data": []}  # and there is no ad set to test a whole ad with
     page = next(c for c in launch_access.check(reg(home), "cd", client(Graph(data)))["checks"] if c["check"] == "página")
-    assert page["status"] == "error" and "System users" in page["steps"][0]
+    assert page["status"] == "warn" and "System users" in page["steps"][0]
 
 
 def test_access_app_in_development(home):

@@ -4,8 +4,8 @@ On Windows, closing the window or cancelling the task that started a launch can 
 creating ads after the user thought it had stopped. So stopping does not depend on killing anything:
 - `launch/PARAR` is the stop order. Every write of LaunchClient looks at it first, and a run that began before the order
   ends there, with what it did saved. Later runs ignore it, so nobody has to clean it up.
-- `launch/<client>/EN_CURSO.json` says a launch is alive: a background thread refreshes it every few seconds and dies
-  with the process. A second launch of the same client refuses to start while it beats.
+- `launch/<client>/CANDADO` lets one launch in per client; the system frees it if the process dies. EN_CURSO.json next
+  to it says what is running and since when (a background thread refreshes it every few seconds).
 """
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .errors import GuardrailError
+from .files import Taken, locked, write_json
 
 BEAT, STALE = 10.0, 45.0  # seconds
 
@@ -53,23 +54,28 @@ def running(root: Path) -> list[dict]:
 
 
 def _write(path: Path, data: dict) -> None:
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
     try:
-        os.replace(tmp, path)
-    except OSError:  # Windows: someone is reading it right now; the next beat writes it
+        write_json(path, data)
+    except OSError:  # it only informs: the next beat writes it
         pass
 
 
 @contextmanager
 def only_one(root: Path, client: str, what: str):
     path = Path(root) / "launch" / client / "EN_CURSO.json"
-    other = _alive(path)
-    if other:
-        raise GuardrailError(f"Ya hay un trabajo en marcha para '{client}' ({other.get('what')}, desde las "
-                             f"{other.get('since')}): espera a que termine, o páralo con launch_stop "
-                             "(en la terminal: vacho lanzar --parar).", platform="Meta")
-    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with locked(path.with_name("CANDADO"), wait=1):
+            with _beating(path, client, what):
+                yield
+    except Taken as exc:
+        other = _alive(path) or {}
+        raise GuardrailError(f"Ya hay un trabajo en marcha para '{client}' ({other.get('what', 'lanzamiento')}, desde las "
+                             f"{other.get('since', '?')}): espera a que termine, o páralo con launch_stop "
+                             "(en la terminal: vacho lanzar --parar).", platform="Meta") from exc
+
+
+@contextmanager
+def _beating(path: Path, client: str, what: str):
     me = {"client": client, "what": what, "pid": os.getpid(), "since": datetime.now().strftime("%H:%M")}
     done = threading.Event()
 

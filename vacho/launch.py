@@ -32,7 +32,7 @@ import re
 import time
 import unicodedata
 from calendar import monthrange
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
 from zoneinfo import ZoneInfo
@@ -40,7 +40,10 @@ from zoneinfo import ZoneInfo
 import requests
 from collections import Counter
 
-from .errors import APIError, ConfigError, GuardrailError, InputError, RateLimitError, VachoError
+from .dates import meta_time
+from .errors import (APIError, ConfigError, GuardrailError, InputError, LostAnswer, RateLimitError, VachoError,
+                     may_have_landed)
+from .files import read_json, write_json
 from .launch_guard import LaunchStopped, check_stop, only_one, stop_path
 
 MONTHS_ES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto",
@@ -622,8 +625,8 @@ class LaunchClient:
             try:
                 resp = self.http.post(url, data={**body, **self.auth}, files=files, timeout=timeout)
             except requests.RequestException as exc:
-                raise APIError(f"Network error during a write (state unknown; run again, Vacho resumes): {exc}",
-                               platform="Meta") from exc
+                raise LostAnswer(f"Network error during a write (state unknown; run again, Vacho resumes): {exc}",
+                                 platform="Meta") from exc
             use = usage(resp)
             self.usage_pct = use["pct"]
             if resp.status_code < 400:
@@ -640,7 +643,7 @@ class LaunchClient:
                                                  "start_time": start, "end_time": end})
         new = str(out.get("copied_adset_id") or "")
         if not new.isdigit():
-            raise APIError(f"Meta did not return the copied ad set: {str(out)[:200]}", platform="Meta")
+            raise LostAnswer(f"Meta did not return the copied ad set: {str(out)[:200]}", platform="Meta")
         return new
 
     RECREATE_FIELDS = ("campaign_id,billing_event,optimization_goal,bid_strategy,bid_amount,bid_constraints,"
@@ -872,12 +875,61 @@ def state_path(root: Path, client: str, month: str, line: int | None = None) -> 
 
 
 def _load_state(p: Path) -> dict:
-    return json.loads(p.read_text(encoding="utf-8")) if p.exists() else {"adset": None, "rows": {}}
+    return read_json(p, {"adset": None, "rows": {}})
+
+
+def asked_copy(source: str, name: str) -> dict:
+    """Noted before asking Meta for an ad set: if its answer is lost, lost_copy finds it instead of making another."""
+    return {"source": str(source), "name": name, "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+
+
+def lost_copy(meta, account: str, mark: dict | None, known=()) -> str | None:
+    """The ad set an earlier run asked for and never heard back about, or None. If Meta does not answer, it raises:
+    copying again without looking could leave two."""
+    if not mark:
+        return None
+    since = meta_time(mark["at"]) - timedelta(minutes=5)  # the two clocks may not agree
+    for a in meta.read.get_all(f"{account}/adsets", {
+            "fields": "id,name,status,source_adset_id,created_time", "limit": 500}):
+        born = meta_time(a.get("created_time"))
+        # Vacho makes them paused: one that is on was made by someone else
+        if born and born >= since and str(a["id"]) not in known and a.get("status", "PAUSED") == "PAUSED" and \
+                (str(a.get("source_adset_id") or "") == mark["source"] or a.get("name") == mark["name"]):
+            return str(a["id"])
+    return None
 
 
 def _save_state(p: Path, st: dict) -> None:
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps(st, ensure_ascii=False, indent=2), encoding="utf-8")
+    write_json(p, st, indent=2)
+
+
+def _finish_setup(meta, st: dict, sp: Path, brief: dict | None, report: dict, log, base: dict) -> None:
+    """Name and budget of the ad set this month's launch made. Whatever is missing stays noted in the state (`setup`),
+    and the next run does it: a copy must never stay with last month's budget without anyone knowing."""
+    from . import brief as brief_mod
+    if not st.get("setup"):
+        return
+    name = report["adset"]["new_name"] = st["setup"]["name"]
+    try:
+        if not st["setup"].get("named"):
+            meta.rename(st["adset"], name)
+            st["setup"]["named"] = True
+            _save_state(sp, st)
+        if brief and brief.get("daily_budget") and brief.get("mode") == "copy" and not st.get("budget_set"):
+            meta.set_copy_budget(st["adset"], brief_mod.to_minor(brief["daily_budget"], brief.get("currency", "USD")))
+            st["budget_set"] = True
+            log.append(**base, entity_type="adset", entity_id=st["adset"], entity_name=name, action="launch_set_budget",
+                       field="daily_budget", before="copy", after=str(brief["daily_budget"]), status="executed")
+    except LaunchStopped:
+        raise
+    except VachoError as exc:
+        report["questions"].append(
+            f"No pude terminar de armar el conjunto «{name}» ({str(exc)[:160]}): está en pausa, pero puede tener el nombre o "
+            "el presupuesto del mes pasado. Vuelve a correr el lanzamiento para terminarlo, o revísalo en Ads Manager "
+            "antes de prender.")
+        return
+    st.pop("setup")
+    _save_state(sp, st)
 
 
 def _existing_ads(meta, account: str) -> set[str]:
@@ -1095,7 +1147,7 @@ def run(reg, client: str | None = None, month: str | None = None, execute: bool 
         target_adset_id: str | None = None, new_adset: bool = False, line: int | None = None,
         rehearse: bool = False) -> dict:
     """See _run. Executing runs one at a time per client, and can be stopped (launch_guard, 0.61)."""
-    how = dict(google=google, meta=meta, tab=tab, source_adset_id=source_adset_id, adset_name=adset_name,
+    how = dict(started=time.time(), google=google, meta=meta, tab=tab, source_adset_id=source_adset_id, adset_name=adset_name,
                target_adset_id=target_adset_id, new_adset=new_adset, line=line, rehearse=rehearse)
     if not execute:
         return _run(reg, client, month, False, confirm, reason, **how)
@@ -1106,7 +1158,7 @@ def run(reg, client: str | None = None, month: str | None = None, execute: bool 
 def _run(reg, client: str | None, month: str | None, execute: bool, confirm: bool, reason: str, google=None,
          meta=None, tab: str | None = None, source_adset_id: str | None = None, adset_name: str | None = None,
          target_adset_id: str | None = None, new_adset: bool = False, line: int | None = None,
-         rehearse: bool = False) -> dict:
+         rehearse: bool = False, started: float | None = None) -> dict:
     """source_adset_id: copy this ad set instead of guessing last month's by name. adset_name: name for
     the copy. target_adset_id: put the ads in this existing ad set (no copy). Both must be in the
     client's ad account. new_adset: do not reuse this month's ad set when it sends to another WhatsApp
@@ -1159,6 +1211,7 @@ def _run(reg, client: str | None, month: str | None, execute: bool, confirm: boo
     if meta is None and s.meta_write_access_token and s.meta_ad_account_id:
         meta = LaunchClient(s.meta_write_access_token, s.meta_app_secret, s.meta_api_version, s.meta_account,
                             stop_file=stop_path(reg.configs.root))
+        meta.started = started or meta.started  # a stop given while the tracker was being read counts too
     if meta is not None:
         try:
             existing = _existing_ads(meta, s.meta_account)
@@ -1312,6 +1365,14 @@ def _run(reg, client: str | None, month: str | None, execute: bool, confirm: boo
         if rehearse and ready and s.meta_page_id:
             from .launch_rehearsal import rehearse as rehearsal
             report["rehearsal"] = rehearsal(s, meta, report, ready, brief, creative_of)
+    if execute and meta is not None and not ready:  # nothing to create, but the ad set may be half set up
+        sp = state_path(reg.configs.root, s.client, month, line)
+        st = _load_state(sp)
+        if st.get("setup"):
+            from .writes.changelog import Changelog
+            report["adset"] = {**(a or {}), "id": st["adset"]}
+            _finish_setup(meta, st, sp, brief, report, Changelog(reg.configs.root / s.changelog_path, tz),
+                          dict(client=s.client, platform="meta", reason=reason.strip()))
     if not execute or not ready or not a or not (a["existing"] or (a["copy_from"] and a["new_name"])):
         return _save_report(reg, s, report)
 
@@ -1324,10 +1385,16 @@ def _run(reg, client: str | None, month: str | None, execute: bool, confirm: boo
     old = report.get("adset_replaced")
     if old and st.get("adset") == old["id"]:
         st.setdefault("replaced", []).append(old["id"])
-        for k in ("adset", "budget_set", "whatsapp_set"):
+        for k in ("adset", "budget_set", "whatsapp_set", "setup"):
             st.pop(k, None)
         _save_state(sp, st)
     adset_id = st.get("adset") or (report["adset"]["existing"] or {}).get("id")
+    if not adset_id and st.get("asked"):
+        adset_id = lost_copy(meta, s.meta_account, st["asked"])
+        if adset_id:
+            st.update(adset=adset_id, setup={"name": st["asked"]["name"]})
+        st.pop("asked")
+        _save_state(sp, st)
     if not adset_id:
         src = report["adset"]["copy_from"]
         st["source"] = src["id"]  # so the new month can be compared with the one it came from
@@ -1367,6 +1434,8 @@ def _run(reg, client: str | None, month: str | None, execute: bool, confirm: boo
             return new
 
         try:
+            st["asked"] = asked_copy(src["id"], report["adset"]["new_name"])
+            _save_state(sp, st)
             src_wa = _adset_wa(meta, src["id"]) if want_wa else None
             if want_wa and _wa(src_wa) != _wa(want_wa):
                 adset_id = recreate(f"WhatsApp: el origen manda al {src_wa or 'número de la página'}, el brief "
@@ -1387,13 +1456,19 @@ def _run(reg, client: str | None, month: str | None, execute: bool, confirm: boo
                                         if ATTRIBUTION_RX.search(str(exc)) else
                                         "Meta no aceptó copiar el conjunto por un ajuste viejo de su audiencia: lo recreé "
                                         "igual, sin ese ajuste. Revísalo en Ads Manager antes de prender.")
-            st["adset"] = adset_id  # saved before the rename: a re-run never copies twice
+            # saved before the rename: a re-run never copies twice, and finishes what was left (name and budget)
+            st.update(adset=adset_id, setup={"name": report["adset"]["new_name"],
+                                             "named": bool(report["adset"].get("recreated"))})
+            st.pop("asked", None)
             _save_state(sp, st)
-            if not report["adset"].get("recreated"):
-                meta.rename(adset_id, report["adset"]["new_name"])
         except LaunchStopped:
+            st.pop("asked", None)  # the order is obeyed before asking Meta for anything
+            _save_state(sp, st)
             raise
         except Exception as exc:
+            if not may_have_landed(exc):
+                st.pop("asked", None)
+                _save_state(sp, st)
             log.append(**base, entity_type="adset", entity_id=src["id"], entity_name=src["name"],
                        action="launch_copy_adset", field="copy", before="", after="", status="failed",
                        error=str(exc)[:300])
@@ -1410,18 +1485,7 @@ def _run(reg, client: str | None, month: str | None, execute: bool, confirm: boo
     st["adset"] = adset_id
     _save_state(sp, st)
     report["adset"]["id"] = adset_id
-    if brief and brief.get("daily_budget") and brief.get("mode") == "copy" and not st.get("budget_set") \
-            and not report["adset"].get("existing"):
-        try:
-            meta.set_copy_budget(adset_id, brief_mod.to_minor(brief["daily_budget"], brief.get("currency", "USD")))
-            st["budget_set"] = True
-            _save_state(sp, st)
-            log.append(**base, entity_type="adset", entity_id=adset_id, entity_name=report["adset"]["new_name"],
-                       action="launch_set_budget", field="daily_budget", before="copy",
-                       after=str(brief["daily_budget"]), status="executed")
-        except VachoError as exc:
-            report["questions"].append(f"No pude poner el presupuesto del brief ({str(exc)[:160]}): revísalo "
-                                       "en Ads Manager antes de prender.")
+    _finish_setup(meta, st, sp, brief, report, log, base)
 
     files = reg.configs.root / "launch" / s.client / month / "files"
     cells: dict[str, str] = {}

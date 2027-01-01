@@ -16,11 +16,13 @@ import copy
 import hashlib
 import json
 import re
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from .errors import GuardrailError, InputError, RateLimitError, VachoError
+from .files import read_json, write_json
 
 AD_FIELDS = ("id,name,account_id,adset_id,effective_status,creative{id,name,object_story_spec,asset_feed_spec,"
              "degrees_of_freedom_spec}")
@@ -116,10 +118,27 @@ def _read_ads(meta, ids: list[str]) -> dict[str, dict]:
     return out
 
 
+def _landed(meta, adset_id: str, creative_id: str) -> str | None:
+    """The ad that already carries this creative, when an earlier run asked for it and never heard back."""
+    rows = meta.read.get_all(f"{adset_id}/ads", {"fields": "id,creative{id}", "limit": 200})
+    return next((str(a["id"]) for a in rows if str((a.get("creative") or {}).get("id")) == str(creative_id)), None)
+
+
 def run(reg, client: str | None, items: list[dict], mode: str = "version", execute: bool = False,
         confirm: bool = False, reason: str = "", meta=None) -> dict:
+    """See _run. Executing takes the client's lock before reading what was done: two runs never make the same ad."""
+    from .launch_guard import only_one
+    started = time.time()
+    if not execute:
+        return _run(reg, client, items, mode, False, confirm, reason, meta, started)
+    with only_one(reg.configs.root, reg.settings(client).client, "cambio de textos"):
+        return _run(reg, client, items, mode, True, confirm, reason, meta, started)
+
+
+def _run(reg, client: str | None, items: list[dict], mode: str, execute: bool, confirm: bool, reason: str, meta,
+         started: float) -> dict:
     from . import copy_rules, launch as la
-    from .launch_guard import LaunchStopped, only_one, stop_path
+    from .launch_guard import LaunchStopped, stop_path
     from .writes.changelog import Changelog
     s = reg.settings(client)
     s.require_meta_writes()
@@ -140,11 +159,13 @@ def run(reg, client: str | None, items: list[dict], mode: str = "version", execu
     ids = [str(it["ad_id"]) for it in items]
     if len(set(ids)) != len(ids):
         raise InputError("The same ad is twice in the list.")
-    meta = meta or la.LaunchClient(s.meta_write_access_token, s.meta_app_secret, s.meta_api_version,
-                                   s.meta_account, stop_file=stop_path(reg.configs.root))
+    if meta is None:
+        meta = la.LaunchClient(s.meta_write_access_token, s.meta_app_secret, s.meta_api_version, s.meta_account,
+                               stop_file=stop_path(reg.configs.root))
+        meta.started = started
     acc, rules = s.meta_account.removeprefix("act_"), copy_rules.load(reg.configs.root, s.client)
     dp = _done_path(reg.configs.root, s.client)
-    saved = json.loads(dp.read_text(encoding="utf-8")) if dp.exists() else {}
+    saved = read_json(dp, {})
     ads, plan = _read_ads(meta, ids), []
     for it in items:
         ad_id = str(it["ad_id"])
@@ -193,43 +214,45 @@ def run(reg, client: str | None, items: list[dict], mode: str = "version", execu
 
         def keep(p: dict, **what) -> None:
             saved[p["_key"]] = {**saved.get(p["_key"], {}), **what, "at": datetime.now().isoformat(timespec="seconds")}
-            dp.parent.mkdir(parents=True, exist_ok=True)
-            dp.write_text(json.dumps(saved, ensure_ascii=False, indent=1), encoding="utf-8")
-        with only_one(reg.configs.root, s.client, "cambio de textos"):
-            for p in todo:
-                try:
-                    cid = (saved.get(p["_key"]) or {}).get("creative_id")
-                    if not cid:
-                        cid = meta.create_creative(p["_params"])
-                        keep(p, creative_id=cid)
-                    if mode == "version":
+            write_json(dp, saved)
+        for p in todo:
+            try:
+                cid = (saved.get(p["_key"]) or {}).get("creative_id")
+                if not cid:
+                    cid = meta.create_creative(p["_params"])
+                    keep(p, creative_id=cid)
+                if mode == "version":
+                    new_id = _landed(meta, p["adset_id"], cid) if (saved.get(p["_key"]) or {}).get("asked") else None
+                    if not new_id:
+                        keep(p, asked=True)
                         new_id = meta.create_ad(p["new_ad_name"], p["adset_id"], cid)
-                        keep(p, ad_id=new_id)
-                        p["result"] = {"new_ad_id": new_id, "status": "PAUSED"}
-                        action, entity = "new_ad_version", new_id
-                    else:
-                        meta.swap_creative(p["ad_id"], cid)
-                        p["result"] = {"creative_id": cid}
-                        action, entity = "swap_creative", p["ad_id"]
-                    report["done"] += 1
-                    log.append(client=s.client, platform="meta", reason=reason.strip(), entity_type="ad",
-                               entity_id=entity, entity_name=p["new_ad_name"], action=action, field="creative",
-                               before=(p["ad_id"] if mode == "version" else ""), after=cid, status="executed")
-                except LaunchStopped as exc:
-                    report["stopped"] = str(exc).removeprefix("[Meta] ")
+                    keep(p, ad_id=new_id)
+                    p["result"] = {"new_ad_id": new_id, "status": "PAUSED"}
+                    action, entity = "new_ad_version", new_id
+                else:
+                    meta.swap_creative(p["ad_id"], cid)
+                    p["result"] = {"creative_id": cid}
+                    action, entity = "swap_creative", p["ad_id"]
+                report["done"] += 1
+                log.append(client=s.client, platform="meta", reason=reason.strip(), entity_type="ad",
+                           entity_id=entity, entity_name=p["new_ad_name"], action=action, field="creative",
+                           before=(p["ad_id"] if mode == "version" else ""), after=cid, status="executed")
+            except LaunchStopped as exc:
+                report["stopped"] = str(exc).removeprefix("[Meta] ")
+                break
+            except VachoError as exc:
+                p["result"] = f"falló: {str(exc)[:200]}"
+                if la.DEV_MODE_RX.search(str(exc)) and p["_key"] in saved:
+                    saved[p["_key"]].pop("asked", None)
+                    saved[p["_key"]].pop("creative_id", None)  # made with the app in development: unusable
+                    keep(p)
+                log.append(client=s.client, platform="meta", reason=reason.strip(), entity_type="ad",
+                           entity_id=p["ad_id"], entity_name=p["name"] or "", action=f"{mode}_ad", field="creative",
+                           before="", after="", status="failed", error=str(exc)[:300])
+                if isinstance(exc, RateLimitError):
+                    report["stopped"] = ("Meta limitó las llamadas de la cuenta: paré. Corre la misma lista en 15–30 "
+                                         "minutos y solo hago las que faltan.")
                     break
-                except VachoError as exc:
-                    p["result"] = f"falló: {str(exc)[:200]}"
-                    if la.DEV_MODE_RX.search(str(exc)) and p["_key"] in saved:
-                        saved[p["_key"]].pop("creative_id", None)  # made with the app in development: unusable
-                        keep(p)
-                    log.append(client=s.client, platform="meta", reason=reason.strip(), entity_type="ad",
-                               entity_id=p["ad_id"], entity_name=p["name"] or "", action=f"{mode}_ad", field="creative",
-                               before="", after="", status="failed", error=str(exc)[:300])
-                    if isinstance(exc, RateLimitError):
-                        report["stopped"] = ("Meta limitó las llamadas de la cuenta: paré. Corre la misma lista en 15–30 "
-                                             "minutos y solo hago las que faltan.")
-                        break
         report["pending"] = len(todo) - report["done"]
     for p in plan:
         p.pop("_params", None)

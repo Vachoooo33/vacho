@@ -275,7 +275,7 @@ Para backfills grandes usa la terminal: desde Claude, un sync de 180 días a niv
 vacho schedule install --at 07:00
 ```
 
-Corre desde tu carpeta de Vacho y sincroniza todos los clientes cada día. En Windows crea la tarea "Vacho sync" en el Programador de tareas: corre a esa hora, despierta la PC si está suspendida (no si está apagada) y además corre 10 minutos después de iniciar sesión, por si se perdió la hora (desde 0.47.2). Free Roam corre una sola vez al día por cliente desde la tarea, y avisa los días del mes en que no corrió. En Mac y Linux agrega una línea de cron. Cada corrida deja una línea en `data/logs/sync.log`, con estados y conteos, nunca credenciales. `vacho schedule show` muestra lo que se instalaría y `vacho schedule remove` lo quita. `vacho update` la vuelve a apuntar a la copia nueva y conserva su hora.
+Corre desde tu carpeta de Vacho y sincroniza todos los clientes cada día. En Windows crea la tarea "Vacho sync" en el Programador de tareas: corre a esa hora, despierta la PC si está suspendida (no si está apagada) y además corre 10 minutos después de iniciar sesión, por si se perdió la hora (desde 0.47.2). Free Roam corre una sola vez al día por cliente desde la tarea, y avisa los días del mes en que no corrió. En Mac y Linux agrega una línea de cron. Cada corrida deja una línea en `data/logs/sync.log`, con estados y conteos, nunca credenciales. `vacho schedule show` muestra lo que se instalaría y `vacho schedule remove` lo quita, junto con los relojes de los cambios programados (te dice si quedó alguno pendiente). `vacho update` la vuelve a apuntar a la copia nueva y conserva su hora.
 
 Ojo con Google: mientras la app OAuth esté en modo *Testing*, el refresh token vence a los 7 días y el sync de Google Ads se cae. Publica la app (pásala a producción). Mientras Google no la verifique, al autorizar puede aparecer la pantalla de "app no verificada", que puedes aceptar para tus propias cuentas.
 
@@ -432,14 +432,16 @@ Vienen **apagadas**. Para activarlas:
 | Bajar: sin límite (0.61) | Una baja se aplica entera al momento. Volver a subir sí cuenta contra el límite del día. |
 | Pasar el +20% (0.61) | Solo con tu «sí» a ese monto exacto. Antes ves el riesgo: medio hasta +50%, alto desde ahí (pide un segundo «sí»). Nunca pasa el plan aprobado del mes, y ningún proceso automático puede usarlo. Queda en el changelog como tal. |
 | Activo pero vencido (0.61) | Un ad set prendido con la fecha de fin pasada no gasta. Vacho lo avisa al tocarlo y en el parte diario, y ofrece cambiar la fecha. |
-| Cambios con fecha (0.61) | La subida por pasos se detiene sola si alguien cambió ese presupuesto a mano, si un paso rompería el plan o si la PC estuvo apagada más de 3 días. Prender y pausar a una hora necesita la PC encendida cerca de esa hora: una pausa atrasada se recupera; prender con mucho atraso no se hace y te avisa. |
-| Nada de borrar | El cliente de escritura solo acepta los campos `status` y `daily_budget`, y `status` solo puede ser `ACTIVE` o `PAUSED`. No existe un método DELETE. |
+| Cambios con fecha (0.61) | La subida por pasos se detiene sola si alguien cambió ese presupuesto a mano, si un paso rompería el plan, si el mes nuevo no tiene plan guardado o si el conjunto lleva 3 días apagado. Si no puede leer el gasto para comparar con el plan, ese día no sube. Prender y pausar a una hora necesita la PC encendida cerca de esa hora: una pausa atrasada se recupera y se reintenta hasta que Meta la acepte; prender con más de 12 horas de atraso no se hace y te avisa. |
+| Feriados (0.61) | La vuelta solo prende lo que Vacho pausó: lo que ya estaba apagado se queda apagado. Si cancelas la pausa, se cancela también su vuelta. Una pausa programada siempre corre, la haya prendido quien la haya prendido. Si dos pausas se cruzan, se queda apagado hasta que termine la última. Si la PC estuvo apagada y tocaban varios cambios, hace uno solo, el que queda al final. |
+| Proyección del mes (0.61) | Gastado + todo lo demás que está prendido, cada cosa hasta su propia fecha de fin (también presupuestos totales y campañas con presupuesto compartido) + este cambio. Mover fechas también se compara con el plan, sea cual sea el tipo de presupuesto. |
+| Nada de borrar | El cliente de escritura solo acepta los campos `status`, `daily_budget` y las fechas de inicio y fin, y `status` solo puede ser `ACTIVE` o `PAUSED`. No existe un método DELETE. |
 | Cuenta correcta | Si la entidad no pertenece a la cuenta publicitaria del cliente, se bloquea |
 | Moneda | Se lee la moneda de la cuenta. COP, CLP, PYG y similares no usan centavos, y Vacho lo tiene en cuenta. |
 | Verificación | Después de escribir, se vuelve a leer la entidad y se reporta el valor real |
-| Changelog | `changelog/vacho_changes.csv`, con timestamp, client, entidad, before, after, reason, status y error. Incluye también los intentos fallidos. |
+| Changelog | `changelog/vacho_changes.csv`, con timestamp, client, entidad, before, after, reason, status y error. Incluye también los intentos fallidos. Si lo tienes abierto en Excel, la línea espera en `vacho_changes.pendiente.csv` y pasa a su lugar en el siguiente cambio. |
 
-Los errores de red durante una escritura **no se reintentan**, porque el cambio podría haberse aplicado. Solo se reintenta cuando hay throttling, ya que en ese caso Meta garantiza que no se aplicó.
+Si se pierde la respuesta de una escritura, Vacho **no la repite a ciegas**: relee el objeto y, si el cambio ya está, lo da por hecho (0.61). Si tampoco puede leerlo, lo anota como `unknown` en el changelog y cuenta para el límite del día. Solo se reintenta cuando hay throttling, ya que en ese caso Meta garantiza que no se aplicó. Los cambios con fecha (0.61) sí se vuelven a intentar, pero antes releen el objeto: si el cambio ya estaba hecho, no lo repiten.
 
 ### Google Ads: solo keywords (0.9)
 

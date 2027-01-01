@@ -132,14 +132,14 @@ def _parte_after_sync(reg, log: str | None) -> None:
                                ensure_ascii=False, default=str) + "\n")
 
 
-def _agenda(reg: Registry, clients: list[str | None], log: str | None) -> bool:
+def _agenda(reg: Registry, client: str | None, log: str | None, waits: tuple = ()) -> bool:
     """0.61: changes the user left saved (stepped budgets, timed pauses). One client's problem never stops the rest."""
-    from .agenda import run_due
+    from .agenda import run_due, waiting
     ok = True
-    for c in clients:
+    for c in [client] if client else waiting(reg.configs.root):  # never raises: what follows in the daily run needs it
         try:
-            out = run_due(reg, c)
-        except VachoError as exc:
+            out = run_due(reg, c, waits=waits)
+        except Exception as exc:  # noqa: BLE001 - whatever it is, the other clients and the rest of the run go on
             out = {"client": c, "changed": [], "errors": [{"error": str(exc)[:200]}]}
         if not (out["changed"] or out.get("errors")):
             continue
@@ -372,6 +372,11 @@ def run(argv: list[str]) -> int:
             pub = publish_configured(reg)
             out = (schedule.install(home, a.at, publish=pub) if a.action == "install" else
                    schedule.remove() if a.action == "remove" else schedule.show(home, a.at, publish=pub))
+            from .agenda import waiting
+            left = waiting(home) if a.action == "remove" else []
+            if left:
+                out["ojo"] = (f"Quedan cambios programados sin hacer ({', '.join(left)}): no van a correr solos hasta que "
+                              "vuelvas a instalar la tarea. Míralos o cancélalos con `vacho agenda`.")
             _print({"vacho_home": str(home), **out})
             return 0 if out.get("ok", True) else 1
         if a.cmd == "sync":
@@ -418,7 +423,7 @@ def run(argv: list[str]) -> int:
                 if a.log:
                     _log(Path(a.log), out)
             if a.freeroam:
-                ok = _agenda(reg, [a.client] if a.client else _daily_clients(reg), a.log) and ok
+                ok = _agenda(reg, a.client, a.log, waits=(30, 60)) and ok
                 ok = _freeroam(reg, None if not a.client else [a.client], True, a.log, once_per_day=True) and ok
                 _parte_after_sync(reg, a.log)
             return 0 if ok else 1
@@ -484,9 +489,10 @@ def run(argv: list[str]) -> int:
             if a.cancelar:
                 _print(agenda.cancel(reg, a.client, a.cancelar))
                 return 0
-            who = [a.client] if a.client else _daily_clients(reg)
             if a.run:
-                return 0 if _agenda(reg, who, str(reg.configs.root / "data" / "logs" / "agenda.log")) else 1
+                return 0 if _agenda(reg, a.client, str(reg.configs.root / "data" / "logs" / "agenda.log"),
+                                    waits=(60, 180, 300)) else 1
+            who = [a.client] if a.client else dict.fromkeys([*_daily_clients(reg), *agenda.waiting(reg.configs.root)])
             _print([agenda.listing(reg, c) for c in who])
             return 0
         if a.cmd == "freeroam":

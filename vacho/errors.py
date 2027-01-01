@@ -46,5 +46,14 @@ class BusyError(APIError):
     """The platform stumbled on its side; asking again usually works."""
 
 
+class LostAnswer(APIError):
+    """A write went out and its answer never came: it may be done. Look before asking again."""
+
+
+def may_have_landed(exc: BaseException) -> bool:
+    """False only when the platform clearly said no to a write."""
+    return isinstance(exc, (LostAnswer, BusyError)) or not isinstance(exc, VachoError)
+
+
 class GuardrailError(VachoError):
     """A write was blocked by a safety rule (limit exceeded, no confirm...)."""

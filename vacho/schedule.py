@@ -162,14 +162,18 @@ def install_once(home: Path, at: datetime, name: str, python: str | None = None)
 
 
 def remove() -> dict:
+    """The daily task, the backup and the one-time timers of the agenda (0.61): after this nothing runs by itself."""
     if sys.platform == "win32":
         r = _run(["powershell", "-NoProfile", "-Command",
+                  f"Get-ScheduledTask -TaskName {_ps_quote(ONCE_TASK + ' *')} -ErrorAction SilentlyContinue | "
+                  "Unregister-ScheduledTask -Confirm:$false; "
                   f"Unregister-ScheduledTask -TaskName {_ps_quote(TASK)} -Confirm:$false; "
                   f"Unregister-ScheduledTask -TaskName {_ps_quote(BACKUP_TASK)} -Confirm:$false "
                   "-ErrorAction SilentlyContinue"])
         return {"ok": r.returncode == 0, "system": "Windows Task Scheduler"}
     current = _run(["crontab", "-l"])
     base = current.stdout if current.returncode == 0 else ""
+    base = "".join(ln + "\n" for ln in base.splitlines() if ONCE_TAG not in ln)
     r = _run(["crontab", "-"], stdin=merge_crontab(base, None))
     return {"ok": r.returncode == 0, "system": "cron"}
 

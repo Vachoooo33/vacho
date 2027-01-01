@@ -120,7 +120,7 @@ def _committed(meta, s, currency: str) -> float | None:
         if str(a.get("account_id", acc)) != acc or a.get("effective_status") != "ACTIVE" or ended(a.get("end_time")):
             continue
         camp = a.get("campaign") or {}
-        if camp.get("daily_budget"):
+        if _money(camp.get("daily_budget"), currency):  # Meta may send "0" for "none"
             if camp.get("effective_status", "ACTIVE") == "ACTIVE":
                 cbo[camp.get("id")] = _money(camp["daily_budget"], currency) or 0.0
         else:

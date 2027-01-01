@@ -154,3 +154,48 @@ def test_client_rules_stop_the_whole_list(reg):
     with pytest.raises(GuardrailError, match="No cambié nada"):
         av.run(reg, "cd", items, execute=True, confirm=True, reason="x", meta=m)
     assert not made(m)
+
+
+def test_an_ad_meta_made_without_answering_is_not_made_twice(reg):
+    from types import SimpleNamespace as NS
+
+    from vacho.errors import APIError
+    m, go, inside = Month(1), dict(execute=True, confirm=True, reason="x"), []
+    m.read = NS(get_all=lambda path, params: inside)
+    ask = m.create_ad
+
+    def lost(name, adset, cid):
+        inside.append({"id": "9999", "creative": {"id": cid}})
+        raise APIError("read timed out", platform="Meta")
+    m.create_ad = lost
+    items = [{"ad_id": "1000", "texts": ["nuevo"]}]
+    assert av.run(reg, "cd", items, meta=m, **go)["done"] == 0
+    m.create_ad = ask
+    again = av.run(reg, "cd", items, meta=m, **go)
+    assert again["done"] == 1 and not made(m) and "9999" in str(again)
+
+
+def test_nothing_is_read_before_the_lock(reg):
+    from vacho import launch_guard as lg
+    m = Month(2)
+    with lg.only_one(reg.configs.root, "cd", "lanzamiento"):
+        with pytest.raises(GuardrailError, match="en marcha"):
+            av.run(reg, "cd", [{"ad_id": "1000", "texts": ["x"]}], meta=m, execute=True, confirm=True, reason="x")
+    assert not m.calls
+
+
+def test_a_stop_given_early_counts_here_too(reg, monkeypatch):
+    import time
+
+    from vacho import launch as la
+    made_ones = []
+
+    class Client(Month):
+        def __init__(self, *a, stop_file=None, **k):
+            super().__init__(1)
+            self.started, self.stop_file = time.time() + 60, stop_file
+            made_ones.append(self)
+    monkeypatch.setattr(la, "LaunchClient", Client)
+    before = time.time()
+    av.run(reg, "cd", [{"ad_id": "1000", "texts": ["x"]}], execute=True, confirm=True, reason="x")
+    assert before - 1 <= made_ones[0].started <= time.time() and made_ones[0].stop_file

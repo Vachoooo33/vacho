@@ -57,7 +57,8 @@ def test_backup_zips_history_never_secrets_and_keeps_last_n(tmp_path):
     for rel, text in {"plans/cd.json": "{}", "changelog/vacho_changes.csv": "a,b",
                       "reports/freeroam/cd/2026-12-09_execute.md": "# r", ".env": "SECRET=1",
                       "clients/cd.env": "TOKEN=x", "secrets/key.json": "{}", "data/vacho.duckdb": "db",
-                      "reports/oops.env": "LEAK=1"}.items():
+                      "launch/cd/2026-12.json": "{}", "launch/cd/2026-12/files/video.mp4": "4 GB", "launch/cd/CANDADO": "",
+                      "agenda/cd.lock": "", "reports/oops.env": "LEAK=1"}.items():
         (home / rel).parent.mkdir(parents=True, exist_ok=True)
         (home / rel).write_text(text)
     out_dir = tmp_path / "drive"
@@ -66,7 +67,7 @@ def test_backup_zips_history_never_secrets_and_keeps_last_n(tmp_path):
     names = sorted(p.name for p in out_dir.iterdir())
     assert names == [f"vacho-backup-2026-12-{d:02d}.zip" for d in (8, 9, 10)]
     with zipfile.ZipFile(r["backup"]) as z:
-        assert sorted(z.namelist()) == ["changelog/vacho_changes.csv", "plans/cd.json",
+        assert sorted(z.namelist()) == ["changelog/vacho_changes.csv", "launch/cd/2026-12.json", "plans/cd.json",
                                         "reports/freeroam/cd/2026-12-09_execute.md"]
     assert r["warning"] is None
     assert make_backup(home)["warning"]  # default backups/ is on the same disk

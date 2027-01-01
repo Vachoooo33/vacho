@@ -190,8 +190,17 @@ def check(reg, client: str | None = None, meta=None) -> dict:
         home = _test_adset(meta, s)
         if home:
             meta.validate_ad(home["id"], creative)
+            for r in rows:  # Meta took a whole ad with this Page: its lists may not show how the access was given
+                if r["check"] in ("página", "instagram") and r["status"] != "ok" and (r["check"] == "página" or
+                                                                                      s.meta_ig_user_id):
+                    r.update(status="ok", msg="no sale en la lista de Meta, pero Meta aceptó un anuncio de prueba con ella"
+                             if r["check"] == "página" else "Meta aceptó un anuncio de prueba con él")
+                    r.pop("steps", None), r.pop("link", None)
             add("app publicada", "ok", "Meta aceptó un anuncio de prueba completo (solo lo revisó, no creó nada)")
         else:
+            for r in rows:
+                if r["check"] == "página" and r["status"] == "error":
+                    r.update(status="warn", msg=r["msg"] + "; lo confirma el primer anuncio (si no puede, paro ahí)")
             add("app publicada", "warn", "Meta aceptó el creativo de prueba, pero no hay un conjunto parecido en la cuenta "
                                          "para probar el anuncio completo: si la app estuviera en desarrollo, saldría al "
                                          "crear el primero", APPS)

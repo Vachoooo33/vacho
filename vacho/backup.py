@@ -2,8 +2,9 @@
 
     vacho backup [--to DIR] [--keep 8]
 
-Zips plans/ (media plans), changelog/ (every change Vacho made), reports/ (Free Roam) and notes/ (team notes) into
-vacho-backup-YYYY-MM-DD.zip. Never includes credentials (.env, clients/, secrets/) or the
+Zips plans/ (media plans), changelog/ (every change Vacho made), reports/ (Free Roam), notes/ (team notes) and, since
+0.61, naming/, copy_rules/ (each client's rules) and launch/ (what each month created) into vacho-backup-YYYY-MM-DD.zip.
+Not agenda/: an old copy would bring back changes that already ran. Never includes credentials (.env, clients/, secrets/) or the
 local store (data/: `vacho sync` rebuilds it). Keeps the newest `keep` zips in the folder.
 
 Destination: --to, else VACHO_BACKUP_DIR in the root .env, else backups/ inside the Vacho folder
@@ -20,7 +21,7 @@ from pathlib import Path
 
 from .errors import InputError
 
-FOLDERS = ("plans", "changelog", "reports", "notes")
+FOLDERS = ("plans", "changelog", "reports", "notes", "naming", "copy_rules", "launch")
 NEVER = re.compile(r"(^|[\\/])(\.env|clients|secrets|data)([\\/]|$)|\.env$|\.json\.key$", re.I)
 NAME = re.compile(r"^vacho-backup-\d{4}-\d{2}-\d{2}\.zip$")
 

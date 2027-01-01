@@ -47,3 +47,8 @@ Thumbs.db
 desktop.ini
 .vscode/
 .idea/
+
+# Launch state (0.61): what was created, the stop order
+/launch/
+/agenda/
+/copy_rules/

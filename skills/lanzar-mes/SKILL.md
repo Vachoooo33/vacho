@@ -16,6 +16,12 @@ Argumentos: `$ARGUMENTS`. Cliente (si hay varios, pregunta) y mes (por defecto e
 
 Vacho nunca activa anuncios: todo queda en pausa y una persona los prende en Ads Manager después de ver las vistas previas.
 
+**Permisos primero (0.61).** Antes de leer el tracker o subir piezas, `launch_access`. Si no está `ready`, da solo lo que falta: el link y los pasos, uno por uno, y espera. Una página de otro portafolio se comparte, nunca se mueve.
+
+**Reglas y estilo (0.61).** `launch_rules` con el `adset_id` del mes pasado: reglas del cliente, cómo escribían (partes que iban siempre, un texto modelo), títulos usados y el saludo de WhatsApp. Escribe los textos nuevos con esa forma. Si el cliente no tiene reglas, pregunta una sola vez: «¿Hay algo que tus textos siempre deban decir, o nunca? ¿Tu equipo reconoce el anuncio por el título?». Repite lo que entendiste en una línea y guárdalo con su «sí».
+
+**Parar.** Si el usuario dice «para» mientras corre, llama a `launch_stop` enseguida.
+
 0. **Propuesta del mes (0.54).** Si el usuario aprobó «armar el mes» (`objectives_plan_match` → `save_month_proposal`), llama primero a `launch_meta_structure` (dry run):
    - `ask` → pregúntalo (p. ej. qué línea de Meta arma, si hay varias; o que primero arme el mes). Si no hay propuesta, sigue como siempre (copia).
    - `match: true` → el conjunto del mes pasado ya es lo aprobado: sigue con el paso 1 y el brief en modo copia.
@@ -46,5 +52,7 @@ Vacho nunca activa anuncios: todo queda en pausa y una persona los prende en Ads
    - el conjunto que se copia y su nombre nuevo (o el que ya existe);
    - los anuncios que se crearán y los que se saltan (ya existen en Meta, sin copy, sin link).
    - Si no hay brief y no encontró el conjunto del mes pasado, muestra `adset_candidates` y pregunta cuál copiar. Propón un nombre nuevo siguiendo cómo nombra la cuenta (mes, ola o "Wave", trimestre) y vuelve a correr con `source_adset_id` + `adset_name`. Si el equipo ya armó el conjunto del mes, usa `target_adset_id`.
+   - Si `last_month_style` o los avisos dicen que a un texto le falta algo que siempre iba (sede, vigencia, condiciones…), propón la línea que falta antes de seguir.
+   - **Ensayo con Meta (0.61):** vuelve a llamar con `rehearse=true`. Meta revisa el conjunto y cada creativo sin crear nada. Di en una línea qué pasó, qué falla (con su arreglo) y qué no pudo revisar (`not_covered`: piezas sin subir). No pidas el «sí» con fallas abiertas.
 6. Pregunta: "¿Creo estos N anuncios en pausa en «nombre del conjunto»?". Con el sí, llama con `dry_run=false`, `confirm=true` y una razón corta ("Implementación diciembre").
-7. Al terminar: lista de anuncios creados con su vista previa, lo que falta (video aún procesándose: vuelve a correr en unos minutos; filas con errores) y recuerda que hay que revisarlos y activarlos en Ads Manager. Di que el tracker ya tiene Status, Preview Link y las notas.
+7. Al terminar: lista de anuncios creados con su vista previa, lo que falta (video aún procesándose: vuelve a correr en unos minutos; filas con errores) y recuerda que hay que revisarlos y activarlos en Ads Manager. Muestra `comparison` en una línea («misma configuración que el mes pasado», o solo lo que cambió). Si trae `stopped`, di cuántos faltan y que al repetirlo sigue donde quedó. Para revisar: la vista previa o preguntarte a ti, no el editor de Ads Manager (crea un borrador encima). Si hay fechas para prender o pausar, ofrece `meta_schedule_status`. Di que el tracker ya tiene Status, Preview Link y las notas.

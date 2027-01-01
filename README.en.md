@@ -31,7 +31,7 @@ It keeps your daily data in a local database (DuckDB) that you can export to Exc
 ## Security
 
 - **Runs on your computer.** Your tokens stay on your machine and there is no server of ours in between. What Claude reads to answer you goes through your own Claude account, as in any chat.
-- **Read-only by default.** Changes are switched on per client. On Meta, a daily budget moves by ±20% a day at most.
+- **Read-only by default.** Changes are switched on per client. On Meta, a daily budget goes up by 20% a day at most; to go past that, Vacho shows you the risk and waits for another “yes”.
 - **One exception, off by default.** Free Roam is experimental: if you switch it on, it adjusts Google Ads budgets and keywords once a day without asking each time, always within the plan you set.
 - **Open source.** Read it before you install it: [Apache-2.0](LICENSE).
 

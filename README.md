@@ -31,7 +31,7 @@ Guarda tu data diaria en una base local (DuckDB), que puedes exportar a Excel o 
 ## Seguridad
 
 - **Corre en tu PC.** Tus tokens se quedan en tu máquina y no hay un servidor nuestro en el medio. Lo que Claude lee para responderte pasa por tu cuenta de Claude, como en cualquier chat.
-- **Solo lectura por defecto.** Los cambios se activan por cliente. En Meta, el presupuesto diario se mueve como máximo ±20% por día.
+- **Solo lectura por defecto.** Los cambios se activan por cliente. En Meta, el presupuesto diario sube como máximo 20% por día; para pasar de ahí, Vacho te muestra el riesgo y espera otro «sí».
 - **Una excepción, apagada de fábrica.** Free Roam es experimental: si lo enciendes, ajusta presupuestos y keywords de Google Ads una vez al día sin preguntarte cada vez, siempre dentro del plan que fijaste.
 - **Código abierto.** Léelo antes de instalarlo: [Apache-2.0](LICENSE).
 

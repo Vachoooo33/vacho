@@ -289,6 +289,12 @@ def run(argv: list[str]) -> int:
                     help="0.54: build the campaign + ad set from the month's approved proposal (Meta validates first)")
     la.add_argument("--linea", type=int, help="Line of the month's proposal when it has several for Meta")
     la.add_argument("--pais", help="--estructura: country when there is no ad set to copy targeting from (e.g. PE)")
+    la.add_argument("--permisos", action="store_true",
+                    help="0.61: can it create ads? Switches, account, Page, Instagram and app, with the link to fix each")
+    la.add_argument("--ensayo", action="store_true",
+                    help="0.61: Meta checks the ad set and every creative without creating anything")
+    la.add_argument("--parar", action="store_true", help="0.61: stop whatever launch is running, safely (resumes later)")
+    la.add_argument("--comparar", action="store_true", help="0.61: this month's ad set against the one it came from")
     la.add_argument("--ejemplo", action="store_true",
                     help="0.54: create the local tracker (trackers/<client>.csv); on a lab profile with test rows and images")
     ob = sub.add_parser("objetivos", help="Meta objectives guide: objective, destination, optimization and KPI "
@@ -553,7 +559,18 @@ def run(argv: list[str]) -> int:
                                execute=a.execute, confirm=a.execute, reason=a.reason))
             return 0
         if a.cmd == "lanzar":
-            if a.ejemplo:
+            if a.parar:
+                from .launch_guard import stop
+                _print(stop(reg.configs.root))
+            elif a.permisos:
+                from .launch_access import check
+                out = check(reg, a.client)
+                _print(out)
+                return 0 if out["ready"] else 1
+            elif a.comparar:
+                from .launch_compare import tool as compare
+                _print(compare(reg, a.client, a.mes, line=a.linea))
+            elif a.ejemplo:
                 from .launch import sample_tracker
                 _print(sample_tracker(reg, a.client, a.mes))
             elif a.estructura:
@@ -562,7 +579,8 @@ def run(argv: list[str]) -> int:
                              country=a.pais))
             else:
                 from .launch import run as lanzar
-                _print(lanzar(reg, a.client, a.mes, a.execute, confirm=a.execute, reason=a.reason, line=a.linea))
+                _print(lanzar(reg, a.client, a.mes, a.execute, confirm=a.execute, reason=a.reason, line=a.linea,
+                              rehearse=a.ensayo and not a.execute))
             return 0
         if a.cmd == "status":
             _print(tools.data_status(reg, a.client))

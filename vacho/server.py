@@ -916,6 +916,12 @@ def _register_tracker(mcp: FastMCP, reg: Registry) -> None:
 Level = Literal["campaign", "adset", "ad"]
 
 
+class CopyRule(BaseModel):
+    when: str | None = Field(default=None, max_length=200, description="If a text or title says this (e.g. 40%)")
+    needs: str | None = Field(default=None, max_length=200, description="It must also say this; alternatives with |")
+    never: str | None = Field(default=None, max_length=200, description="Words this client never uses")
+
+
 class AdTextItem(BaseModel):
     ad_id: str = Field(pattern=r"^\d{5,25}$")
     texts: list[str] | None = Field(default=None, max_length=5, description="New primary texts (all of them)")
@@ -1032,7 +1038,10 @@ def _register_launch(mcp: FastMCP, reg: Registry) -> None:
                           line: Annotated[int | None, Field(
                               default=None, ge=1, le=12,
                               description="Line of the month's proposal when it has several for Meta; rows go by the "
-                                          "tracker's «Línea» column (empty = 1)")] = None
+                                          "tracker's «Línea» column (empty = 1)")] = None,
+                          rehearse: Annotated[bool, Field(
+                              description="Dry run only: Meta checks the ad set and every creative (validate_only) "
+                                          "through the same code that creates them; creates nothing")] = False
                           ) -> dict:
         """Launch the month's Meta ads from the tracker. dry_run=True (default): checks every row and
         shows the plan (ad set to copy and its new name, ads to create), writes nothing. Executing
@@ -1048,11 +1057,67 @@ def _register_launch(mcp: FastMCP, reg: Registry) -> None:
         WhatsApp number: Meta locks it once the ad set exists, so Vacho sets the brief's number when it creates
         the ad set (creating instead of copying when the source sends elsewhere). If this month's ad set already
         sends to another number, the preflight blocks; new_adset=True creates a new one (the old stays paused
-        for the user to delete in Ads Manager)."""
+        for the user to delete in Ads Manager).
+        0.61: `access` (permissions, checked before any upload), `rehearsal` (rehearse=True: run it before asking
+        for the yes), `last_month_style` and the client's text rules (launch_rules) come in the dry run;
+        `comparison` with last month at the end. It waits by itself when Meta limits the account, and launch_stop
+        ends it safely. Review the ads here or by their preview links: opening one in Meta's editor creates a draft
+        over it."""
         from .launch import run
         return run(reg, client, month, execute=not dry_run, confirm=confirm, reason=reason, tab=tab,
                    source_adset_id=source_adset_id, adset_name=adset_name, target_adset_id=target_adset_id,
-                   new_adset=new_adset, line=line)
+                   new_adset=new_adset, line=line, rehearse=rehearse and dry_run)
+
+    @mcp.tool(annotations=READ)
+    @_clear_errors
+    def launch_access(client: Client = None) -> dict:
+        """Can Vacho create this client's ads? (0.61) Checks, before any upload: switches and ids in the .env, the ad
+        account's state, that the write user may advertise with the Page, Instagram, and a test ad that Meta only
+        reviews (catches an app still in development mode). Creates nothing. For each `error`, give the user its
+        `link` and `steps` in order; a Page in another portfolio is shared, never moved. Run it first in a launch,
+        and the first time with each client."""
+        from .launch_access import check
+        return check(reg, client)
+
+    @mcp.tool(annotations=LOCAL)
+    @_clear_errors
+    def launch_stop() -> dict:
+        """Stop the launch or bulk text change that is running (0.61), also one left alive after closing its window.
+        It ends before the next write; what was created stays paused and saved, and running it again resumes without
+        duplicates. Use it as soon as the user says stop."""
+        from .launch_guard import stop
+        return stop(reg.configs.root)
+
+    @mcp.tool(annotations=LOCAL)
+    @_clear_errors
+    def launch_rules(rules: Annotated[list[CopyRule] | None, Field(
+                         default=None, max_length=40, description="Replaces the client's whole list; empty = only read")] = None,
+                     one_title: Annotated[bool | None, Field(
+                         default=None, description="One title per ad, never repeated in the month or in recent ads (teams "
+                                                   "that recognise the ad by its title)")] = None,
+                     adset_id: Annotated[str | None, Field(
+                         default=None, pattern=r"^\d{5,25}$",
+                         description="Last month's ad set: also returns how its texts were written")] = None,
+                     client: Client = None) -> dict:
+        """The client's rules for ad texts (0.61): «if it says X it must say Y», «never say Z», one title per ad. They
+        are checked by themselves in launch_meta_month and meta_update_ad_texts and stop any ad that breaks them. With
+        adset_id it also reads last month's style: usual parts (place, check list, until when, call to action,
+        conditions), a model text, the titles used and the WhatsApp greeting. Write new texts following it. Save a
+        rule only after the user approves it in words. Saved on this PC only."""
+        from .copy_rules import tool
+        return tool(reg, client, None if rules is None else [r.model_dump(exclude_none=True) for r in rules], one_title,
+                    adset_id)
+
+    @mcp.tool(annotations=READ)
+    @_clear_errors
+    def launch_compare(month: Month = None, client: Client = None,
+                       new_adset_id: Annotated[str | None, Field(default=None, pattern=r"^\d{5,25}$")] = None,
+                       old_adset_id: Annotated[str | None, Field(default=None, pattern=r"^\d{5,25}$")] = None) -> dict:
+        """The month's new Meta ad set against the one it came from (0.61): audience, optimisation, destination, bid,
+        attribution, Page, Instagram, button, WhatsApp greeting and automatic enhancements. `different` is all there is
+        to review; also counts ads, paused ones and repeated titles. Read only. Without ids it uses the last launch."""
+        from .launch_compare import tool
+        return tool(reg, client, month, new_adset_id, old_adset_id)
 
     @mcp.tool(annotations=WRITE)
     @_clear_errors
@@ -1169,14 +1234,16 @@ def _register_writes(mcp: FastMCP, reg: Registry) -> None:
 
     @mcp.tool(annotations=WRITE)
     @_clear_errors
-    def meta_update_ad_texts(items: Annotated[list[AdTextItem], Field(min_length=1, max_length=20)],
+    def meta_update_ad_texts(items: Annotated[list[AdTextItem], Field(min_length=1, max_length=100)],
                              mode: Literal["version", "swap"] = "version", reason: Reason = "",
                              client: Client = None, dry_run: bool = True, confirm: bool = False) -> dict:
         """Change titles and/or texts of ads that already exist. Meta cannot edit a creative, so Vacho
         makes a new one with the same video/image, page, identity, button and opt-outs. mode='version'
         (default, recommended): new ad '<name> v2' in the same ad set, PAUSED; the old ad keeps its history.
         mode='swap': the same ad gets the new creative; it goes back to review and may restart learning
-        (say so before asking). dry_run=True shows before → after and health-copy warnings."""
+        (say so before asking). dry_run=True shows before → after and health-copy warnings.
+        0.61: up to 100 ads; the ones that already say it are skipped, and the same list run again after a cut only
+        does what is missing. `blocked`: breaks the client's text rules (launch_rules), nothing runs until fixed."""
         from .adversion import run
         return run(reg, client, [i.model_dump() for i in items], mode, execute=not dry_run, confirm=confirm,
                    reason=reason)

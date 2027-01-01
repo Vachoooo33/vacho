@@ -263,7 +263,11 @@ def build(reg, client: str | None = None, month: str | None = None, line: int | 
         out["audience"] = {k: aud[k] for k in ("chosen", "alternatives", "not_found") if aud[k]}
         out["audience"]["size"] = estimate(meta, s.meta_account, targeting)
     elif src and src.get("targeting"):
-        targeting = dict(src["targeting"])  # same audience as last month: Vacho never invents one
+        from .launch import clean_targeting
+        targeting, gone = clean_targeting(src["targeting"])  # same audience as last month: Vacho never invents one
+        if gone:
+            out.setdefault("warnings", []).append("Le quité a la audiencia copiada lo que Meta ya no acepta: "
+                                                  f"{', '.join(gone)}. A quién le habla no cambia.")
         targeting_from = f"copiada de «{src.get('name')}»"
     else:
         ctry = (country or (s.meta_lab_country if s.meta_lab else "") or "").strip().upper()

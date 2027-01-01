@@ -401,7 +401,7 @@ def run(reg, client: str | None = None, month: str | None = None, execute: bool 
             meta.rename(adset_id, a["new_name"])
             action = "boost_copy_adset"
         except (VachoError, _Create) as exc:
-            if st.get("adset") or (not isinstance(exc, _Create) and not la.ATTRIBUTION_RX.search(str(exc))):
+            if st.get("adset") or (not isinstance(exc, _Create) and not la.must_recreate(exc)):
                 raise
             cfg = meta.get(src["id"], {"fields": la.LaunchClient.RECREATE_FIELDS}) or {}
             if str(cfg.get("account_id", "")) != s.meta_account.removeprefix("act_"):
@@ -555,7 +555,7 @@ def _per_post(reg, s, meta, report: dict, month: str, execute: bool, reason: str
                     la._save_state(sp, st)
                     meta.rename(adset_id, c["adset_name"])
                 except (VachoError, _Create) as exc:
-                    if rs.get("adset") or (not isinstance(exc, _Create) and not la.ATTRIBUTION_RX.search(str(exc))):
+                    if rs.get("adset") or (not isinstance(exc, _Create) and not la.must_recreate(exc)):
                         raise
                     cfg = meta.get(src["id"], {"fields": la.LaunchClient.RECREATE_FIELDS}) or {}
                     if str(cfg.get("account_id", "")) != s.meta_account.removeprefix("act_"):

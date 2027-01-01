@@ -1,9 +1,9 @@
 """0.26: new versions of existing ads with other texts/titles."""
 import pytest
 
-from vacho import adversion as av
+from vacho import adversion as av, copy_rules
 from vacho.config import ClientConfigs
-from vacho.errors import GuardrailError
+from vacho.errors import GuardrailError, RateLimitError
 from vacho.registry import Registry
 
 
@@ -54,7 +54,8 @@ def test_version_keeps_media_changes_titles_and_creates_paused(reg):
                  reason="títulos", meta=m)
     cr = m.calls[0][1]
     assert cr["asset_feed_spec"]["titles"] == [{"text": "Nuevo título"}] and cr["asset_feed_spec"]["videos"]
-    assert cr["degrees_of_freedom_spec"] == {"x": 1}
+    feats = cr["degrees_of_freedom_spec"]["creative_features_spec"]  # 0.61: every automatic enhancement off
+    assert feats["video_filtering"] == {"enroll_status": "OPT_OUT"}
     assert m.calls[1] == ("ad", "Hombro v2", "650", "800") and out["done"] == 1
 
 
@@ -72,3 +73,84 @@ def test_story_ad_with_several_texts_and_swap(reg):
 def test_other_account_refused(reg):
     with pytest.raises(GuardrailError):
         av.run(reg, "cd", [{"ad_id": "777", "texts": ["x"]}], meta=M())
+
+
+class Month:
+    """Many ads, read in one call, with what a real ad carries: link, form, greeting and enhancements left on."""
+    def __init__(self, n=30):
+        self.calls, self.fail_at, self.deleted = [], None, set()
+        self.ads = {str(1000 + i): {
+            "id": str(1000 + i), "name": f"Pieza {i}", "adset_id": "650", "account_id": "868", "creative": {
+                "object_story_spec": {"page_id": "111", "video_data": {
+                    "video_id": f"v{i}", "image_url": f"https://cdn/{i}", "image_hash": f"h{i}", "message": f"texto {i}",
+                    "title": f"Título {i}", "page_welcome_message": "{}",
+                    "call_to_action": {"type": "LEARN_MORE", "value": {"link": "https://tienda.pe", "lead_gen_form_id": "7"}}}},
+                "degrees_of_freedom_spec": {"creative_features_spec": {
+                    "IMAGE_TOUCHUPS": {"enroll_status": "OPT_IN"}, "nueva_mejora": {"enroll_status": "OPT_IN"}}}}}
+            for i in range(n)}
+
+    def get(self, oid, params=None):
+        self.calls.append(("get", oid))
+        if not oid and params["fields"] == "effective_status":
+            return {i: {"effective_status": "DELETED" if i in self.deleted else "PAUSED"}
+                    for i in params["ids"].split(",")}
+        return {i: self.ads[i] for i in params["ids"].split(",")} if not oid else self.ads[oid]
+
+    def create_creative(self, p):
+        if self.fail_at is not None and sum(c[0] == "creative" for c in self.calls) >= self.fail_at:
+            raise RateLimitError("too many calls", platform="Meta")
+        self.calls.append(("creative", p))
+        return str(8000 + len(self.calls))
+
+    def create_ad(self, name, adset, cid):
+        self.calls.append(("ad", name))
+        return str(9000 + len(self.calls))
+
+
+def made(m):
+    return [c[1] for c in m.calls if c[0] == "ad"]
+
+
+def test_only_the_words_change():
+    """0.61: the button's link or form, the greeting and the preview must survive a new text."""
+    ad = Month().ads["1003"]
+    p, d = av.new_creative(ad["creative"], "x", ["nuevo"], None)
+    vd = p["object_story_spec"]["video_data"]
+    assert vd["call_to_action"]["value"] == {"link": "https://tienda.pe", "lead_gen_form_id": "7"}
+    assert vd["page_welcome_message"] == "{}" and vd["message"] == "nuevo" and vd["title"] == "Título 3"
+    assert vd["image_hash"] == "h3" and "image_url" not in vd and "asset_feed_spec" not in p
+    feats = p["degrees_of_freedom_spec"]["creative_features_spec"]
+    assert {v["enroll_status"] for v in feats.values()} == {"OPT_OUT"}
+    assert "nueva_mejora" in feats and "IMAGE_TOUCHUPS" in feats and "image_touchups" not in feats
+    assert d["before"] == {"texts": ["texto 3"], "titles": ["Título 3"]}
+
+
+def test_a_long_list_resumes_where_it_was_cut(reg):
+    m, go = Month(), dict(execute=True, confirm=True, reason="textos de enero")
+    items = [{"ad_id": i, "texts": [f"nuevo {i}"]} for i in m.ads]
+    items[4]["texts"] = ["texto 4"]  # already says it
+    dry = av.run(reg, "cd", items, meta=m)
+    assert (dry["to_do"], dry["already"]) == (29, 1) and [c for c in m.calls] == [("get", "")]
+    m.fail_at = 10
+    cut = av.run(reg, "cd", items, meta=m, **go)
+    assert (cut["done"], cut["pending"]) == (10, 19) and "15–30" in cut["stopped"]
+    m.fail_at = None
+    rest = av.run(reg, "cd", items, meta=m, **go)
+    assert (rest["done"], rest["pending"], rest["already"]) == (19, 0, 11)
+    assert len(made(m)) == len(set(made(m))) == 29
+    assert av.run(reg, "cd", items, meta=m, **go)["to_do"] == 0
+    first = av.run(reg, "cd", items[:1], meta=m)["items"][0]["skip"]
+    m.deleted = {first.split("anuncio ")[1].rstrip(")")}
+    assert av.run(reg, "cd", items[:1], meta=m)["to_do"] == 1  # deleted since: it can be made again
+
+
+def test_client_rules_stop_the_whole_list(reg):
+    copy_rules.save(reg.configs.root, "cd", [{"when": "40%", "needs": "marcas seleccionadas"}], True)
+    m = Month()
+    items = [{"ad_id": "1000", "texts": ["40 % en todo"]}, {"ad_id": "1001", "titles": ["Igual"]},
+             {"ad_id": "1002", "titles": ["Igual"]}]
+    dry = av.run(reg, "cd", items, meta=m)
+    assert "marcas seleccionadas" in dry["items"][0]["blocked"][0] and "2 anuncios" in dry["items"][1]["blocked"][0]
+    with pytest.raises(GuardrailError, match="No cambié nada"):
+        av.run(reg, "cd", items, execute=True, confirm=True, reason="x", meta=m)
+    assert not made(m)

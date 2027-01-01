@@ -41,6 +41,7 @@ import requests
 from collections import Counter
 
 from .errors import APIError, ConfigError, GuardrailError, InputError, RateLimitError, VachoError
+from .launch_guard import LaunchStopped, check_stop, only_one, stop_path
 
 MONTHS_ES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto",
              "septiembre", "octubre", "noviembre", "diciembre"]
@@ -61,6 +62,29 @@ DEV_MODE_RX = re.compile(r"1885183|modo de desarrollo|development mode", re.I)
 
 class DevModeError(APIError):
     """The Meta app is in development mode: no ad can be created until it is Live."""
+
+
+class PageAccessError(APIError):
+    """The write user cannot advertise for the Page: no ad of the month would work (0.61)."""
+
+
+# 0.61: the write user (system user) has no access to the Page, often because the Page lives in another portfolio.
+PAGE_ACCESS_RX = re.compile(r"1487202|acceso para crear anuncios para esta p|permission to (create|advertise)[^.]*page",
+                            re.I)
+# 0.61: fields Meta still returns when reading an old ad set and refuses when creating one (code 100/1870197).
+RETIRED_TARGETING = ("targeting_optimization",)
+RETIRED_RX = re.compile(r"1870197|targeting_optimization", re.I)
+
+
+def must_recreate(exc: Exception) -> bool:
+    """Meta refused /copies over a setting of the old ad set it no longer accepts: same settings, created anew."""
+    return bool(ATTRIBUTION_RX.search(str(exc)) or RETIRED_RX.search(str(exc)))
+
+
+def clean_targeting(targeting: dict) -> tuple[dict, list[str]]:
+    """→ (targeting without the fields Meta retired, which ones were there)."""
+    gone = [k for k in RETIRED_TARGETING if k in (targeting or {})]
+    return {k: v for k, v in (targeting or {}).items() if k not in gone}, gone
 MAX_TEXTS = 5
 MAX_TITLE = 255  # Meta's limit; ~40 characters is what shows without cutting
 STATUS_REVIEW = "Inactivo"
@@ -71,7 +95,24 @@ MAX_IMAGE_MB = 30
 # "standard_enhancements" (the old bundle) is deprecated: Meta refuses any creative that carries it.
 DEPRECATED_FEATURES = ("standard_enhancements", "STANDARD_ENHANCEMENTS")
 OPT_OUT_FEATURES = ("image_touchups", "image_templates", "text_optimizations",
-                    "video_auto_crop", "inline_comment", "enhance_cta", "music", "add_text_overlay")
+                    "video_auto_crop", "inline_comment", "enhance_cta", "music", "add_text_overlay",
+                    "image_brightness_and_contrast", "video_filtering", "ig_video_native_subtitle")
+DOF_RX = re.compile(r"degrees_of_freedom|creative_features|enroll_status", re.I)
+# 0.61: when Meta says "too many calls" to a write, nothing was created: waiting and asking again is safe. Above
+# these waits, the run stops and saves (running it again resumes).
+RATE_WAITS, MAX_WAIT = (60, 120, 240), 600
+SLOW_AT, SLOWER_AT = 75, 90  # % of the account's limit, from Meta's own headers
+
+
+def all_off(dof: dict | None, features: tuple[str, ...] = OPT_OUT_FEATURES) -> dict:
+    """0.61: degrees_of_freedom_spec with every Advantage+ enhancement off: the ones Vacho knows plus any the source
+    creative had. Reusing a creative must not bring back subtitles, filters or comments nobody approved."""
+    had = (dof or {}).get("creative_features_spec")
+    names: dict[str, str] = {}
+    for k in [*(had if isinstance(had, dict) else {}), *features]:
+        if k not in DEPRECATED_FEATURES:
+            names.setdefault(k.lower(), k)
+    return {"creative_features_spec": {k: {"enroll_status": "OPT_OUT"} for k in names.values()}}
 
 # Copy that implies the advertiser knows the person's health condition (Meta: personal attributes)
 # or promises results. Flagged, never blocked: the team decides.
@@ -95,6 +136,7 @@ COLS = {  # canonical key → words that identify the header (accents and case i
     "titles": ("titulo",), "seconds": ("segundaje",), "live": ("live date",), "status": ("status",),
     "comments": ("comentarios",), "preview": ("preview link",),
     "vacho_name": ("nombre en plataforma (vacho)",), "vacho_notes": ("notas vacho",),
+    "wa_greeting": ("saludo",), "wa_prefill": ("mensaje prellenado", "mensaje pre"),  # 0.61: WhatsApp, per row
     "line": ("linea",),  # 0.54: which line of the month's proposal the row goes to (1, 2…); empty = 1
 }
 
@@ -240,7 +282,8 @@ def month_rows(values: list[list[str]], month: str) -> tuple[dict[str, int], lis
     return cols, rows
 
 
-def check_row(r: dict, month: str, existing: set[str], pieces: dict | None = None) -> dict:
+def check_row(r: dict, month: str, existing: set[str], pieces: dict | None = None,
+              rules: dict | None = None) -> dict:
     texts = split_texts(r.get("texts", ""))[:MAX_TEXTS + 2]
     issues = []
 
@@ -291,9 +334,17 @@ def check_row(r: dict, month: str, existing: set[str], pieces: dict | None = Non
     for n, t in enumerate(titles[:MAX_TEXTS], 1):
         if len(t) > MAX_TITLE:
             add("error", f"el título {n} pasa los {MAX_TITLE} caracteres")
+    if rules and uniq:
+        from .copy_rules import check_ad
+        for msg in check_ad(rules, uniq, titles[:MAX_TEXTS]):
+            add("error", msg)
+    greeting, prefill = str(r.get("wa_greeting") or "").strip(), str(r.get("wa_prefill") or "").strip()
+    if greeting and not prefill:
+        add("warn", "el saludo de WhatsApp va junto con el mensaje prellenado (columna «Mensaje prellenado»): sin él, no "
+                    "lo mando")
     ok = not any(i["level"] in ("error", "skip") for i in issues)
     return {"row": r["row"], "asset": r.get("asset"), "texts": uniq, "titles": titles[:MAX_TEXTS],
-            "piece": piece,
+            "piece": piece, **({"wa_greeting": greeting, "wa_prefill": prefill} if prefill else {}),
             "end": (end or date(y, m, monthrange(y, m)[1])).isoformat(), "issues": issues, "ready": ok}
 
 
@@ -324,10 +375,21 @@ def rename_for_month(name: str, prev: str, month: str) -> str | None:
 WHATSAPP_LINK = "https://api.whatsapp.com/send"
 
 
+def welcome_message(prefill: str, greeting: str | None = None) -> str:
+    """0.61: what the person sees when the ad opens WhatsApp: the client's greeting and the message already typed.
+    Meta takes it as JSON text inside the ad's story."""
+    message: dict[str, Any] = {"autofill_message": {"content": prefill}}
+    if greeting:
+        message["text"] = greeting
+    return json.dumps({"type": "VISUAL_EDITOR", "version": 2, "landing_screen_type": "welcome_message",
+                       "media_type": "text", "text_format": {"customer_action_type": "autofill_message",
+                                                             "message": message}}, ensure_ascii=False)
+
+
 def build_creative(page_id: str, ig_user_id: str | None, asset: str, texts: list[str],
                    media: dict, cta: str = "WHATSAPP_MESSAGE",
                    opt_out: tuple[str, ...] = OPT_OUT_FEATURES, titles: list[str] | None = None,
-                   link: str | None = None) -> dict:
+                   link: str | None = None, prefill: str | None = None, greeting: str | None = None) -> dict:
     """Ad creative params. The full ad (media, first text, first title, button with its link) goes in
     object_story_spec; extra texts and titles go in asset_feed_spec as text options (Meta's "multiple text
     options"). Meta refuses a WhatsApp button without a link (code 100, subcode 2061015)."""
@@ -352,6 +414,9 @@ def build_creative(page_id: str, ig_user_id: str | None, asset: str, texts: list
                               "call_to_action": cta_obj}
         if titles:
             story["link_data"]["name"] = titles[0]
+    if prefill and cta == "WHATSAPP_MESSAGE":
+        story["video_data" if media["kind"] == "video" else "link_data"]["page_welcome_message"] = \
+            welcome_message(prefill, greeting)
     params: dict[str, Any] = {"name": asset[:400], "object_story_spec": story,
                               "degrees_of_freedom_spec": {"creative_features_spec": {
                                   f: {"enroll_status": "OPT_OUT"} for f in opt_out}}}
@@ -510,10 +575,15 @@ class LaunchClient:
     there is no delete and no way to set ACTIVE."""
 
     def __init__(self, token: str, app_secret: str | None, version: str, account: str,
-                 session: requests.Session | None = None, sleep: Callable[[float], None] = time.sleep):
+                 session: requests.Session | None = None, sleep: Callable[[float], None] = time.sleep,
+                 stop_file: Path | None = None):
         from .sources.meta_http import MetaReadClient
         self.read = MetaReadClient(token, app_secret, version, session=session, sleep=sleep)
         self.http = self.read._session
+        self.stop_file, self.started = stop_file or stop_path(), time.time()
+        self.waited, self.usage_pct = 0.0, 0.0
+        self._renamed: dict[str, str] = {}
+        self.retired: set[str] = set()
         self.base, self.auth = self.read.base, self.read._auth
         self.account, self.sleep = account, sleep
         self._secret, self._version = app_secret, version
@@ -531,18 +601,39 @@ class LaunchClient:
             return None
         return MetaReadClient(tok, self._secret, self._version, session=self.http, sleep=self.sleep)
 
+    def pause(self, seconds: float, for_limit: bool = True) -> None:
+        """Waits in short stretches, so a stop order is obeyed while waiting."""
+        self.waited += seconds if for_limit else 0
+        while seconds > 0:
+            check_stop(self.stop_file, self.started)
+            self.sleep(min(seconds, 15))
+            seconds -= 15
+
     def _post(self, path: str, data: dict | None = None, files=None, timeout=120) -> dict:
-        from .sources.meta_http import parse_meta_error
+        """Every write goes through here: it obeys the stop order, slows down when the account is close to Meta's
+        limit and, if Meta says "too many calls" (nothing was created), waits and asks again."""
+        from .sources.meta_http import parse_meta_error, usage
         body = {k: (json.dumps(v) if isinstance(v, (dict, list)) else v) for k, v in (data or {}).items()}
         url = path if path.startswith("https://") else f"{self.base}/{path}"
-        try:
-            resp = self.http.post(url, data={**body, **self.auth}, files=files, timeout=timeout)
-        except requests.RequestException as exc:
-            raise APIError(f"Network error during a write (state unknown; run again, Vacho resumes): {exc}",
-                           platform="Meta") from exc
-        if resp.status_code >= 400:
-            raise parse_meta_error(resp)
-        return resp.json()
+        if self.usage_pct >= SLOW_AT and self.waited < MAX_WAIT:
+            self.pause(30 if self.usage_pct >= SLOWER_AT else 5)
+        for wait in (*RATE_WAITS, None):
+            check_stop(self.stop_file, self.started)
+            try:
+                resp = self.http.post(url, data={**body, **self.auth}, files=files, timeout=timeout)
+            except requests.RequestException as exc:
+                raise APIError(f"Network error during a write (state unknown; run again, Vacho resumes): {exc}",
+                               platform="Meta") from exc
+            use = usage(resp)
+            self.usage_pct = use["pct"]
+            if resp.status_code < 400:
+                return resp.json()
+            err = parse_meta_error(resp)
+            wait = wait and max(wait, use["wait_min"] * 60)
+            if not isinstance(err, RateLimitError) or not wait or self.waited + wait > MAX_WAIT:
+                raise err
+            self.pause(wait)
+        raise err
 
     def copy_adset(self, adset_id: str, start: str, end: str) -> str:
         out = self._post(f"{adset_id}/copies", {"deep_copy": "false", "status_option": "PAUSED",
@@ -556,15 +647,17 @@ class LaunchClient:
                        "targeting,promoted_object,destination_type,daily_budget,attribution_spec,account_id")
 
     def create_adset_like(self, src: dict, name: str, start: str, end: str, daily_minor: int | None,
-                          attribution_spec: list, whatsapp: str | None = None) -> str:
+                          attribution_spec: list, whatsapp: str | None = None, validate: bool = False) -> str:
         """New PAUSED ad set in the same campaign with the source's settings (targeting, optimization,
         destination, bid) and a given attribution. For when Meta refuses /copies over a setting it no
-        longer accepts on new ad sets."""
+        longer accepts on new ad sets. validate: Meta only checks it (validate_only), nothing is created."""
         keep = ("campaign_id", "billing_event", "optimization_goal", "bid_strategy", "bid_amount",
                 "bid_constraints", "targeting", "promoted_object", "destination_type", "daily_budget")
         params = {k: src[k] for k in keep if src.get(k) not in (None, "", [], {})}
         if "campaign_id" not in params or "targeting" not in params:
             raise APIError("Could not read the source ad set's campaign/targeting to recreate it.", platform="Meta")
+        params["targeting"], gone = clean_targeting(params["targeting"])
+        self.retired.update(gone)
         params.update({"name": name[:400], "start_time": start, "end_time": end, "status": "PAUSED",
                        "attribution_spec": attribution_spec})
         if daily_minor:
@@ -577,6 +670,9 @@ class LaunchClient:
                                platform="Meta")
             po["whatsapp_phone_number"] = re.sub(r"\D", "", whatsapp)
             params["promoted_object"] = po
+        if validate:
+            self._post(f"{self.account}/adsets", {**params, "execution_options": ["validate_only"]})
+            return ""
         out = self._post(f"{self.account}/adsets", params)
         new = str(out.get("id") or "")
         if not new.isdigit():
@@ -601,8 +697,8 @@ class LaunchClient:
         self._post(object_id, {"name": name[:400]})
 
     def upload_image(self, path: Path) -> str:
-        with open(path, "rb") as f:
-            out = self._post(f"{self.account}/adimages", files={"filename": (path.name, f)})
+        # bytes, not the open file: if Meta asks to wait, the same content is sent again
+        out = self._post(f"{self.account}/adimages", files={"filename": (path.name, Path(path).read_bytes())})
         imgs = out.get("images") or {}
         h = next(iter(imgs.values()), {}).get("hash")
         if not h:
@@ -646,42 +742,70 @@ class LaunchClient:
                     return pick["uri"]
             if st.get("video_status") == "error":
                 raise APIError(f"Meta could not process video {video_id}.", platform="Meta")
-            self.sleep(every)
+            self.pause(every, for_limit=False)
         return None
 
-    def create_creative(self, params: dict) -> str:
+    def _known_features(self, params: dict) -> dict:
+        """A copy of the creative with only the enhancement names Meta accepted so far in this run."""
+        params = json.loads(json.dumps(params))
+        spec = (params.get("degrees_of_freedom_spec") or {}).get("creative_features_spec")
+        if isinstance(spec, dict):
+            for k in (*DEPRECATED_FEATURES, *self.dropped_features):  # also when an old creative is reused (adversion)
+                spec.pop(k, None)
+            for k, new in self._renamed.items():
+                if k in spec:
+                    spec[new] = spec.pop(k)
+            if not spec:
+                params.pop("degrees_of_freedom_spec", None)
+        return params
+
+    def create_creative(self, params: dict, validate: bool = False) -> str:
         """Meta renames the Advantage+ creative features it accepts: when it refuses one ("Param key 'x' in
         degrees_of_freedom_spec must be one of {...}"), use its uppercase name if Meta lists it, else drop
-        it, and retry. Dropped ones are kept in self.dropped_features to tell the user."""
-        params = json.loads(json.dumps(params))
-        spec0 = (params.get("degrees_of_freedom_spec") or {}).get("creative_features_spec")
-        if isinstance(spec0, dict):
-            for k in DEPRECATED_FEATURES:  # also when an old creative is reused (adversion)
-                spec0.pop(k, None)
-            if not spec0:
-                params.pop("degrees_of_freedom_spec", None)
+        it, and retry. Dropped ones are kept in self.dropped_features to tell the user, and the next creatives
+        already go without them. validate: the same filters, but Meta only checks it and creates nothing."""
+        params = self._known_features(params)
+        extra = {"execution_options": ["validate_only"]} if validate else {}
         for _ in range(20):
             try:
-                out = self._post(f"{self.account}/adcreatives", params)
+                out = self._post(f"{self.account}/adcreatives", {**params, **extra})
                 break
             except VachoError as exc:
-                m = DOF_KEY_RX.search(str(exc))
+                said = str(exc)
                 spec = ((params.get("degrees_of_freedom_spec") or {}).get("creative_features_spec") or {})
-                if not m or m.group(1) not in spec:
+                m = DOF_KEY_RX.search(said)
+                key = m.group(1) if m else next((k for k in spec if DOF_RX.search(said) and
+                                                 re.search(rf"\b{re.escape(k)}\b", said)), None)
+                if key not in spec:
                     raise
-                key, val = m.group(1), spec.pop(m.group(1))
-                if key.upper() != key and re.search(rf"\b{re.escape(key.upper())}\b", str(exc)):
+                val = spec.pop(key)
+                if key.upper() != key and re.search(rf"\b{re.escape(key.upper())}\b", said):
                     spec[key.upper()] = val
+                    self._renamed[key] = key.upper()
                 else:
                     self.dropped_features.add(key)
                 if not spec:
                     params.pop("degrees_of_freedom_spec", None)
         else:
             raise APIError("Meta kept refusing the Advantage+ opt-outs.", platform="Meta")
+        if validate:
+            return ""
         cid = str(out.get("id") or "")
         if not cid.isdigit():
             raise APIError("Meta did not return a creative id.", platform="Meta")
         return cid
+
+    def enhancements_on(self, creative_id: str) -> list[str]:
+        """Advantage+ enhancements Meta left on in a creative Vacho made, read back from Meta."""
+        dof = (self.get(str(creative_id), {"fields": "degrees_of_freedom_spec"}) or {}).get("degrees_of_freedom_spec")
+        feats = (dof or {}).get("creative_features_spec") or {}
+        return sorted(k for k, v in feats.items() if isinstance(v, dict) and v.get("enroll_status") == "OPT_IN")
+
+    def validate_ad(self, adset_id: str, creative: dict) -> None:
+        """Meta checks a whole ad (Page access, app Live, destination of the ad set) and creates nothing."""
+        self._post(f"{self.account}/ads", {"name": "Vacho: prueba", "adset_id": str(adset_id),
+                                           "creative": self._known_features(creative),
+                                           "status": "PAUSED", "execution_options": ["validate_only"]})
 
     def create_ad(self, name: str, adset_id: str, creative_id: str) -> str:
         out = self._post(f"{self.account}/ads", {"name": name[:400], "adset_id": adset_id,
@@ -904,6 +1028,16 @@ def preflight(reg, s, meta, report: dict, brief: dict | None) -> list[dict]:
             add("identidad", "error", f"Instagram {', '.join(bad)} no está conectado a la cuenta publicitaria")
     except Exception:  # noqa: BLE001
         pass
+    if hasattr(meta, "validate_ad"):  # 0.61: permissions first, before a single upload
+        from .launch_access import check as access
+        try:
+            report["access"] = access(reg, s.client, meta)
+            for r in report["access"]["checks"]:
+                if r["status"] != "ok":
+                    add(r["check"], r["status"], r["msg"] + (f" → {r['link']}" if r.get("link") else ""))
+        except RateLimitError as exc:
+            add("permisos", "error" if report.get("mode") == "execute" else "warn",
+                f"Meta limitó las llamadas y no pude revisar los permisos ({str(exc)[:120]}): reintenta en 15–30 minutos")
     conv = None
     try:
         from .naming import load as nload, template_regex
@@ -915,6 +1049,28 @@ def preflight(reg, s, meta, report: dict, brief: dict | None) -> list[dict]:
     if not out:
         add("todo", "ok", "sin problemas conocidos")
     return out
+
+
+def _last_month_style(meta, s, report: dict, brief: dict | None, rows: list[dict], cta: str) -> None:
+    """0.61: warns when a new text lacks what last month's texts had almost always. Never blocks."""
+    from .copy_rules import missing_parts, read_style
+    src = ((report.get("adset") or {}).get("copy_from") or {}).get("id") or (brief or {}).get("source_adset_id")
+    if not src:
+        return
+    try:
+        st = read_style(meta, src)
+    except VachoError:
+        return
+    if not st["texts"]:
+        return
+    report["last_month_style"] = st
+    for c in rows:
+        for msg in missing_parts(st, c["texts"]) if c.get("texts") else []:
+            c["issues"].append({"level": "warn", "msg": msg})
+    if st.get("whatsapp") and cta == "WHATSAPP_MESSAGE" and rows and not any(c.get("wa_prefill") for c in rows):
+        report["questions"].append("El mes pasado los anuncios abrían WhatsApp con un mensaje ya escrito (está en "
+                                   "last_month_style.whatsapp) y este mes no: ¿lo ponemos? Va en las columnas «Mensaje "
+                                   "prellenado» y «Saludo» del tracker.")
 
 
 def _next_adset_name(meta, s, name: str, month: str) -> str | None:
@@ -936,13 +1092,28 @@ def _tz_iso(d: date, tz: str, end: bool) -> str:
 def run(reg, client: str | None = None, month: str | None = None, execute: bool = False,
         confirm: bool = False, reason: str = "", google=None, meta=None, tab: str | None = None,
         source_adset_id: str | None = None, adset_name: str | None = None,
-        target_adset_id: str | None = None, new_adset: bool = False, line: int | None = None) -> dict:
+        target_adset_id: str | None = None, new_adset: bool = False, line: int | None = None,
+        rehearse: bool = False) -> dict:
+    """See _run. Executing runs one at a time per client, and can be stopped (launch_guard, 0.61)."""
+    how = dict(google=google, meta=meta, tab=tab, source_adset_id=source_adset_id, adset_name=adset_name,
+               target_adset_id=target_adset_id, new_adset=new_adset, line=line, rehearse=rehearse)
+    if not execute:
+        return _run(reg, client, month, False, confirm, reason, **how)
+    with only_one(reg.configs.root, reg.settings(client).client, "lanzamiento del mes"):
+        return _run(reg, client, month, True, confirm, reason, **how)
+
+
+def _run(reg, client: str | None, month: str | None, execute: bool, confirm: bool, reason: str, google=None,
+         meta=None, tab: str | None = None, source_adset_id: str | None = None, adset_name: str | None = None,
+         target_adset_id: str | None = None, new_adset: bool = False, line: int | None = None,
+         rehearse: bool = False) -> dict:
     """source_adset_id: copy this ad set instead of guessing last month's by name. adset_name: name for
     the copy. target_adset_id: put the ads in this existing ad set (no copy). Both must be in the
     client's ad account. new_adset: do not reuse this month's ad set when it sends to another WhatsApp
     number than the brief's (Meta locks the number): create a new one, the old one stays paused.
     line: the line of the month's proposal (0.54) when it has more than one for Meta; rows go by the tracker's
-    «Línea» column (empty = line 1)."""
+    «Línea» column (empty = line 1).
+    rehearse: on a dry run, Meta also checks the ad set and every creative (validate_only), creating nothing."""
     s = reg.settings(client)
     tz = s.timezone
     month = month or datetime.now(ZoneInfo(tz)).strftime("%Y-%m")
@@ -957,6 +1128,7 @@ def run(reg, client: str | None = None, month: str | None = None, execute: bool 
     local = isinstance(tracker, LocalTracker)
     values = tracker.values()
     cols, rows = month_rows(values, month)
+    whole_month = rows
     if line is not None and line < 1:
         raise InputError("line must be 1 or more.")
     line_q = None
@@ -985,7 +1157,8 @@ def run(reg, client: str | None = None, month: str | None = None, execute: bool 
 
     existing: set[str] = set()
     if meta is None and s.meta_write_access_token and s.meta_ad_account_id:
-        meta = LaunchClient(s.meta_write_access_token, s.meta_app_secret, s.meta_api_version, s.meta_account)
+        meta = LaunchClient(s.meta_write_access_token, s.meta_app_secret, s.meta_api_version, s.meta_account,
+                            stop_file=stop_path(reg.configs.root))
     if meta is not None:
         try:
             existing = _existing_ads(meta, s.meta_account)
@@ -998,7 +1171,23 @@ def run(reg, client: str | None = None, month: str | None = None, execute: bool 
                                      "duplicados: no creo nada." + (" Meta limitó las llamadas de la cuenta; "
                                      "reintenta en 15–30 minutos." if limited else ""), platform="Meta") from exc
     pieces, report["pieces"] = find_pieces(reg, s, http, month, meta)
-    checked = [check_row(r, month, existing, pieces) for r in rows]
+    from . import copy_rules
+    rules = copy_rules.load(reg.configs.root, s.client)
+    checked = [check_row(r, month, existing, pieces, rules) for r in rows]
+    if rules["one_title"]:
+        recent = None
+        if meta is not None:
+            try:
+                recent = copy_rules.recent_titles(meta, s.meta_account)
+            except VachoError as exc:
+                report["questions"].append("No pude leer los títulos de los anuncios recientes "
+                                           f"({str(exc)[:120]}): solo comparé los del mes entre sí.")
+        clash = copy_rules.check_titles(rules, [{"row": r["row"], "asset": r.get("asset"),
+                                                 "titles": split_texts(r.get("titles", ""))} for r in whole_month], recent)
+        for c in checked:
+            for msg in clash.get(c["row"], []):
+                c["issues"].append({"level": "error", "msg": msg})
+                c["ready"] = False
     report["rows"] = checked
     report["wa_numbers"] = sorted({r.get("wa_number", "").strip() for r in rows if r.get("wa_number", "").strip()})
     from . import brief as brief_mod
@@ -1111,6 +1300,18 @@ def run(reg, client: str | None = None, month: str | None = None, execute: bool 
         if execute and blocking:
             raise GuardrailError("La revisión previa encontró errores: " + "; ".join(blocking)[:400], platform="Meta")
     a = report["adset"]
+
+    def creative_of(c: dict, media: dict) -> dict:
+        """The creative of one row: the same for the rehearsal and for the real thing."""
+        ig = ((brief or {}).get("row_identity") or {}).get(str(c["row"])) or (brief or {}).get("ig_user_id") or \
+            s.meta_ig_user_id
+        return build_creative(s.meta_page_id, ig, c["asset"], c["texts"], media, cta, titles=c.get("titles"),
+                              link=cta_link, prefill=c.get("wa_prefill"), greeting=c.get("wa_greeting"))
+    if not execute and meta is not None:
+        _last_month_style(meta, s, report, brief, checked, cta)
+        if rehearse and ready and s.meta_page_id:
+            from .launch_rehearsal import rehearse as rehearsal
+            report["rehearsal"] = rehearsal(s, meta, report, ready, brief, creative_of)
     if not execute or not ready or not a or not (a["existing"] or (a["copy_from"] and a["new_name"])):
         return _save_report(reg, s, report)
 
@@ -1129,6 +1330,7 @@ def run(reg, client: str | None = None, month: str | None = None, execute: bool 
     adset_id = st.get("adset") or (report["adset"]["existing"] or {}).get("id")
     if not adset_id:
         src = report["adset"]["copy_from"]
+        st["source"] = src["id"]  # so the new month can be compared with the one it came from
         acc_ok = str(meta.get(src["id"], {"fields": "account_id"}).get("account_id")) == \
             s.meta_account.removeprefix("act_")
         if not acc_ok:
@@ -1150,6 +1352,10 @@ def run(reg, client: str | None = None, month: str | None = None, execute: bool 
                                          whatsapp=want_wa or None)
             st["adset"], st["budget_set"], st["whatsapp_set"] = new, bool(minor), bool(want_wa)
             _save_state(sp, st)
+            gone = sorted(getattr(meta, "retired", set()) or [])
+            if gone:
+                report["questions"].append("Le quité a la audiencia copiada lo que Meta ya no acepta: "
+                                           f"{', '.join(gone)}. A quién le habla no cambia.")
             report["adset"]["recreated"] = {
                 "why": why[:300], "whatsapp": want_wa or None, "old_attribution": cfg.get("attribution_spec"),
                 "attribution": "1 día después del clic" if attr == ATTRIBUTION_FALLBACK else "la del origen"}
@@ -1172,16 +1378,21 @@ def run(reg, client: str | None = None, month: str | None = None, execute: bool 
                 try:
                     adset_id = meta.copy_adset(src["id"], start, end)
                 except VachoError as exc:
-                    if not ATTRIBUTION_RX.search(str(exc)):
+                    if not must_recreate(exc):
                         raise
                     adset_id = recreate(str(exc),
                                         "Meta no aceptó copiar el conjunto por su ventana de atribución: lo "
                                         "recreé igual (segmentación, optimización, destino, puja) con 1 día "
-                                        "después del clic. Revísalo en Ads Manager antes de prender.")
+                                        "después del clic. Revísalo en Ads Manager antes de prender."
+                                        if ATTRIBUTION_RX.search(str(exc)) else
+                                        "Meta no aceptó copiar el conjunto por un ajuste viejo de su audiencia: lo recreé "
+                                        "igual, sin ese ajuste. Revísalo en Ads Manager antes de prender.")
             st["adset"] = adset_id  # saved before the rename: a re-run never copies twice
             _save_state(sp, st)
             if not report["adset"].get("recreated"):
                 meta.rename(adset_id, report["adset"]["new_name"])
+        except LaunchStopped:
+            raise
         except Exception as exc:
             log.append(**base, entity_type="adset", entity_id=src["id"], entity_name=src["name"],
                        action="launch_copy_adset", field="copy", before="", after="", status="failed",
@@ -1215,6 +1426,12 @@ def run(reg, client: str | None = None, month: str | None = None, execute: bool 
     files = reg.configs.root / "launch" / s.client / month / "files"
     cells: dict[str, str] = {}
     name_col, notes_col = _vacho_columns(cols, values, tracker, s.tracker_write or local)
+    same_error, looked, left_on = ["", 0], set(), set()
+
+    def stop_here(c: dict, why: str) -> None:
+        for x in ready:
+            if x is not c and not x.get("result"):
+                x["result"] = f"pendiente: {why}"
     for c in ready:
         key = str(c["row"])
         rs = st["rows"].setdefault(key, {})
@@ -1249,12 +1466,15 @@ def run(reg, client: str | None = None, month: str | None = None, execute: bool 
                     rs["media"] = {"kind": "video", "video_id": rs["video_id"], "thumbnail": thumb}
                 _save_state(sp, st)
             if not rs.get("creative_id"):
-                ig = ((brief or {}).get("row_identity") or {}).get(str(c["row"])) or \
-                    (brief or {}).get("ig_user_id") or s.meta_ig_user_id
-                rs["creative_id"] = meta.create_creative(build_creative(
-                    s.meta_page_id, ig, c["asset"], c["texts"], rs["media"], cta,
-                    titles=c.get("titles"), link=cta_link))
+                rs["creative_id"] = meta.create_creative(creative_of(c, rs["media"]))
                 _save_state(sp, st)
+                kind = rs["media"]["kind"]
+                if kind not in looked and hasattr(meta, "enhancements_on"):  # one look per kind of piece is enough
+                    looked.add(kind)
+                    try:
+                        left_on.update(meta.enhancements_on(rs["creative_id"]))
+                    except VachoError:
+                        pass
             if not rs.get("ad_id"):
                 try:
                     rs["ad_id"] = meta.create_ad(c["asset"], adset_id, rs["creative_id"])
@@ -1265,9 +1485,7 @@ def run(reg, client: str | None = None, month: str | None = None, execute: bool 
                     # unusable: forget it and make a new one (works once the app is Live)
                     rs.pop("creative_id", None)
                     _save_state(sp, st)
-                    rs["creative_id"] = meta.create_creative(build_creative(
-                        s.meta_page_id, ig, c["asset"], c["texts"], rs["media"], cta,
-                        titles=c.get("titles"), link=cta_link))
+                    rs["creative_id"] = meta.create_creative(creative_of(c, rs["media"]))
                     _save_state(sp, st)
                     try:
                         rs["ad_id"] = meta.create_ad(c["asset"], adset_id, rs["creative_id"])
@@ -1299,14 +1517,29 @@ def run(reg, client: str | None = None, month: str | None = None, execute: bool 
                 cells[f"{_col_letter(cols['preview'])}{c['row']}"] = rs["preview"]
             if name_col is not None:
                 cells[f"{_col_letter(name_col)}{c['row']}"] = c["asset"]
+            same_error = ["", 0]
+        except LaunchStopped as exc:
+            c["result"] = "pendiente: lo paraste"
+            stop_here(c, "lo paraste")
+            report["questions"].append(str(exc).removeprefix("[Meta] "))
+            report["stopped"] = True
+            break
         except VachoError as exc:
             c["result"] = f"falló: {str(exc)[:200]}"
             log.append(**base, entity_type="ad", entity_id=rs.get("ad_id") or "", entity_name=c["asset"],
                        action="launch_create_ad", field="status", before="", after="", status="failed",
                        error=str(exc)[:300])
+            if PAGE_ACCESS_RX.search(str(exc)):
+                from .launch_access import USERS, page_steps
+                stop_here(c, "falta el permiso de la página")
+                report["questions"].append(f"El usuario de cambios no puede anunciar con la página {s.meta_page_id}: "
+                                           f"ninguna otra pieza pasaría. {USERS} → "
+                                           + " ".join(page_steps(s.meta_page_id or "", False)))
+                break
+            said = re.sub(r"fbtrace_id \S+", "", str(exc))
+            same_error = [said, same_error[1] + 1 if same_error[0] == said else 1]
             if isinstance(exc, DevModeError):
-                for x in [x for x in ready if x is not c and not x.get("result")]:
-                    x["result"] = "pendiente: la app de Meta está en modo desarrollo"
+                stop_here(c, "la app de Meta está en modo desarrollo")
                 report["questions"].append(
                     "Meta no deja crear anuncios con una app en modo desarrollo (subcode 1885183). En "
                     "developers.facebook.com → la app de Vacho: carga la política de privacidad "
@@ -1315,13 +1548,26 @@ def run(reg, client: str | None = None, month: str | None = None, execute: bool 
                 break
             if isinstance(exc, RateLimitError):
                 # every further call would also be refused and lengthen the wait: stop here, resume later
-                rest = [x for x in ready if x is not c and not x.get("result")]
-                for x in rest:
-                    x["result"] = "pendiente: Meta limitó las llamadas"
+                stop_here(c, "Meta limitó las llamadas")
                 report["questions"].append("Meta limitó las llamadas de la cuenta a mitad del lanzamiento: paré "
                                            "para no alargar la espera. Lo hecho quedó guardado; reintenta en "
                                            "15–30 minutos y Vacho sigue donde quedó, sin duplicar.")
                 break
+            if same_error[1] >= 3:
+                stop_here(c, "paré: las últimas 3 fallaron por lo mismo")
+                report["questions"].append(f"Las últimas 3 piezas fallaron por lo mismo ({str(exc)[:200]}): paré para no "
+                                           "repetir el error en las demás. Al corregirlo, vuelve a correr y sigo ahí.")
+                break
+    if left_on:
+        report["questions"].append(f"Meta dejó prendidas estas mejoras automáticas aunque Vacho las apaga: "
+                                   f"{', '.join(sorted(left_on))}. Apágalas en Ads Manager antes de prender.")
+    if getattr(meta, "waited", 0) >= 60:
+        report["waited_min"] = round(meta.waited / 60, 1)
+        report["questions"].append(f"La cuenta estuvo cerca de su límite de llamadas: esperé {report['waited_min']} min en "
+                                   "total para no cortar el lanzamiento.")
+    if report["created"] and st.get("source"):
+        from .launch_compare import after_launch
+        report["comparison"] = after_launch(meta, s.meta_account, adset_id, st["source"])
     dropped = sorted(getattr(meta, "dropped_features", set()) or [])
     if dropped:
         report["questions"].append("Meta ya no acepta apagar por API estas mejoras de Advantage+ creative: "

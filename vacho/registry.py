@@ -10,6 +10,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from .config import ClientConfigs, Settings
+from .month_guard import project
 from .sources.ga4 import GA4Source, build_ga4_client
 from .sources.google_ads import GoogleAdsSource, build_google_ads_client
 from .sources.meta import MetaSource
@@ -106,4 +107,5 @@ class Registry:
         return self._cached("meta_write", s, lambda s: MetaWriter(
             MetaWriteClient(s.meta_write_access_token, s.meta_app_secret, s.meta_api_version),
             s.meta_account, Changelog(self.configs.root / s.changelog_path, s.timezone),
-            s.client, s.max_budget_change_pct))
+            s.client, s.max_budget_change_pct,
+            month=lambda client, obj, new, cur, **how: project(self, s, client, obj, new, cur, **how)))

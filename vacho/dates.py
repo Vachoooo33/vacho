@@ -80,3 +80,20 @@ def parse_date_range(value: str, today: date | None = None, tz: str = "America/L
         return DateRange(start, end, "custom")
 
     raise InputError(f"Unsupported date_range '{value}'. Use one of: {', '.join(SUPPORTED)}.")
+
+
+def meta_time(v) -> datetime | None:
+    """'2026-12-31T23:59:00-0500' as Meta sends it → aware datetime (None if empty or unreadable)."""
+    if not v:
+        return None
+    try:
+        t = datetime.fromisoformat(str(v))
+    except ValueError:
+        return None
+    return t if t.tzinfo else None
+
+
+def ended(end_time, now: datetime | None = None) -> bool:
+    """An ad set past its end date: Meta still says ACTIVE, but it spends nothing (0.61)."""
+    t = meta_time(end_time)
+    return bool(t and t <= (now or datetime.now(t.tzinfo)))

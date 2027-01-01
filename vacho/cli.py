@@ -132,6 +132,27 @@ def _parte_after_sync(reg, log: str | None) -> None:
                                ensure_ascii=False, default=str) + "\n")
 
 
+def _agenda(reg: Registry, clients: list[str | None], log: str | None) -> bool:
+    """0.61: changes the user left saved (stepped budgets, timed pauses). One client's problem never stops the rest."""
+    from .agenda import run_due
+    ok = True
+    for c in clients:
+        try:
+            out = run_due(reg, c)
+        except VachoError as exc:
+            out = {"client": c, "changed": [], "errors": [{"error": str(exc)[:200]}]}
+        if not (out["changed"] or out.get("errors")):
+            continue
+        ok = ok and not out.get("errors")
+        _print({"agenda": out})
+        if log:
+            Path(log).parent.mkdir(parents=True, exist_ok=True)
+            with Path(log).open("a", encoding="utf-8") as f:
+                f.write(json.dumps({"at": datetime.now().isoformat(timespec="seconds"), "agenda": out},
+                                   ensure_ascii=False) + "\n")
+    return ok
+
+
 def _freeroam_line(x: dict) -> str:
     """One plain line per Free Roam change, for the terminal."""
     t, name = x.get("type"), x.get("campaign") or x.get("keyword") or x.get("text") or ""
@@ -192,6 +213,10 @@ def run(argv: list[str]) -> int:
                     help="Only this platform's lines of the plan (default: every platform)")
     fr.add_argument("--client")
     fr.add_argument("--execute", action="store_true", help="Apply the changes (default: preview only)")
+    ga = sub.add_parser("agenda", help="Changes saved for later on Meta: stepped budget increases, timed on/off (0.61)")
+    ga.add_argument("--client")
+    ga.add_argument("--run", action="store_true", help="Do now what is due (the daily task and the timers call this)")
+    ga.add_argument("--cancelar", metavar="ID", help="Cancel a pending change (needs --client if you have several)")
     hc = sub.add_parser("health", help="Health alerts from the local store: tracking, spend, sync, GA4 vs Ads")
     hc.add_argument("--client")
     cp = sub.add_parser("competencia", help="Competitors: links to their active ads and the last readings")
@@ -387,6 +412,7 @@ def run(argv: list[str]) -> int:
                 if a.log:
                     _log(Path(a.log), out)
             if a.freeroam:
+                ok = _agenda(reg, [a.client] if a.client else _daily_clients(reg), a.log) and ok
                 ok = _freeroam(reg, None if not a.client else [a.client], True, a.log, once_per_day=True) and ok
                 _parte_after_sync(reg, a.log)
             return 0 if ok else 1
@@ -446,6 +472,16 @@ def run(argv: list[str]) -> int:
             out = parte(reg, [a.client] if a.client else _daily_clients(reg), send=a.enviar, force=a.forzar)
             print(out.pop("text", ""))
             _print(out)
+            return 0
+        if a.cmd == "agenda":
+            from . import agenda
+            if a.cancelar:
+                _print(agenda.cancel(reg, a.client, a.cancelar))
+                return 0
+            who = [a.client] if a.client else _daily_clients(reg)
+            if a.run:
+                return 0 if _agenda(reg, who, str(reg.configs.root / "data" / "logs" / "agenda.log")) else 1
+            _print([agenda.listing(reg, c) for c in who])
             return 0
         if a.cmd == "freeroam":
             plats = [a.plataforma.replace("-", "_")] if a.plataforma else None

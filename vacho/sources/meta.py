@@ -217,6 +217,19 @@ class MetaSource:
                   "time_increment": 1, "use_unified_attribution_setting": "true", "limit": 500}
         return self._insights(params, dr)
 
+    def adset_dates_raw(self) -> list[dict]:
+        """0.61: ACTIVE ad sets with an end date. Meta keeps saying ACTIVE after the date, when they spend nothing."""
+        from ..dates import meta_time
+        from ..writes.meta_write import OFFSET_1
+        rows = self.client.get_all(f"{self.account}/adsets", {
+            "fields": "id,name,end_time,daily_budget,effective_status", "limit": 200,
+            "effective_status": json.dumps(["ACTIVE"])})
+        k = 1 if str(self.client.get(self.account, {"fields": "currency"}).get("currency") or "").upper() in OFFSET_1 \
+            else 100
+        return [{"id": str(a["id"]), "name": a.get("name"), "end": t,
+                 "daily_budget": int(a["daily_budget"]) / k if a.get("daily_budget") else None}
+                for a in rows if a.get("effective_status") == "ACTIVE" and (t := meta_time(a.get("end_time")))]
+
     def funds_raw(self) -> dict:
         """0.58.6: the account fields that say what is left to spend (see vacho.funds)."""
         from ..funds import META_FIELDS

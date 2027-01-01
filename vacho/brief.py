@@ -106,16 +106,18 @@ def _run_rate(meta, account: str, today: date) -> float | None:
 
 def _committed(meta, s, currency: str) -> float | None:
     """Daily budgets of what is ON right now: active ABO ad sets + active CBO campaigns (each once).
-    Unlike the last 7 days' spend, this sees a pause made today. Lifetime budgets are left out."""
+    Unlike the last 7 days' spend, this sees a pause made today. Lifetime budgets are left out, and so are ad
+    sets whose end date passed (0.61): Meta keeps calling them ACTIVE but they spend nothing."""
+    from .dates import ended
     try:
         sets = meta.read.get_all(f"{s.meta_account}/adsets", {
-            "fields": "id,effective_status,daily_budget,account_id,"
+            "fields": "id,effective_status,daily_budget,account_id,end_time,"
                       "campaign{id,effective_status,daily_budget}", "limit": 500})
     except VachoError:
         return None
     acc, total, cbo = s.meta_account.removeprefix("act_"), 0.0, {}
     for a in sets:
-        if str(a.get("account_id", acc)) != acc or a.get("effective_status") != "ACTIVE":
+        if str(a.get("account_id", acc)) != acc or a.get("effective_status") != "ACTIVE" or ended(a.get("end_time")):
             continue
         camp = a.get("campaign") or {}
         if camp.get("daily_budget"):
@@ -148,10 +150,13 @@ def _identities(meta, s) -> list[dict]:
 
 def _plan_meta(reg, client: str, month: str) -> tuple[float | None, str | None]:
     from . import portal_plan
+    from .month import local_plan
     try:
         plan, note = portal_plan.current(reg, client, month)
     except VachoError as exc:
-        return None, str(exc)[:160]
+        plan, note = None, str(exc)[:160]
+    if not plan:  # 0.61: no portal, or nothing there for this month: the plan saved on this PC
+        plan = local_plan(reg.configs.root, client, month)
     if not plan:
         return None, note or "No hay plan de medios del mes en el portal."
     meta = (plan.get("platforms") or {}).get("meta")

@@ -1188,7 +1188,8 @@ def _register_writes(mcp: FastMCP, reg: Registry) -> None:
                         client: Client = None, dry_run: bool = True, confirm: bool = False) -> dict:
         """Pause or activate a Meta campaign, ad set or ad. dry_run=True (default) shows
         before/after without changing anything. Executing needs dry_run=False AND confirm=True
-        AND a reason. Deleting/archiving is impossible by design."""
+        AND a reason. Deleting/archiving is impossible by design. `ended_warning`: it is past its end date and will
+        not spend even if ACTIVE; offer meta_set_schedule."""
         return tools.meta_set_status(reg, entity_type, entity_id, status, client, dry_run,
                                      confirm, reason)
 
@@ -1199,11 +1200,82 @@ def _register_writes(mcp: FastMCP, reg: Registry) -> None:
                                   gt=0, description="New daily budget in account currency, "
                                                     "e.g. 150.50")],
                               reason: Reason = "", client: Client = None, dry_run: bool = True,
-                              confirm: bool = False) -> dict:
-        """Change a Meta daily budget, capped at ±20% per day vs the start-of-day budget.
-        dry_run=True by default; executing needs dry_run=False, confirm=True and a reason."""
+                              confirm: bool = False,
+                              override_limit: Annotated[bool, Field(
+                                  description="Pass the daily limit for THIS change only, after the user said yes to "
+                                              "this exact amount. Never on your own initiative")] = False,
+                              confirm_high_risk: Annotated[bool, Field(
+                                  description="The user's second yes, asked again after showing them the risk (over "
+                                              "+50%, or no plan saved for the month)")] = False) -> dict:
+        """Change a Meta daily budget. Increases are capped at +20% a day vs the start-of-day budget; cuts apply at
+        once. dry_run=True by default; executing needs dry_run=False, confirm=True and a reason.
+        More than +20% in one go (0.61): first offer meta_ramp_budget (a step a day, no learning restart). If the
+        user still wants it today, dry run with override_limit=True and show them `risk`, `month_in_words` and the
+        before → after; execute only with their yes to that amount (risk.second_confirmation: ask twice). It is
+        refused if the month would go over its approved plan. Show `warnings` (e.g. the ad set already ended)."""
         return tools.meta_set_daily_budget(reg, entity_type, entity_id, new_daily_budget, client,
-                                           dry_run, confirm, reason)
+                                           dry_run, confirm, reason, override_limit, confirm_high_risk)
+
+    @mcp.tool(annotations=WRITE)
+    @_clear_errors
+    def meta_set_schedule(adset_id: Annotated[str, Field(pattern=r"^\d{5,25}$")],
+                          end: Annotated[str | None, Field(
+                              description="New end, YYYY-MM-DD (until 23:59) or YYYY-MM-DD HH:MM, ad account time")] = None,
+                          start: Annotated[str | None, Field(
+                              description="New start, same format; only if it has not started yet")] = None,
+                          reason: Reason = "", client: Client = None, dry_run: bool = True, confirm: bool = False,
+                          over_plan_ok: Annotated[bool, Field(
+                              description="The user said yes to going over the month's plan with these dates")] = False
+                          ) -> dict:
+        """Dates of an existing Meta ad set (0.61): move its end, or its start if it has not begun. Use it when an ad
+        set is ACTIVE but past its end date (it spends nothing), to extend it, or to leave a stop date: Meta applies
+        the date by itself, so it works with the PC off. dry_run=True (default) shows before → after, the month's
+        projection against the plan and warnings; an ACTIVE ad set that had ended starts spending again at once, so
+        say it before asking. Executing needs dry_run=False, confirm=True and a reason."""
+        return tools.meta_set_schedule(reg, adset_id, end, start, client, dry_run, confirm, reason, over_plan_ok)
+
+    @mcp.tool(annotations=WRITE)
+    @_clear_errors
+    def meta_ramp_budget(entity_type: Literal["campaign", "adset"], entity_id: str,
+                         target_daily_budget: Annotated[float, Field(
+                             gt=0, description="Daily budget to reach, account currency, e.g. 100")],
+                         reason: Reason = "", client: Client = None, dry_run: bool = True,
+                         confirm: bool = False) -> dict:
+        """Take a Meta daily budget up to a target in daily steps of the limit (55 → 66 → 79 → 95 → 100), without a
+        chat open (0.61): the first step now, one more each morning with Vacho's daily task. It stops by itself if
+        someone else changes that budget, if a step would break the month's plan, or after 3 days off.
+        dry_run=True (default) shows every step and the month's projection. Executing needs confirm and a reason."""
+        from .agenda import ramp
+        return ramp(reg, client, entity_type, entity_id, target_daily_budget, dry_run=dry_run, confirm=confirm,
+                    reason=reason)
+
+    @mcp.tool(annotations=WRITE)
+    @_clear_errors
+    def meta_schedule_status(entity_type: Literal["campaign", "adset", "ad"],
+                             entity_ids: Annotated[list[str], Field(min_length=1, max_length=20)],
+                             status: Literal["ACTIVE", "PAUSED"],
+                             at: Annotated[str, Field(description="YYYY-MM-DD HH:MM, ad account time")],
+                             back_at: Annotated[str | None, Field(
+                                 description="When to do the opposite (e.g. back on after a holiday)")] = None,
+                             reason: Reason = "", client: Client = None, dry_run: bool = True,
+                             confirm: bool = False) -> dict:
+        """Turn on or pause Meta objects at a date and time, and optionally back (a holiday), without a chat open
+        (0.61). It runs from the user's PC, which must be on around that time; say so. For a plain stop date prefer
+        meta_set_schedule: Meta applies it even with the PC off. dry_run=True (default) shows what it would save;
+        saving needs dry_run=False, confirm=True and a reason."""
+        from .agenda import at_time
+        return at_time(reg, client, entity_type, entity_ids, status, at, back_at=back_at, dry_run=dry_run,
+                       confirm=confirm, reason=reason)
+
+    @mcp.tool(annotations=LOCAL)
+    @_clear_errors
+    def meta_agenda(cancel_id: Annotated[str | None, Field(
+            description="Id of a pending change to cancel; empty = only list")] = None, client: Client = None) -> dict:
+        """Meta changes saved for later (0.61): stepped budget increases and timed on/off. Lists the pending ones and
+        the last ones done, stopped or missed with the reason; cancel_id cancels one (the budget or status stays as it
+        is now)."""
+        from . import agenda
+        return agenda.cancel(reg, client, cancel_id) if cancel_id else agenda.listing(reg, client)
 
 
 KW = Annotated[list[str], Field(min_length=1, max_length=20, description="1-20 keyword texts, no brackets.")]
@@ -1461,7 +1533,7 @@ def _root_env() -> dict:
         return {}
 
 
-CLI_COMMANDS = ("update", "conectar", "lanzar", "sync", "atencion", "status", "export", "publish", "schedule", "google-auth", "freeroam", "backup",
+CLI_COMMANDS = ("update", "conectar", "lanzar", "sync", "atencion", "status", "export", "publish", "schedule", "google-auth", "agenda", "freeroam", "backup",
                 "health", "saldo", "competencia", "parte", "notes", "informe", "presentacion", "contexto", "objetivos", "lab")
 
 

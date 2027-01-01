@@ -113,10 +113,19 @@ def meta_set_status(reg: Registry, entity_type, entity_id, status, client=None, 
 
 
 def meta_set_daily_budget(reg: Registry, entity_type, entity_id, new_daily_budget, client=None,
-                          dry_run=True, confirm=False, reason="") -> dict:
+                          dry_run=True, confirm=False, reason="", override_limit=False,
+                          confirm_high_risk=False) -> dict:
     s = reg.settings(client)
     return {"client": s.client, **reg.meta_writer(s).set_daily_budget(
-        entity_type, entity_id, new_daily_budget, dry_run=dry_run, confirm=confirm, reason=reason)}
+        entity_type, entity_id, new_daily_budget, dry_run=dry_run, confirm=confirm, reason=reason,
+        override_limit=override_limit, confirm_high_risk=confirm_high_risk)}
+
+
+def meta_set_schedule(reg: Registry, adset_id, end=None, start=None, client=None, dry_run=True, confirm=False,
+                      reason="", over_plan_ok=False) -> dict:
+    s = reg.settings(client)
+    return {"client": s.client, **reg.meta_writer(s).set_schedule(
+        adset_id, end, start, dry_run=dry_run, confirm=confirm, reason=reason, over_plan_ok=over_plan_ok)}
 
 
 def gads_add_keywords(reg: Registry, ad_group_id, keywords, match_type="EXACT", negative=False,

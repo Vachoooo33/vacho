@@ -188,7 +188,7 @@ def client_parte(reg, client: str | None, today: date | None = None) -> dict:
     month = y.strftime("%Y-%m")
     plan = _plan(reg, s.client, month)
     month_days = (y.day, monthrange(y.year, y.month)[1])
-    blocks, currency, last_day, funds_rows = [], None, None, []
+    blocks, currency, last_day, funds_rows, dates = [], None, None, [], []
     store = reg.store
     if store.exists:
         with store.connect() as con:
@@ -206,6 +206,7 @@ def client_parte(reg, client: str | None, today: date | None = None) -> dict:
                 amount = ((plan or {}).get("platforms") or {}).get(p)
                 blocks.append(platform_block(rows, p, y, ceilings.get(p) or ceilings.get("*"), amount, month_days))
             funds_rows = store.funds(con, s.client)
+            dates = store.adset_dates(con, s.client)
             currency = (con.execute("SELECT any_value(currency) FROM fact_daily WHERE client = ? AND currency "
                                     "IS NOT NULL", [s.client]).fetchone() or [None])[0]
     try:
@@ -234,7 +235,52 @@ def client_parte(reg, client: str | None, today: date | None = None) -> dict:
             "yesterday": y.isoformat(), "currency": currency or (plan or {}).get("currency") or "",
             "stale": bool(last_day and last_day < y) or not last_day,
             "last_day": last_day.isoformat() if last_day else None,
+            "dates": dates_view(dates, today, ZoneInfo(s.timezone)),
+            "agenda": agenda_news(reg.configs.root, s.client, y.isoformat()),
             "alerts": alerts[:3], "platforms": blocks, "funds": funds_view(funds_rows, blocks, today)}
+
+
+ENDED_DAYS, ENDING_DAYS = 7, 2  # an ad set that ended long ago was left on purpose: not news any more
+
+
+def dates_view(rows: list[dict], today: date, tz: ZoneInfo) -> dict:
+    """0.61: {ended: on but past the end date (spends nothing), ending: the ones about to}."""
+    out: dict = {"ended": [], "ending": []}
+    for r in rows:
+        end = r["end"].astimezone(tz)
+        days = (end.date() - today).days
+        item = {"name": r["name"], "end": end.date().isoformat(), "daily_budget": r["daily_budget"]}
+        if end <= datetime.now(tz) and -ENDED_DAYS <= days <= 0:
+            out["ended"].append(item)
+        elif end > datetime.now(tz) and 0 <= days <= ENDING_DAYS:
+            out["ending"].append(item)
+    return out
+
+
+def dates_lines(d: dict) -> list[str]:
+    def names(rows):
+        some = ", ".join(f"«{r['name']}»" for r in rows[:3])
+        return some + (f" y {len(rows) - 3} más" if len(rows) > 3 else "")
+
+    def day(iso):
+        x = date.fromisoformat(iso)
+        return f"{x.day} {MONTHS[x.month - 1]}"
+    out = []
+    if d.get("ended"):
+        one, rows = len(d["ended"]) == 1, d["ended"]
+        out.append(f"Meta: {names(rows)} {'sigue prendido' if one else 'siguen prendidos'} pero "
+                   f"{'terminó' if one else 'terminaron'} el {day(rows[-1]['end'])}: ya no "
+                   f"{'gasta' if one else 'gastan'}. Cambia la fecha de fin si {'debe' if one else 'deben'} seguir.")
+    if d.get("ending"):
+        one, rows = len(d["ending"]) == 1, d["ending"]
+        out.append(f"Meta: {names(rows)} {'termina' if one else 'terminan'} el {day(rows[0]['end'])}. Si "
+                   f"{'sigue' if one else 'siguen'} el próximo mes, cambia la fecha antes.")
+    return out
+
+
+def agenda_news(root, client: str, since: str) -> list[str]:
+    from .agenda import news
+    return news(root, client, since)
 
 
 def funds_view(rows: list[dict], blocks: list[dict], today: date) -> list[dict]:
@@ -307,6 +353,7 @@ def lines(p: dict) -> dict:
     if p["stale"]:
         ojo.insert(0, "Los datos llegan hasta " + (p["last_day"] or "ningún día")
                    + ": el sync de hoy no trajo ayer. Corre `vacho sync` y luego `vacho parte --enviar`.")
+    ojo += dates_lines(p.get("dates") or {}) + list(p.get("agenda") or [])
     for b in p["platforms"]:
         nm = b["name"]
         for kind, ratio in b["alerts"]:

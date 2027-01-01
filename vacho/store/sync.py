@@ -256,7 +256,23 @@ class Syncer:
             for dim in ("gender", "region"):
                 out[dim] = self._segment(con, s, platform, src, account, dr, dim)
             out["funds"] = self._funds(con, s, platform, src, account)
+        if platform == "meta":
+            out["dates"] = self._dates(con, s, src, account)
         return out
+
+    def _dates(self, con, s, src, account: str) -> dict:
+        """0.61: which ad sets are on and when they end, so the daily note can say «on but past its end date».
+        Never fails the sync."""
+        fetch = getattr(src, "adset_dates_raw", None)
+        if fetch is None:
+            return {"status": "skipped"}
+        try:
+            rows = fetch()
+            self.store.save_adset_dates(con, s.client, account, rows, now())
+        except Exception as exc:  # noqa: BLE001 - extra data: the sync already worked
+            msg = str(exc) if isinstance(exc, VachoError) else f"{type(exc).__name__}: {str(exc)[:200]}"
+            return {"status": "error", "error": clean(msg)[:200]}
+        return {"status": "ok", "with_end_date": len(rows)}
 
     def _funds(self, con, s, platform: str, src, account: str) -> dict:
         """0.58.6: what is left to spend in the account (prepaid balance, spending limit or account budget).

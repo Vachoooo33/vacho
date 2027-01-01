@@ -91,6 +91,29 @@ def _retry_delay(resp: requests.Response) -> float | None:
     return float(ra) if ra and ra.replace(".", "", 1).isdigit() else None
 
 
+def usage(resp) -> dict:
+    """{"pct": 0-100+, "wait_min": minutes or 0} from the usage headers Meta sends with its answers (0.61): how
+    close the ad account is to being throttled. Missing or odd headers read as 0: they never stop a call."""
+    headers = getattr(resp, "headers", None) or {}
+    pct, wait = 0.0, 0.0
+
+    def num(v) -> float:
+        return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else 0.0
+    for name in ("X-Business-Use-Case-Usage", "X-Ad-Account-Usage"):
+        try:
+            data = json.loads(headers.get(name) or headers.get(name.lower()) or "{}")
+        except (ValueError, TypeError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        rows = [data] if "acc_id_util_pct" in data else \
+            [r for v in data.values() if isinstance(v, list) for r in v if isinstance(r, dict)]
+        for r in rows:
+            pct = max(pct, *(num(r.get(k)) for k in ("call_count", "total_cputime", "total_time", "acc_id_util_pct")))
+            wait = max(wait, num(r.get("estimated_time_to_regain_access")))
+    return {"pct": pct, "wait_min": wait}
+
+
 class MetaReadClient:
     def __init__(self, token: str, app_secret: str | None = None, version: str = "v24.0",
                  session: requests.Session | None = None,

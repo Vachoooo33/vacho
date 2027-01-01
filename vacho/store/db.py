@@ -98,6 +98,11 @@ CREATE TABLE IF NOT EXISTS account_funds (
   currency VARCHAR, remaining DOUBLE, spend_limit DOUBLE, spent DOUBLE, detail VARCHAR,
   checked_at TIMESTAMP NOT NULL, PRIMARY KEY (client, platform, account_id)
 );
+CREATE TABLE IF NOT EXISTS adset_dates (
+  client VARCHAR NOT NULL, account_id VARCHAR NOT NULL, adset_id VARCHAR NOT NULL, name VARCHAR,
+  end_time TIMESTAMPTZ NOT NULL, daily_budget DOUBLE, checked_at TIMESTAMP NOT NULL,
+  PRIMARY KEY (client, account_id, adset_id)
+);
 CREATE TABLE IF NOT EXISTS competitor_ads (
   client VARCHAR NOT NULL, competitor VARCHAR NOT NULL, platform VARCHAR NOT NULL, seen_on DATE NOT NULL,
   ad_key VARCHAR NOT NULL, ad_id VARCHAR, started DATE, format VARCHAR, hook VARCHAR, offer VARCHAR, price VARCHAR,
@@ -343,6 +348,20 @@ class Store:
                     "spent, detail, checked_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     [client, platform, account_id, f.get("kind"), f.get("currency"), f.get("remaining"),
                      f.get("limit"), f.get("spent"), f.get("detail"), checked_at])
+
+    def save_adset_dates(self, con, client: str, account_id: str, rows: list[dict], checked_at) -> None:
+        """0.61: Meta ad sets that are ACTIVE and have an end date, as of the last sync."""
+        con.execute("DELETE FROM adset_dates WHERE client=? AND account_id=?", [client, account_id])
+        for r in rows:
+            con.execute("INSERT OR REPLACE INTO adset_dates VALUES (?, ?, ?, ?, ?, ?, ?)",
+                        [client, account_id, r["id"], r.get("name"), r["end"], r.get("daily_budget"), checked_at])
+
+    def adset_dates(self, con, client: str) -> list[dict]:
+        """`end` as text in UTC, so reading it needs no time zone package."""
+        return [{"id": i, "name": n, "end": datetime.fromtimestamp(e, timezone.utc), "daily_budget": b}
+                for i, n, e, b in con.execute(
+                    "SELECT adset_id, name, epoch(end_time), daily_budget FROM adset_dates WHERE client = ? "
+                    "ORDER BY end_time, name", [client]).fetchall()]
 
     def funds(self, con, client: str) -> list[dict]:
         cols = ("platform", "account_id", "kind", "currency", "remaining", "spend_limit", "spent", "detail",

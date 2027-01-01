@@ -14,6 +14,10 @@ Vacho folder, so it syncs every client and leaves a log line per run. If VACHO_P
 is set in .env, the task adds `--publish`: after each client syncs, its daily totals go to
 the client portal. A second task, "Vacho backup", runs `vacho backup` on Sundays at 23:00.
 
+0.61: a change saved for an hour (agenda.py: turn on or pause something on a date) also gets its own one-time task,
+"Vacho agenda <id>", that runs `vacho agenda --run` at that minute and removes itself a day later. If the PC was off,
+the daily task catches up.
+
 The task points at the Python that runs this command. After updating Vacho (or the
 plugin), run `vacho schedule install` again so it points at the new copy.
 """
@@ -23,12 +27,14 @@ from __future__ import annotations
 import re
 import subprocess
 import sys
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from .errors import InputError
 
 TASK = "Vacho sync"
 BACKUP_TASK = "Vacho backup"
+ONCE_TASK, ONCE_TAG = "Vacho agenda", "# vacho-once"  # 0.61: one-time runs of the agenda
 TAG = "# vacho-sync"          # also matches "# vacho-sync-backup", so install/remove handle both lines
 BACKUP_AT = ("Sunday", 23, 0)  # weekly backup: Sunday 23:00 local time
 TIME_RE = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)$")
@@ -110,6 +116,49 @@ def install(home: Path, at: str = "07:00", python: str | None = None,
     ok = r.returncode == 0
     return {"ok": ok, "system": "cron", "at": at, "publish": publish,
             "error": None if ok else (r.stderr or r.stdout).strip()[:500]}
+
+
+def once_windows(home: Path, python: str, at: datetime, name: str) -> str:
+    """`at` in this PC's own time. The end boundary lets Windows delete the task by itself a day later."""
+    fmt = "%Y-%m-%dT%H:%M:%S"
+    return "; ".join([
+        f"$a = New-ScheduledTaskAction -Execute {_ps_quote(python)} -Argument '-m vacho agenda --run' "
+        f"-WorkingDirectory {_ps_quote(home)}",
+        f"$t = New-ScheduledTaskTrigger -Once -At ([datetime]{_ps_quote(at.strftime(fmt))})",
+        f"$t.EndBoundary = {_ps_quote((at + timedelta(days=1)).strftime(fmt))}",
+        "$s = New-ScheduledTaskSettingsSet -StartWhenAvailable -WakeToRun -DontStopIfGoingOnBatteries "
+        "-AllowStartIfOnBatteries -DeleteExpiredTaskAfter (New-TimeSpan -Hours 1) -ExecutionTimeLimit "
+        "(New-TimeSpan -Minutes 30)",
+        f"Register-ScheduledTask -TaskName {_ps_quote(f'{ONCE_TASK} {name}')} -Action $a -Trigger $t -Settings $s "
+        "-Description 'Vacho: one change saved for this hour' -Force | Out-Null",
+    ])
+
+
+def once_crontab(current: str, home: Path, python: str, at: datetime, name: str) -> str:
+    """Adds the one-time line; drops the ones whose day passed (cron would run them again next year)."""
+    q = lambda s: "'" + str(s).replace("'", "'\\''") + "'"  # noqa: E731
+    today = datetime.now().strftime("%Y%m%d")
+    kept = [ln for ln in current.splitlines() if ln.strip()
+            and not ((m := re.search(re.escape(ONCE_TAG) + r"-(\d{8})-", ln)) and m.group(1) < today)]
+    kept.append(f"{at.minute} {at.hour} {at.day} {at.month} * cd {q(home)} && {q(python)} -m vacho agenda --run "
+                f">/dev/null 2>&1 {ONCE_TAG}-{at:%Y%m%d}-{name}")
+    return "\n".join(kept) + "\n"
+
+
+def install_once(home: Path, at: datetime, name: str, python: str | None = None) -> dict:
+    """A one-time run of the agenda at `at` (any time zone: it is turned into this PC's). Never raises: without it
+    the daily task still does the change."""
+    python, local = python or sys.executable, at.astimezone().replace(tzinfo=None)
+    try:
+        if sys.platform == "win32":
+            r = _run(["powershell", "-NoProfile", "-Command", once_windows(home, python, local, name)])
+        else:
+            current = _run(["crontab", "-l"])
+            r = _run(["crontab", "-"], stdin=once_crontab(current.stdout if current.returncode == 0 else "", home,
+                                                          python, local, name))
+    except OSError as exc:
+        return {"ok": False, "error": str(exc)[:200]}
+    return {"ok": r.returncode == 0, "error": None if r.returncode == 0 else (r.stderr or r.stdout).strip()[:200]}
 
 
 def remove() -> dict:

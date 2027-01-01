@@ -128,6 +128,7 @@ Hay dos canales: **estable** (por defecto: lo que ya corrió con cuentas reales 
 | [Conectar tus cuentas](docs/CONECTAR.md) | Meta, GA4, Google Ads, Respond.io y Search Console, paso a paso |
 | [Ficha de contexto](docs/CONTEXTO.md) | Lo que Claude debe saber de cada negocio antes de recomendar |
 | [Guía técnica](docs/GUIA.md) | Cada token, herramienta, guardrail y decisión de diseño |
+| [Filosofía](docs/FILOSOFIA.md) | Los seis principios con los que se decide qué entra en Vacho |
 | [Roadmap](ROADMAP.md) | Qué salió en cada versión y qué sigue |
 
 Los atajos tienen nombre en español, pero puedes pedir todo en inglés («weekly report»): Claude encuentra la herramienta y te responde en tu idioma.

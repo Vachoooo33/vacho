@@ -108,17 +108,18 @@ def check(reg, client: str | None = None, meta=None) -> dict:
     env = f"clients/{s.client}.env"
     missing = [line for ok, line in (
         (s.enable_writes, "VACHO_ENABLE_WRITES=true en el .env principal"),
-        (s.meta_write_access_token, f"META_WRITE_ACCESS_TOKEN en {env} (la clave del usuario de cambios; pégala en el "
-                                    "archivo, nunca en el chat)"),
+        (s.meta_write_access_token, f"META_WRITE_ACCESS_TOKEN en {env} (la clave del usuario de cambios; nunca la "
+                                    "pegues en el chat)"),
         (s.meta_launch, f"META_LAUNCH_ENABLED=true en {env}"), (s.meta_page_id, f"META_PAGE_ID en {env}"),
         (s.meta_ad_account_id, f"META_AD_ACCOUNT_ID en {env}")) if not ok]
     if missing:
-        add("interruptores", "error", "falta " + "; ".join(missing), steps=["`vacho conectar` los llena paso a paso."])
+        add("interruptores", "error", "falta " + "; ".join(missing), steps=[
+            *(["La clave de cambios se pega en `vacho conectar` → «Cambios desde Vacho»."]
+              if not s.meta_write_access_token else []),
+            f"Lo demás son líneas del archivo {env}, en tu carpeta de Vacho: ábrelo con el Bloc de notas, agrégalas y "
+            "guarda. Un número de página o de Instagram mal puesto no rompe nada: esta revisión lo dice."])
     else:
         add("interruptores", "ok", "cambios y lanzamiento prendidos, con página y cuenta")
-    if not s.meta_ig_user_id:
-        add("instagram", "warn", f"no hay META_IG_USER_ID en {env}: en Instagram los anuncios saldrían con el nombre de la "
-                                 "página")
     if meta is None and not (s.meta_write_access_token and s.meta_ad_account_id):
         return done()
     meta = meta or LaunchClient(s.meta_write_access_token, s.meta_app_secret, s.meta_api_version, s.meta_account)
@@ -140,10 +141,13 @@ def check(reg, client: str | None = None, meta=None) -> dict:
         return done()
     except VachoError as exc:
         add("cuenta", "warn", f"no pude leer la cuenta ({str(exc)[:140]})")
-    if not s.meta_page_id:
-        return done()
-
     pages = _pages(meta)
+    if not s.meta_page_id:
+        able = [p for p in pages or [] if _may_advertise(p)]
+        if able:
+            rows[0].setdefault("steps", []).append("Páginas que ese usuario puede usar: " + "; ".join(
+                f"«{p.get('name')}» → META_PAGE_ID={p.get('id')}" for p in able[:10]))
+        return done()
     mine = next((p for p in pages or [] if str(p.get("id")) == str(s.meta_page_id)), None)
     try:
         shared = any(str(p.get("id")) == str(s.meta_page_id) for p in
@@ -163,21 +167,22 @@ def check(reg, client: str | None = None, meta=None) -> dict:
     else:
         add("página", "warn", "Meta no me muestra las páginas asignadas: lo confirma el anuncio de prueba", USERS)
 
-    if s.meta_ig_user_id:
-        try:
-            igs = [str(r.get("id")) for r in meta.read.get_all(f"{s.meta_account}/instagram_accounts",
-                                                               {"fields": "id,username", "limit": 50})]
-            if s.meta_ig_user_id in igs:
-                add("instagram", "ok", "conectado a la cuenta publicitaria")
-            else:
-                add("instagram", "warn", f"el Instagram {s.meta_ig_user_id} no aparece entre los de la cuenta "
-                                         "publicitaria: lo confirma el anuncio de prueba",
-                    "https://business.facebook.com/settings/",
-                    ["Accounts → Instagram accounts → el Instagram → conéctalo a la cuenta publicitaria."])
-        except RateLimitError:
-            raise
-        except VachoError as exc:
-            add("instagram", "warn", f"no pude leer los Instagram de la cuenta ({str(exc)[:120]})")
+    try:
+        igs = {str(r.get("id")): r.get("username") for r in meta.read.get_all(f"{s.meta_account}/instagram_accounts",
+                                                                              {"fields": "id,username", "limit": 50})}
+        if s.meta_ig_user_id in igs:
+            add("instagram", "ok", "conectado a la cuenta publicitaria")
+        elif not s.meta_ig_user_id:
+            add("instagram", "warn", f"no hay META_IG_USER_ID en {env}: en Instagram los anuncios saldrían con el nombre "
+                                     "de la página", steps=[f"@{u} → META_IG_USER_ID={i}" for i, u in igs.items()][:10])
+        else:
+            add("instagram", "warn", f"el Instagram {s.meta_ig_user_id} no aparece entre los de la cuenta publicitaria: lo "
+                                     "confirma el anuncio de prueba", "https://business.facebook.com/settings/",
+                ["Accounts → Instagram accounts → el Instagram → conéctalo a la cuenta publicitaria."])
+    except RateLimitError:
+        raise
+    except VachoError as exc:
+        add("instagram", "warn", f"no pude leer los Instagram de la cuenta ({str(exc)[:120]})")
 
     creative = test_creative(s)
     try:

@@ -174,6 +174,23 @@ def test_access_names_what_is_missing_in_the_env(home):
     assert not out["ready"] and all(k in msg for k in ("META_LAUNCH_ENABLED", "META_PAGE_ID", "META_WRITE_ACCESS_TOKEN"))
 
 
+def test_access_offers_the_page_and_instagram_it_can_use(home):
+    env = home / "clients/cd.env"
+    env.write_text("META_AD_ACCOUNT_ID=act_868\nMETA_ACCESS_TOKEN=r\nMETA_WRITE_ACCESS_TOKEN=w\n")
+    out = launch_access.check(reg(home), "cd", client(Graph(good())))
+    assert any("META_PAGE_ID=111" in x for x in out["checks"][0]["steps"])
+    env.write_text(env.read_text() + "META_LAUNCH_ENABLED=true\nMETA_PAGE_ID=111\n")
+    ig = next(c for c in launch_access.check(reg(home), "cd", client(Graph(good())))["checks"] if c["check"] == "instagram")
+    assert ig["status"] == "warn" and ig["steps"] == ["@x → META_IG_USER_ID=222"]
+
+
+def test_an_error_never_shows_the_key():
+    """A dropped connection quotes the address, and Meta's reads carry the key in it."""
+    said = str(APIError("Max retries exceeded with url: /v24.0/act_1?fields=id&access_token=abc123&limit=5 (x) "
+                        "EAABsbCS1234567890", platform="Meta"))
+    assert "abc123" not in said and "EAAB" not in said and "limit=5" in said and "fields=id" in said
+
+
 def test_page_without_permission_stops_at_the_first_piece(home):
     class NoPage(FakeMeta):
         def create_ad(self, *a):

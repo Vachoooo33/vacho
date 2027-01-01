@@ -4,6 +4,12 @@ Every failure surfaced to Claude goes through one of these classes, so the
 message is always actionable (what failed, on which platform, what to do).
 """
 
+import re
+
+# A network failure quotes the whole address, and some addresses carry the key (Meta's reads): it never gets out of here
+_KEYS = re.compile(r"(?i)((?:access_token|refresh_token|client_secret|appsecret_proof|input_token)(?:=|%3D))[^\s&'\")\]}]+")
+_META_TOKEN = re.compile(r"\bEAA[A-Za-z0-9]{10,}")
+
 
 class VachoError(Exception):
     """Base error. `platform` prefixes the message so Claude knows the source."""
@@ -13,7 +19,7 @@ class VachoError(Exception):
         self.hint = hint
         prefix = f"[{platform}] " if platform else ""
         suffix = f" Hint: {hint}" if hint else ""
-        super().__init__(f"{prefix}{message}{suffix}")
+        super().__init__(_META_TOKEN.sub("[token]", _KEYS.sub(r"\1[oculto]", f"{prefix}{message}{suffix}")))
 
 
 class ConfigError(VachoError):

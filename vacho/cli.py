@@ -217,6 +217,11 @@ def run(argv: list[str]) -> int:
     ga.add_argument("--client")
     ga.add_argument("--run", action="store_true", help="Do now what is due (the daily task and the timers call this)")
     ga.add_argument("--cancelar", metavar="ID", help="Cancel a pending change (needs --client if you have several)")
+    au = sub.add_parser("audio", help="What is said in the month's ad videos, read on this PC with Whisper (0.62)")
+    au.add_argument("--client")
+    au.add_argument("--mes", help="YYYY-MM (default: this month)")
+    au.add_argument("--carpeta", help="Folder with videos, or one video (default: the month's pieces folder)")
+    au.add_argument("--modelo", choices=["rapido", "normal", "preciso"], default="normal")
     hc = sub.add_parser("health", help="Health alerts from the local store: tracking, spend, sync, GA4 vs Ads")
     hc.add_argument("--client")
     cp = sub.add_parser("competencia", help="Competitors: links to their active ads and the last readings")
@@ -484,6 +489,15 @@ def run(argv: list[str]) -> int:
             print(out.pop("text", ""))
             _print(out)
             return 0
+        if a.cmd == "audio":
+            from .audio import tool as audio
+            while True:
+                out = audio(reg, a.client, a.mes, a.carpeta, a.modelo, wait_seconds=50)
+                if "working" not in out:
+                    break
+                print(f"Leyendo: {out['working']['now']} (faltan {len(out['pending'])})", file=sys.stderr, flush=True)
+            _print(out)
+            return 1 if out.get("error") else 0
         if a.cmd == "agenda":
             from . import agenda
             if a.cancelar:

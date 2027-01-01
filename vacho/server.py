@@ -1119,6 +1119,26 @@ def _register_launch(mcp: FastMCP, reg: Registry) -> None:
         from .launch_compare import tool
         return tool(reg, client, month, new_adset_id, old_adset_id)
 
+    @mcp.tool(annotations=LOCAL)
+    @_clear_errors
+    def creative_audio(month: Month = None, client: Client = None,
+                       folder: Annotated[str | None, Field(
+                           default=None, max_length=400,
+                           description="Folder with videos, or one video, on this PC; default: the month's pieces folder")] = None,
+                       model: Annotated[Literal["rapido", "normal", "preciso"], Field(
+                           description="normal suits most ads; preciso is slower, for noisy audio or heavy accents")] = "normal",
+                       wait_seconds: Annotated[int, Field(ge=0, le=50)] = 40) -> dict:
+        """What is SAID in the client's ad videos (0.62): Whisper runs on this PC and returns, per video, the text,
+        its timeline, what is said in the first 3 seconds, the last words, pace and language, plus the client's
+        text rules (launch_rules) applied to the speech. Use it with the ad's results for the creative analysis:
+        does the hook name the problem, is the offer or the call to action spoken, does the speech say the same as
+        the ad text. Speech only: not music or tone, and names or brands may be misheard, so say «según la
+        transcripción». It reads in the background: if `pending` comes back, tell the user it is still reading
+        and call again in a minute (nothing is read twice). The first time it downloads the speech model; the
+        videos never leave the PC."""
+        from .audio import tool
+        return tool(reg, client, month, folder, model, wait_seconds)
+
     @mcp.tool(annotations=WRITE)
     @_clear_errors
     def launch_meta_structure(month: Month = None, reason: Reason = "", client: Client = None,
@@ -1600,7 +1620,7 @@ def _root_env() -> dict:
         return {}
 
 
-CLI_COMMANDS = ("update", "conectar", "lanzar", "sync", "atencion", "status", "export", "publish", "schedule", "google-auth", "agenda", "freeroam", "backup",
+CLI_COMMANDS = ("update", "conectar", "lanzar", "sync", "atencion", "status", "export", "publish", "schedule", "google-auth", "agenda", "audio", "freeroam", "backup",
                 "health", "saldo", "competencia", "parte", "notes", "informe", "presentacion", "contexto", "objetivos", "lab")
 
 

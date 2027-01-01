@@ -21,7 +21,8 @@ from .errors import InputError
 from .launch import VIDEO_EXT, fill_month
 
 MODELS = {"rapido": "base", "normal": "small", "preciso": "medium"}
-ENGINE = "faster-whisper>=1.1,<2"
+# av 17+ dropped an argument faster-whisper 1.x still passes when it opens a video: seen on a real run (0.62)
+ENGINE = ("faster-whisper>=1.1,<2", "av>=11,<17")
 MAX_VIDEOS = 40
 ALIVE_SECONDS = 25
 NOTE = ("Solo lo hablado: música, efectos y tono de voz no salen aquí. El texto puede traer errores en nombres "
@@ -75,7 +76,7 @@ def command(worker: Path, which=shutil.which, has_engine: bool | None = None) ->
     if not uv:
         raise InputError("Para leer el audio hace falta uv (viene con el instalador de Vacho). Instálalo desde "
                          "https://docs.astral.sh/uv/ y vuelve a pedirlo.")
-    return [uv, "run", "--no-project", "--quiet", "--with", ENGINE, "python", str(worker)]
+    return [uv, "run", "--no-project", "--quiet", *(x for e in ENGINE for x in ("--with", e)), "python", str(worker)]
 
 
 def start(out: Path, model: str, jobs: list[tuple[str, Path]], popen=subprocess.Popen, which=shutil.which) -> None:

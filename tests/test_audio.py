@@ -68,7 +68,7 @@ def test_reads_the_months_videos_and_describes_what_is_said(reg):
     assert v["words"] == 14 and v["words_per_minute"] == round(14 / 5.4 * 60)
     assert "Solo lo hablado" in out["note"]
     # one reader for all the videos, run by uv with the engine on the side: Vacho's install is not touched
-    assert len(calls) == 1 and calls[0][:3] == ["/bin/uv", "run", "--no-project"] and audio.ENGINE in calls[0]
+    assert len(calls) == 1 and calls[0][:3] == ["/bin/uv", "run", "--no-project"] and all(e in calls[0] for e in audio.ENGINE)
     assert calls[0][-3] == "small" and sum(c.endswith((".mp4", ".mov")) for c in calls[0]) == 2
 
 

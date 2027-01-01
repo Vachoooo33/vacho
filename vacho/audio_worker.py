@@ -57,6 +57,7 @@ def main(argv: list[str]) -> int:
     t = threading.Thread(target=pulse, daemon=True)
     state["now"] = "preparando el modelo de voz (la primera vez se descarga)"
     t.start()
+    os.environ.setdefault("HF_HUB_DISABLE_XET", "1")  # plain download: fails clearly behind a strict network instead of hanging
     try:
         from faster_whisper import WhisperModel
         model = WhisperModel(size, device="cpu", compute_type="int8")

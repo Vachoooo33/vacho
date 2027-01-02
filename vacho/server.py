@@ -1130,7 +1130,10 @@ def _register_launch(mcp: FastMCP, reg: Registry) -> None:
                        wait_seconds: Annotated[int, Field(ge=0, le=50)] = 40) -> dict:
         """What is SAID in the client's ad videos (0.62): Whisper runs on this PC and returns, per video, the text,
         its timeline, what is said in the first 3 seconds, the last words, pace and language, plus the client's
-        text rules (launch_rules) applied to the speech. Use it with the ad's results for the creative analysis:
+        text rules (launch_rules) applied to the speech. Each video also carries `results` (0.63): what the ads with
+        that file name did in the month (spend, results in their unit, cost per result) and, when at least 2 videos
+        have 5+ results in the same unit, `vs_average`. Never name a winner when `compare` is null or a video says
+        «muestra chica», and always pass on the note: cost also depends on audience, budget and days live. Use it for the creative analysis:
         does the hook name the problem, is the offer or the call to action spoken, does the speech say the same as
         the ad text. Speech only: not music or tone, and names or brands may be misheard, so say «según la
         transcripción». It reads in the background: if `pending` comes back, tell the user it is still reading

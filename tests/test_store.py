@@ -301,3 +301,16 @@ def test_a_day_meta_refuses_is_reported_until_it_arrives(home):
     assert days() == [["2026-12-03"]]
     assert syncer(reg).sync("cliente_demo", "2026-12-03..2026-12-03")["platforms"]["meta"]["status"] == "ok"
     assert days() == [] and "missing_days" not in tools.stored_performance(reg, "cliente_demo", "2026-12-01..2026-12-07")
+
+
+def test_audio_results_read_the_real_store_by_ad_name(home):
+    """0.63: the SQL behind «lo que dice el video, junto a lo que hizo su anuncio» runs on the real tables."""
+    from vacho import audio
+    reg = FakeRegistry(home)
+    syncer(reg).sync("cliente_demo")
+    by = audio.results_by_name(reg, "cliente_demo", "2026-12")
+    assert set(by) == {"video a1", "video a2"}
+    vids = [{"video": "Video a1.mp4"}, {"video": "Video-A2.mov"}]
+    out = audio.with_results(vids, by, "2026-12")
+    assert vids[0]["results"]["from"] == "2026-12-01" and vids[0]["results"]["to"] == "2026-12-07"
+    assert vids[0]["results"]["results"] > 0 and out["compare"]["videos"] == 2

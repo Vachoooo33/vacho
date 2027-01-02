@@ -166,3 +166,60 @@ def test_the_worker_says_why_when_the_engine_is_missing(tmp_path, monkeypatch):
     monkeypatch.setitem(sys.modules, "faster_whisper", None)
     assert audio_worker.main([str(tmp_path), "small", "k=/v/a.mp4"]) == 1
     assert "Error" in json.loads((tmp_path / "failed.json").read_text(encoding="utf-8"))["error"]
+
+
+# ---- 0.63: what each video says, next to what its ad did --------------------------------------------------
+
+def store(rows, exists=True):
+    seen = []
+
+    def query(sql, max_rows=200):
+        seen.append(sql)
+        return {"rows": rows}
+    return NS(store=NS(exists=exists, query=query)), seen
+
+
+def row(name, spend, results, unit="messages", ads=1, impressions=1000, clicks=30):
+    return {"ad_name": name, "ads": ads, "first": "2027-01-03", "last": "2027-01-20", "spend": spend,
+            "impressions": impressions, "clicks": clicks, "results": results, "unit": unit, "currency": "PEN"}
+
+
+def test_results_join_by_file_name_ignoring_punctuation_and_extension():
+    r, seen = store([row("¿Te duele la rodilla? - Dra. Ana", 120.0, 24), row("¿Te duele la rodilla? - Dra. Ana", 80.0, 16)])
+    by = audio.results_by_name(r, "demo", "2027-01")
+    assert "client = 'demo'" in seen[0] and "'2027-01-01' AND '2027-01-31'" in seen[0]
+    vids = [{"video": "Te duele la rodilla - Dra Ana.mp4"}, {"video": "otro.mp4"}]
+    out = audio.with_results(vids, by, "2027-01")
+    assert vids[0]["results"]["spend"] == 200.0 and vids[0]["results"]["results"] == 40
+    assert vids[0]["results"]["cost_per_result"] == 5.0 and vids[0]["results"]["ads"] == 2
+    assert vids[1]["results"] is None and "otro.mp4" in out["results_note"]
+
+
+def test_compares_only_videos_with_enough_results_in_the_same_unit():
+    by = audio.results_by_name(store([row("a", 100.0, 20), row("b", 100.0, 10), row("c", 50.0, 2)])[0], "demo", "2027-01")
+    vids = [{"video": "a.mp4"}, {"video": "b.mp4"}, {"video": "c.mp4"}]
+    out = audio.with_results(vids, by, "2027-01")
+    assert out["compare"]["videos"] == 2 and out["compare"]["average_cost_per_result"] == 6.67
+    assert vids[0]["results"]["vs_average"] == -0.25 and vids[1]["results"]["vs_average"] == 0.5
+    assert "Muestra chica" in vids[2]["results"]["reading"] and "vs_average" not in vids[2]["results"]
+    assert "causa" in out["compare"]["note"]
+
+
+def test_says_it_cannot_compare_yet_instead_of_forcing_a_winner():
+    by = audio.results_by_name(store([row("a", 100.0, 20), row("b", 100.0, 10, unit="purchases")])[0], "demo", "2027-01")
+    vids = [{"video": "a.mp4"}, {"video": "b.mp4"}]
+    out = audio.with_results(vids, by, "2027-01")
+    assert out["compare"] is None and "Aún no se puede comparar" in out["compare_note"]
+    mixed = audio.results_by_name(store([row("a", 10.0, 9), row("a", 10.0, 9, unit="purchases")])[0], "demo", "2027-01")
+    vids = [{"video": "a.mp4"}]
+    audio.with_results(vids, mixed, "2027-01")
+    assert vids[0]["results"]["cost_per_result"] == 1.11 and "distintas" in vids[0]["results"]["reading"]
+
+
+def test_without_synced_data_the_transcript_still_comes_back(reg):
+    assert audio.results_by_name(store([], exists=False)[0], "demo", "2027-01") is None
+    pieces(reg)
+    popen, _ = reader(2)
+    out = run(reg, popen)
+    assert len(out["videos"]) == 2 and "sync" in out["results_note"]
+    assert "results" not in run(reg, popen, results=False)["videos"][0]
